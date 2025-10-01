@@ -1,0 +1,90 @@
+# 🎨 Prompt UI/UX cho **T-Zone** – Web App theo dõi luyện tập
+
+**Tên dự án:** T-Zone – Ứng dụng web theo dõi chế độ luyện tập (chạy bộ, đi bộ, tập gym, chế độ ăn, bản đồ GPS).  
+**Yêu cầu layout:**  
+- Desktop layout tham khảo: [desktop.coincex.io]  
+- Mobile layout tham khảo: [coincex.io]  
+- Mobile có thêm **widget theo dõi tập luyện trực tiếp ở trang chủ**.  
+
+---
+
+## 🖥 **Desktop Web App** (giống desktop.coincex.io)
+
+**Header**  
+- Logo T-Zone (biểu tượng thể thao/năng lượng).  
+- Menu: *Bài tập | Chạy bộ | Đi bộ | Chế độ ăn | Bản đồ GPS | Hướng dẫn | Hỗ trợ*.  
+- Góc phải: *Thông báo 🔔 | Ngôn ngữ 🌐 | Profile 👤*.  
+
+**Hero Section (banner lớn)**  
+- Hình minh họa vận động (chạy bộ, tập gym, GPS).  
+- Slogan: **“Theo dõi, rèn luyện và bứt phá mỗi ngày cùng T-Zone”**.  
+- Form đăng ký nhanh: *Email/SĐT + nút “Bắt đầu ngay”*.  
+- QR tải app (iOS/Android).  
+
+**Stats Section (thống kê tổng quan)**  
+- `100K+ km` đã chạy  
+- `500K+ bài tập` được ghi nhận  
+- `50K+ người dùng` hoạt động  
+- `1K+ thử thách` mỗi tháng  
+
+**Feature Cards (grid 4 cột)**  
+- 🏋️ Theo dõi tập luyện (Gym/Fitness)  
+- 🏃 Chạy bộ & đi bộ với bản đồ GPS  
+- 🎯 Thử thách & bảng xếp hạng  
+- ⌚ Kết nối smartwatch  
+
+**Footer**  
+- Liên hệ | Chính sách | Tải app  
+
+---
+
+## 📱 **Mobile Web App (Responsive)** (giống coincex.io)
+
+**Top Bar**  
+- Avatar người dùng | Tìm kiếm 🔍 | Thông báo 🔔 | Quà tặng 🎁  
+
+**Banner**  
+- Event nổi bật: *“Thử thách chạy 5Km đầu năm – Hoàn thành nhận quà”*  
+
+**Widget theo dõi tập luyện (hiển thị trực tiếp ở trang chủ)**  
+- 👣 Số bước đã đi hôm nay  
+- 🏃 Quãng đường (km)  
+- 🔥 Calo đã đốt  
+- ⏱ Thời gian tập gần nhất  
+- Nút *“Xem chi tiết”* → dẫn đến báo cáo chi tiết  
+- Thiết kế card nổi bật, icon rõ ràng, màu xanh lá chủ đạo  
+
+**Quick Actions (grid icon 2x4)**  
+- 🏃 Chạy bộ (map GPS)  
+- 🚶 Đi bộ (map GPS)  
+- 🏋️ Tập luyện  
+- 🍎 Chế độ ăn  
+- 🎯 Thử thách  
+- 📊 Báo cáo tiến độ  
+- 🕹 Bảng xếp hạng  
+- ⌚ Kết nối smartwatch  
+
+**Bottom Navigation (5 tab)**  
+- Trang chủ | Khám phá | Hoạt động | Báo cáo | Cá nhân  
+
+---
+
+## 🎨 Style & Công nghệ
+
+- **Theme**: Dark mode, màu chủ đạo xanh lá + đen (giống Coincex).  
+- **Frontend**: ReactJS + TypeScript.  
+- **UI**: TailwindCSS + shadcn/ui (hoặc Material UI).  
+- **Responsive Design**: Desktop ↔ Mobile theo đúng layout yêu cầu.  
+- **Backend**: Node.js (Express hoặc NestJS).  
+- **Map/GPS**: Google Maps API / Mapbox.  
+- **Auth**: Firebase Authentication (Google, Facebook, Email).  
+- **Database**: PostgreSQL/MySQL + Firebase Realtime Database.  
+
+---
+
+## 🎯 Yêu cầu cho AI (Cursor)
+
+1. Tạo **UI component** cho Web App (Header, Footer, Hero, Stats, Features, Widget tập luyện, Quick Actions, Bottom Nav).  
+2. Đảm bảo **responsive**: Desktop giống desktop.coincex.io, Mobile giống coincex.io.  
+3. Dùng **mock data JSON** để test UI.  
+4. Giữ cấu trúc code **clean, component-based**.  

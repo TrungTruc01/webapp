@@ -1,0 +1,28 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Global dark theme base */
+:root {
+  color-scheme: dark;
+}
+
+html, body, #root, #app {
+  height: 100%;
+}
+
+body {
+  @apply bg-[color:var(--tz-bg,_#0b0f13)] text-white;
+}
+
+/* Utility layer for cards */
+@layer components {
+  .tz-card {
+    @apply bg-tz-card/80 backdrop-blur rounded-xl border border-white/5;
+  }
+  .tz-section {
+    @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
+  }
+}
+
+
