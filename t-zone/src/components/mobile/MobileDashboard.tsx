@@ -4,8 +4,6 @@ import DirectionsRunIcon from '@mui/icons-material/DirectionsRun'
 import SelfImprovementIcon from '@mui/icons-material/SelfImprovement'
 import FitnessCenterIcon from '@mui/icons-material/FitnessCenter'
 import RestaurantIcon from '@mui/icons-material/Restaurant'
-import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
-import InsightsIcon from '@mui/icons-material/Insights'
 import LeaderboardIcon from '@mui/icons-material/Leaderboard'
 import WatchIcon from '@mui/icons-material/Watch'
 
@@ -95,8 +93,7 @@ export function MobileDashboard({ showUtilities, onToggleUtilities }: MobileDash
         { icon: <SelfImprovementIcon />, label: 'Thiền' },
         { icon: <FitnessCenterIcon />, label: 'Tập luyện' },
         { icon: <RestaurantIcon />, label: 'Chế độ ăn' },
-        { icon: <EmojiEventsIcon />, label: 'Thử thách' },
-        { icon: <InsightsIcon />, label: 'Báo cáo' },
+        // Removed "Thử thách" and "Báo cáo" per new nav structure
         { icon: <LeaderboardIcon />, label: 'Xếp hạng' },
         { icon: <WatchIcon />, label: 'Smartwatch' },
     ]
