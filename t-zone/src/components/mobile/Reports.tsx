@@ -5,7 +5,7 @@ import FavoriteIcon from '@mui/icons-material/Favorite'
 import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment'
 import DirectionsRunIcon from '@mui/icons-material/DirectionsRun'
 import DirectionsWalkIcon from '@mui/icons-material/DirectionsWalk'
-import { PieChart, Pie, Cell, ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, BarChart, Bar } from 'recharts'
+import { PieChart, Pie, Cell, ResponsiveContainer, LineChart, Line, XAxis, YAxis, BarChart, Bar } from 'recharts'
 import { useMemo, useState } from 'react'
 
 const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.12)']
@@ -32,11 +32,12 @@ const categories = [
   { label: '🧍 Yoga', min: 45, percent: 45, color: '#3b82f6' },
 ]
 
-export function MobileReports() {
+export function Reports() {
   const [scope, setScope] = useState<'week'|'month'>('week')
   const [hrAvailable, setHrAvailable] = useState<boolean>(true)
   const [metric, setMetric] = useState<'steps'|'distance'|'time'>('steps')
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null)
+  const [tip, setTip] = useState<null | { label: string; value: number; x: number; y: number; kind?: 'line' | 'bar' }>(null)
   const data = scope === 'week' ? weekData : monthData
   const totalMinutes = useMemo(() => data.reduce((s, d) => s + d.min, 0), [data])
   const goalMinutes = scope === 'week' ? 300 : 1200
@@ -45,7 +46,7 @@ export function MobileReports() {
   const bestDay = scope === 'week' ? weekData.reduce((a,b)=> a.min>b.min?a:b) : monthData.reduce((a,b)=> a.min>b.min?a:b)
 
   return (
-    <Container sx={{ px: 2, py: 2, pb: 10 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       {/* Header */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
         <Typography variant="h6" fontWeight={800}>Báo cáo</Typography>
@@ -87,26 +88,64 @@ export function MobileReports() {
       </Paper>
 
       {/* Detail chart */}
-      <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, mb: 2 }}>
+      <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, mb: 2 }} onClick={()=> setTip(null)}>
         <Typography variant="subtitle2" sx={{ mb: 1 }}>Chi tiết {scope === 'week' ? 'theo ngày' : 'theo tuần'}</Typography>
-        <Box sx={{ height: 160 }}>
+        <Box sx={{ height: 160, position: 'relative' }} onClick={(e)=>{ if((e.target as HTMLElement).closest('[data-chart]')) return; setTip(null) }}>
           <ResponsiveContainer width="100%" height="100%">
             {scope === 'week' ? (
-              <LineChart data={data} margin={{ left: 0, right: 8, top: 10, bottom: 0 }}>
-                <XAxis dataKey="name" stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} />
-                <YAxis stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} tickFormatter={(v)=>`${v}p`} />
-                <Tooltip contentStyle={{ background: '#11161c', border: '1px solid rgba(255,255,255,0.1)' }} labelStyle={{ color: 'white' }} formatter={(v:any)=>[`${v} phút`, 'Thời gian']} />
-                <Line type="monotone" dataKey="min" stroke="#22c55e" strokeWidth={2} dot={{ r: 3 }} />
+              <LineChart data={data} margin={{ left: 0, right: 8, top: 10, bottom: 18 }} style={{ pointerEvents: 'auto' }} data-chart>
+                <XAxis dataKey="name" stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} tickMargin={6} />
+                <YAxis stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} tickFormatter={(v)=>`${v}p`} tickMargin={6} />
+                {/* dot clickable for all points (mobile friendly) */}
+                <Line
+                  type="monotone"
+                  dataKey="min"
+                  stroke="#22c55e"
+                  strokeWidth={2}
+                  dot={(p: any) => (
+                    <g key={p.index}>
+                      <circle cx={p.cx} cy={p.cy} r={18} fill="transparent" style={{ pointerEvents: 'all' }} onClick={(e) => {
+                        e.stopPropagation()
+                        const d = p && p.payload ? p.payload : null
+                        if (!d) { setTip(null); return }
+                        setTip({ label: String(d.name), value: Number(d.min), x: p.cx, y: p.cy, kind: 'line' })
+                      }} />
+                      <circle cx={p.cx} cy={p.cy} r={3} fill="#22c55e" stroke="#11161c" strokeWidth={2} />
+                    </g>
+                  )}
+                />
               </LineChart>
             ) : (
-              <BarChart data={data} margin={{ left: 0, right: 8, top: 10, bottom: 0 }}>
-                <XAxis dataKey="name" stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} />
-                <YAxis stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} tickFormatter={(v)=>`${v}p`} />
-                <Tooltip contentStyle={{ background: '#11161c', border: '1px solid rgba(255,255,255,0.1)' }} labelStyle={{ color: 'white' }} formatter={(v:any)=>[`${v} phút`, 'Thời gian']} />
-                <Bar dataKey="min" fill="#22c55e" radius={[4,4,0,0]} />
+              <BarChart data={data} margin={{ left: 0, right: 8, top: 10, bottom: 18 }} style={{ pointerEvents: 'auto' }} data-chart onClick={(e:any)=>{
+                if (!e || e.activeLabel == null) { setTip(null); return }
+                const payload = e.activePayload && e.activePayload[0] ? e.activePayload[0].payload : null
+                const val = payload ? Number(payload.min) : 0
+                setTip({ label: String(e.activeLabel), value: val, x: e.chartX, y: e.chartY, kind: 'bar' })
+              }}>
+                <XAxis dataKey="name" stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} tickMargin={6} />
+                <YAxis stroke="rgba(255,255,255,0.5)" tickLine={false} axisLine={false} tickFormatter={(v)=>`${v}p`} tickMargin={6} />
+                {/* tap to show custom tooltip */}
+                <Bar dataKey="min" fill="#22c55e" radius={[4,4,0,0]} cursor="pointer" />
               </BarChart>
             )}
           </ResponsiveContainer>
+          {tip && (
+            <>
+              {/* highlight selected point/bar */}
+              {tip.kind !== 'bar' ? (
+                <Box sx={{ position: 'absolute', left: tip.x - 6, top: tip.y - 6, width: 12, height: 12, borderRadius: '999px', border: '2px solid #22c55e', backgroundColor: 'transparent', pointerEvents: 'none' }} />
+              ) : (
+                <Box sx={{ position: 'absolute', left: tip.x - 6, top: tip.y - 2, width: 12, height: 4, borderRadius: 999, backgroundColor: '#22c55e', pointerEvents: 'none' }} />
+              )}
+              {/* chat bubble (previous larger style) */}
+              <Box sx={{ position: 'absolute', left: Math.max(8, tip.x - 50), top: Math.max(8, tip.y - 58), pointerEvents: 'auto' }} onClick={(e)=> e.stopPropagation()}>
+                <Box sx={{ bgcolor: '#11161c', border: '1px solid rgba(255,255,255,0.12)', borderRadius: 2, px: 1.25, py: 0.75, boxShadow: 3, minWidth: 72, textAlign: 'center' }}>
+                  <Typography variant="body2" color="success.main" fontWeight={800}>{tip.value} phút</Typography>
+                </Box>
+                <Box sx={{ width: 0, height: 0, borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderTop: '6px solid #11161c', mx: 'auto' }} />
+              </Box>
+            </>
+          )}
         </Box>
       </Paper>
 
@@ -149,34 +188,7 @@ export function MobileReports() {
         </Stack>
       </Box>
 
-      {/* Overview Activity card (full-width) */}
-      <Box sx={{ mt: 2 }}>
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 4 }} onClick={()=>{ /* already in reports */ }}>
-          <Typography variant="subtitle2" sx={{ mb: 1 }}>Hoạt động tuần</Typography>
-          <Stack direction="row" spacing={2} alignItems="center">
-            <Box sx={{ width: 84, height: 84, position: 'relative' }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie data={[{ value: percent }, { value: 100 - percent }]} dataKey="value" startAngle={90} endAngle={-270} innerRadius={28} outerRadius={40} stroke="none">
-                    <Cell fill={RING_COLORS[0]} />
-                    <Cell fill={RING_COLORS[1]} />
-                  </Pie>
-                </PieChart>
-              </ResponsiveContainer>
-            </Box>
-            <Box sx={{ flex: 1 }}>
-              <Typography variant="h5" fontWeight={900}>{totalMinutes} phút</Typography>
-              <Typography variant="caption" color="text.secondary">Tổng mục tiêu: {Math.round(goalMinutes/60)} giờ ({goalMinutes} phút) • Còn: {remaining} phút</Typography>
-              <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
-                <Chip size="small" icon={<DirectionsWalkIcon sx={{ fontSize: 16 }} />} label="6.532 bước" variant="outlined" />
-                <Chip size="small" icon={<LocalFireDepartmentIcon sx={{ fontSize: 16 }} />} label="320 kcal" variant="outlined" />
-                <Chip size="small" icon={<DirectionsRunIcon sx={{ fontSize: 16 }} />} label="4,2 km" variant="outlined" />
-              </Stack>
-            </Box>
-          </Stack>
-          <Button size="small" variant="outlined" color="success" sx={{ mt: 1 }}>Xem chi tiết</Button>
-        </Paper>
-      </Box>
+      {/* Removed duplicated weekly summary card to keep Reports concise */}
 
       {/* Secondary cards */}
       <Box sx={{ mt: 2, display: 'grid', gridTemplateColumns: '1fr', gap: 1.5 }}>

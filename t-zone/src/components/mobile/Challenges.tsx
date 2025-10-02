@@ -39,11 +39,11 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
   )
 }
 
-export function MobileChallenges() {
+export function Challenges() {
   const navigate = useNavigate()
 
   return (
-    <Container sx={{ px: 2, py: 2, pb: 10 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       {/* Header */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
         <Typography variant="h6" fontWeight={800}>Thử thách</Typography>
@@ -67,5 +67,6 @@ export function MobileChallenges() {
     </Container>
   )
 }
+
 
 

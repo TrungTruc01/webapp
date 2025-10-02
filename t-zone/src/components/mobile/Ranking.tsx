@@ -11,7 +11,7 @@ const TOP: UserRank[] = [
 ]
 const OTHERS: UserRank[] = Array.from({ length: 20 }).map((_, i) => ({ id: `u${i+4}`, name: `Người dùng ${i+4}`, points: 800 - i * 10 }))
 
-export function MobileRanking() {
+export function Ranking() {
   const navigate = useNavigate()
   const [scope, setScope] = useState<'week'|'month'>('week')
 
@@ -20,7 +20,7 @@ export function MobileRanking() {
   const arranged = [topWithRank[1], topWithRank[0], topWithRank[2]]
 
   return (
-    <Container sx={{ px: 2, py: 2, pb: 10 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
         <IconButton color="inherit" onClick={() => navigate(-1)}>
           <ArrowBackIosNewIcon fontSize="small" />
@@ -62,5 +62,6 @@ export function MobileRanking() {
     </Container>
   )
 }
+
 
 

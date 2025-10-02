@@ -47,7 +47,7 @@ export function Explore() {
   }, [query, goal, level, duration])
 
   return (
-    <Container sx={{ px: 2, py: 2 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 2 }}>
       {/* Search with Filter icon */}
       <Paper variant="outlined" sx={{ px: 1, py: 0.5, bgcolor: 'background.paper' }}>
         <Stack direction="row" alignItems="center" spacing={1}>

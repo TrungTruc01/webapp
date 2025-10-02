@@ -4,13 +4,15 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import { Header } from './components/Header'
 import { Footer } from './components/Footer'
 import { Hero } from './components/Hero'
-import { MobileHome } from './components/mobile/MobileHome'
+import { Home } from './components/mobile/Home'
 import { MapPlaceholder } from './components/MapPlaceholder'
 import { Dashboard } from './components/dashboard/Dashboard'
 import { Explore } from './components/mobile/Explore'
-import { MobileChallenges } from './components/mobile/MobileChallenges'
-import { MobileRanking } from './components/mobile/MobileRanking'
-import { MobileReports } from './components/mobile/MobileReports'
+import { Challenges } from './components/mobile/Challenges'
+import { Ranking } from './components/mobile/Ranking'
+import { Reports } from './components/mobile/Reports'
+import { Profile } from './components/mobile/Profile'
+import { Settings } from './components/mobile/Settings'
 
 export default function App() {
   const theme = useTheme()
@@ -20,7 +22,7 @@ export default function App() {
     <BrowserRouter>
       <Box sx={{ minHeight: '100dvh', bgcolor: 'background.default' }}>
         {isMobile ? (
-          <MobileHome />
+          <Home />
         ) : (
           <>
             <Header />
@@ -36,9 +38,11 @@ export default function App() {
                   }
                 />
                 <Route path="/explore" element={<Container maxWidth="lg" sx={{ py: 4 }}><Explore /></Container>} />
-                <Route path="/challenges" element={<MobileChallenges />} />
-                <Route path="/ranking" element={<MobileRanking />} />
-                <Route path="/reports" element={<MobileReports />} />
+                <Route path="/challenges" element={<Challenges />} />
+                <Route path="/ranking" element={<Ranking />} />
+                <Route path="/reports" element={<Reports />} />
+                <Route path="/profile" element={<Profile />} />
+                <Route path="/settings" element={<Settings />} />
                 <Route
                   path="/map"
                   element={
