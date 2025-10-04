@@ -1,6 +1,7 @@
 import { Box, Container, IconButton, LinearProgress, Paper, Stack, Typography, Button } from '@mui/material'
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import { useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
 
 type ChallengeItem = {
   id: string
@@ -41,6 +42,11 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
 
 export function Challenges() {
   const navigate = useNavigate()
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
 
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>

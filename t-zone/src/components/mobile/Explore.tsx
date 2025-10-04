@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import { Box, Chip, Container, IconButton, InputBase, Paper, Stack, Typography, Button, SwipeableDrawer, Divider } from '@mui/material'
 import SearchIcon from '@mui/icons-material/Search'
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder'
@@ -34,6 +34,11 @@ export function Explore() {
   const [duration, setDuration] = useState<string>('')
   const [favorites, setFavorites] = useState<Record<string, boolean>>({})
   const [filterOpen, setFilterOpen] = useState(false)
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
 
   const items = useMemo(() => {
     return MOCK_WORKOUTS.filter((w) =>

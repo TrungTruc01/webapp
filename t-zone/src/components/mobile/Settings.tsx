@@ -1,4 +1,5 @@
-import { Box, Button, Container, IconButton, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Divider, FormControlLabel, Switch, TextField, List, ListItem, ListItemText, FormControl, InputLabel, Select, MenuItem, RadioGroup, Radio, FormLabel } from '@mui/material'
+import { Box, Button, Container, IconButton, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Divider, FormControlLabel, Switch, TextField, List, ListItem, ListItemText, FormControl, InputLabel, Select, MenuItem, RadioGroup, Radio, FormLabel, Accordion, AccordionSummary, AccordionDetails, FormGroup, Checkbox } from '@mui/material'
+import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import SecurityIcon from '@mui/icons-material/Security'
 import NotificationsActiveIcon from '@mui/icons-material/NotificationsActive'
@@ -16,12 +17,17 @@ import OpacityIcon from '@mui/icons-material/Opacity'
 import SelfImprovementIcon from '@mui/icons-material/SelfImprovement'
 import LanguageIcon from '@mui/icons-material/Language'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 
 export function Settings() {
   const navigate = useNavigate()
   const location = useLocation()
   const sub = location.pathname.split('/')[2] || ''
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
 
   // AppBar removed; keeping placeholders for previous handlers removed
 
@@ -38,6 +44,10 @@ export function Settings() {
 
   // Local demo states for subpages
   const [twoFA, setTwoFA] = useState(false)
+  const [twoFA_SMS, setTwoFA_SMS] = useState<boolean>(false)
+  const [twoFA_Email, setTwoFA_Email] = useState<boolean>(false)
+  const [faceIdEnabled, setFaceIdEnabled] = useState<boolean>(false)
+  const [changePwdOpen, setChangePwdOpen] = useState(false)
   const [devices, setDevices] = useState<Array<{ id: string; name: string; lastActive: string }>>([
     { id: 'd1', name: 'iPhone 13', lastActive: 'Hôm qua 20:10' },
     { id: 'd2', name: 'Pixel 7', lastActive: 'Hôm nay 09:05' },
@@ -71,8 +81,8 @@ export function Settings() {
         <IconButton color="inherit" onClick={() => navigate(-1)}>
           <ArrowBackIosNewIcon fontSize="small" />
         </IconButton>
-        <Typography variant="h6" fontWeight={800}>Cài đặt</Typography>
-      </Stack>
+            <Typography variant="h6" fontWeight={800}>Cài đặt</Typography>
+          </Stack>
         {!sub ? (
           <Stack spacing={1.25}>
             {items.map((it) => (
@@ -90,27 +100,71 @@ export function Settings() {
           </Stack>
         ) : (
           sub === 'security' ? (
-            <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
-              <Typography variant="subtitle2" sx={{ mb: 1 }}>Đổi mật khẩu</Typography>
-              <Stack spacing={1.25} sx={{ mb: 2 }}>
-                <TextField size="small" type="password" label="Mật khẩu hiện tại" fullWidth />
-                <TextField size="small" type="password" label="Mật khẩu mới" fullWidth />
-                <TextField size="small" type="password" label="Nhập lại mật khẩu mới" fullWidth />
-                <Button variant="contained">Lưu</Button>
-              </Stack>
-              <Divider sx={{ my: 1.5, opacity: 0.1 }} />
-              <Typography variant="subtitle2" sx={{ mb: 1 }}>Thiết bị đăng nhập</Typography>
-              <List dense>
-                {devices.map((d) => (
-                  <ListItem key={d.id} secondaryAction={<IconButton edge="end" color="error" onClick={() => removeDevice(d.id)}><DeleteOutlineIcon /></IconButton>}>
-                    <DevicesOtherIcon style={{ marginRight: 8, opacity: 0.8 }} />
-                    <ListItemText primary={d.name} secondary={`Hoạt động gần nhất: ${d.lastActive}`} />
-                  </ListItem>
-                ))}
-              </List>
-              <Divider sx={{ my: 1.5, opacity: 0.1 }} />
-              <FormControlLabel control={<Switch checked={twoFA} onChange={(_, v) => setTwoFA(v)} />} label="Xác thực 2 bước" />
-            </Paper>
+            <Stack spacing={2}>
+              {/* Đổi mật khẩu - Accordion */}
+              <Accordion elevation={0} disableGutters expanded={changePwdOpen} onChange={(_,exp)=>setChangePwdOpen(exp)} sx={{ border: '1px solid rgba(255,255,255,0.12)', borderRadius: 2, '&:before': { display: 'none' } }}>
+                <AccordionSummary expandIcon={<ExpandMoreIcon />} sx={{ borderRadius: 2 }}>
+                  <Typography variant="subtitle2">Đổi mật khẩu</Typography>
+                </AccordionSummary>
+                <AccordionDetails>
+                  <Stack spacing={1.25}>
+                    <TextField size="small" type="password" label="Mật khẩu hiện tại" fullWidth />
+                    <TextField size="small" type="password" label="Mật khẩu mới" fullWidth />
+                    <TextField size="small" type="password" label="Nhập lại mật khẩu mới" fullWidth />
+                    <Button variant="contained" color="success" onClick={()=>setChangePwdOpen(false)}>Lưu</Button>
+                  </Stack>
+                </AccordionDetails>
+              </Accordion>
+
+              {/* Thiết bị đăng nhập */}
+              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
+                <Typography variant="subtitle2" sx={{ mb: 1 }}>Thiết bị đăng nhập</Typography>
+                <List dense>
+                  {devices.map((d) => (
+                    <ListItem key={d.id} secondaryAction={<IconButton edge="end" color="error" onClick={() => removeDevice(d.id)}><DeleteOutlineIcon /></IconButton>}>
+                      <DevicesOtherIcon style={{ marginRight: 8, opacity: 0.8 }} />
+                      <ListItemText primary={d.name} secondary={`Hoạt động gần nhất: ${d.lastActive}`} />
+                    </ListItem>
+                  ))}
+                </List>
+        </Paper>
+
+              {/* Xác thực 2 bước */}
+              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
+                <Stack spacing={1}>
+                  <Stack direction="row" alignItems="center" justifyContent="space-between">
+                    <Typography variant="subtitle2">Xác thực 2 bước</Typography>
+                    <Switch checked={twoFA} onChange={(_, v) => setTwoFA(v)} />
+                  </Stack>
+                  {twoFA && (
+                    <>
+                      <FormLabel sx={{ mt: 0.5 }}>Chọn phương thức</FormLabel>
+                      <FormGroup>
+                        <FormControlLabel control={<Checkbox checked={twoFA_SMS} onChange={(_, v)=>setTwoFA_SMS(v)} />} label="SMS" />
+                        <FormControlLabel control={<Checkbox checked={twoFA_Email} onChange={(_, v)=>setTwoFA_Email(v)} />} label="Email" />
+                      </FormGroup>
+                      <Button variant="contained" color="success" sx={{ alignSelf: 'flex-start' }}>Lưu thay đổi</Button>
+                    </>
+                  )}
+          </Stack>
+        </Paper>
+
+              {/* Face ID (separate) */}
+              <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
+                <Stack spacing={1}>
+                  <Stack direction="row" alignItems="center" justifyContent="space-between">
+                    <Typography variant="subtitle2">Face ID</Typography>
+                    <Switch checked={faceIdEnabled} onChange={(_, v)=>setFaceIdEnabled(v)} />
+                  </Stack>
+                  {faceIdEnabled && (
+                    <Stack spacing={1}>
+                      <Typography variant="caption" color="text.secondary">Sử dụng Face ID để xác minh khi đăng nhập và thao tác nhạy cảm.</Typography>
+                      <Button variant="contained" color="success" sx={{ alignSelf: 'flex-start' }}>Kích hoạt</Button>
+                    </Stack>
+                  )}
+                </Stack>
+              </Paper>
+            </Stack>
           ) : sub === 'reminders' ? (
             <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
               <Stack spacing={2}>

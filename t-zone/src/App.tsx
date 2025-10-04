@@ -13,6 +13,7 @@ import { Ranking } from './components/mobile/Ranking'
 import { Reports } from './components/mobile/Reports'
 import { Profile } from './components/mobile/Profile'
 import { Settings } from './components/mobile/Settings'
+import { RunHistory } from './components/mobile/RunHistory'
 
 export default function App() {
   const theme = useTheme()
@@ -43,6 +44,7 @@ export default function App() {
                 <Route path="/reports" element={<Reports />} />
                 <Route path="/profile" element={<Profile />} />
                 <Route path="/settings" element={<Settings />} />
+                <Route path="/runhistory" element={<RunHistory />} />
                 <Route
                   path="/map"
                   element={

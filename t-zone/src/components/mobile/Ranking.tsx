@@ -1,7 +1,7 @@
 import { Avatar, Box, Chip, Container, IconButton, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography } from '@mui/material'
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
-import { useNavigate } from 'react-router-dom'
-import { useState } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
+import { useState, useEffect } from 'react'
 
 type UserRank = { id: string; name: string; points: number }
 const TOP: UserRank[] = [
@@ -13,7 +13,13 @@ const OTHERS: UserRank[] = Array.from({ length: 20 }).map((_, i) => ({ id: `u${i
 
 export function Ranking() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [scope, setScope] = useState<'week'|'month'>('week')
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
 
   const topWithRank = TOP.map((u, i) => ({ ...u, rank: i + 1 }))
   // Arrange order: Silver (left), Gold (center), Bronze (right)
@@ -22,7 +28,14 @@ export function Ranking() {
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <IconButton color="inherit" onClick={() => navigate(-1)}>
+        <IconButton color="inherit" onClick={() => {
+          const fromHome = (location.state as any)?.from === 'home'
+          if (fromHome) {
+            navigate('/')
+          } else {
+            navigate(-1)
+          }
+        }}>
           <ArrowBackIosNewIcon fontSize="small" />
         </IconButton>
         <Typography variant="h6" fontWeight={800}>Xếp hạng</Typography>

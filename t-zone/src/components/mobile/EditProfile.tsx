@@ -1,10 +1,15 @@
 import { Box, Container, FormControl, FormControlLabel, IconButton, FormLabel, InputLabel, MenuItem, Paper, Radio, RadioGroup, Select, Stack, TextField, Typography } from '@mui/material'
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
 import { useNavigate } from 'react-router-dom'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 
 export function EditProfile() {
   const navigate = useNavigate()
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
 
   // Demo states; in real app these should come from user profile store/API
   const [fullName, setFullName] = useState<string>('TRUNG TRỰC')

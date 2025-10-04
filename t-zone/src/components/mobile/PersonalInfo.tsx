@@ -1,10 +1,9 @@
 import { Avatar, Box, Button, Chip, Container, Dialog, DialogActions, DialogContent, DialogTitle, FormControl, FormControlLabel, FormLabel, IconButton, InputLabel, Paper, Radio, RadioGroup, Select, Stack, TextField, Typography, MenuItem } from '@mui/material'
 import PhotoCameraIcon from '@mui/icons-material/PhotoCamera'
 import EditIcon from '@mui/icons-material/Edit'
-import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
 import { useNavigate } from 'react-router-dom'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, useEffect } from 'react'
 
 export function PersonalInfo() {
   const navigate = useNavigate()
@@ -14,6 +13,11 @@ export function PersonalInfo() {
   const [coverUrl, setCoverUrl] = useState<string>('')
   const avatarInputRef = useRef<HTMLInputElement>(null)
   const coverInputRef = useRef<HTMLInputElement>(null)
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
 
   // Workout info state
   const [goal, setGoal] = useState<string>('giamcan')
@@ -100,41 +104,55 @@ export function PersonalInfo() {
             </Stack>
           </Paper>
 
-          {/* Workout info (display only with edit icon) */}
-          <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 3, position: 'relative' }}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-              <Typography variant="subtitle2">Thông tin tập luyện</Typography>
-              
-            </Stack>
-            <Stack spacing={1.25}>
-              <Stack direction="row" spacing={1.25}>
-                <Chip label={`Mục tiêu: ${goal==='giamcan'?'Giảm cân':goal==='tangco'?'Tăng cơ':'Giữ dáng'}`} variant="outlined" />
-                <Chip label={`Cấp độ: ${level==='begin'?'Mới bắt đầu':level==='inter'?'Trung cấp':'Nâng cao'}`} variant="outlined" />
-              </Stack>
-              <Stack direction="row" spacing={1.25}>
-                <Chip label={`Chiều cao: ${heightCm} cm`} variant="outlined" />
-                <Chip label={`Cân nặng: ${weightKg} kg`} variant="outlined" />
-              </Stack>
-              <Stack direction="row" spacing={1.25}>
-                <Chip label={`BMI: ${bmi}`} variant="outlined" />
-                <Chip label={`Calo TB: ${avgCalories} kcal`} variant="outlined" />
-              </Stack>
-            </Stack>
-          </Paper>
-
-          {/* Progress & Achievements */}
-          <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
-            <Typography variant="subtitle2" sx={{ mb: 1 }}>Tiến trình & Thành tích</Typography>
-            <Stack spacing={1}>
-              <Stack direction="row" spacing={1}>
-                <Chip label="Đã hoàn thành: 124 buổi" variant="outlined" />
-                <Chip label="Tổng thời gian: 2.460 phút" variant="outlined" />
-              </Stack>
-              <Stack direction="row" spacing={1}>
-                <Chip label="7 ngày liên tiếp" icon={<EmojiEventsIcon />} variant="outlined" />
-                <Chip label="30 ngày liên tiếp" icon={<EmojiEventsIcon />} variant="outlined" />
-              </Stack>
-            </Stack>
+          {/* Workout info - 2 column balanced cards */}
+          <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 3 }}>
+            <Box sx={{ maxWidth: 520, mx: 'auto' }}>
+              <Typography variant="subtitle2" sx={{ mb: 1 }}>Thông tin tập luyện</Typography>
+              <Box sx={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 1,
+                justifyContent: 'center',
+                alignItems: 'stretch'
+              }}>
+              <Paper variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
+                <Stack alignItems="center" spacing={0.25} sx={{ textAlign: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">🎯 Mục tiêu</Typography>
+                  <Typography variant="body2" fontWeight={700}>{goal==='giamcan'?'Giảm cân':goal==='tangco'?'Tăng cơ':'Giữ dáng'}</Typography>
+                </Stack>
+              </Paper>
+              <Paper variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
+                <Stack alignItems="center" spacing={0.25} sx={{ textAlign: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">🏋️ Cấp độ</Typography>
+                  <Typography variant="body2" fontWeight={700}>{level==='begin'?'Mới bắt đầu':level==='inter'?'Trung cấp':'Nâng cao'}</Typography>
+                </Stack>
+              </Paper>
+              <Paper variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
+                <Stack alignItems="center" spacing={0.25} sx={{ textAlign: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">📏 Chiều cao</Typography>
+                  <Typography variant="body2" fontWeight={700}>{heightCm} cm</Typography>
+                </Stack>
+              </Paper>
+              <Paper variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
+                <Stack alignItems="center" spacing={0.25} sx={{ textAlign: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">⚖️ Cân nặng</Typography>
+                  <Typography variant="body2" fontWeight={700}>{weightKg} kg</Typography>
+                </Stack>
+              </Paper>
+              <Paper variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
+                <Stack alignItems="center" spacing={0.25} sx={{ textAlign: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">📊 BMI</Typography>
+                  <Typography variant="body2" fontWeight={700}>{bmi}</Typography>
+                </Stack>
+              </Paper>
+              <Paper variant="outlined" sx={{ p: 1, borderRadius: 2 }}>
+                <Stack alignItems="center" spacing={0.25} sx={{ textAlign: 'center' }}>
+                  <Typography variant="caption" color="text.secondary">🔥 Calo TB</Typography>
+                  <Typography variant="body2" fontWeight={700}>{avgCalories} kcal</Typography>
+                </Stack>
+              </Paper>
+              </Box>
+            </Box>
           </Paper>
 
           {/* Personal shortcuts */}

@@ -8,9 +8,12 @@ const theme = createTheme({
   palette: {
     mode: 'dark',
     primary: { main: '#16a34a' },
-    background: { default: '#0b0f13', paper: '#11161c' },
+    background: { default: '#0E0E0E', paper: '#1a1a1a' },
   },
-  shape: { borderRadius: 12 },
+  shape: { borderRadius: 16 },
+  typography: {
+    fontFamily: '"Inter", "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+  },
 })
 
 ReactDOM.createRoot(document.getElementById('app') as HTMLElement).render(

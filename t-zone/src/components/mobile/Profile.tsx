@@ -1,4 +1,4 @@
-import { AppBar, Avatar, Box, Button, Chip, Container, IconButton, LinearProgress, Paper, Stack, Typography, Toolbar } from '@mui/material'
+import { AppBar, Avatar, Box, Button, Chip, Container, IconButton, LinearProgress, Paper, Stack, Typography, Toolbar, Collapse, Tooltip } from '@mui/material'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import SettingsIcon from '@mui/icons-material/Settings'
@@ -6,14 +6,30 @@ import AssessmentIcon from '@mui/icons-material/Assessment'
 import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment'
 import { PieChart, Pie, Cell } from 'recharts'
 import { useNavigate } from 'react-router-dom'
+import { useState, useEffect } from 'react'
 
 const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.12)']
 
 export function Profile() {
   const navigate = useNavigate()
   const weeklyPercent = 74
-  const exp = 1200
-  const expGoal = 1500
+  
+  const [achvOpen, setAchvOpen] = useState<boolean>(false)
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
+
+  const badges = [
+    { id: 'b1', label: '7 ngày liên tiếp', achieved: true, current: 7, goal: 7 },
+    { id: 'b2', label: '30 ngày liên tiếp', achieved: false, current: 27, goal: 30 },
+    { id: 'b3', label: '100 Km', achieved: true, current: 100, goal: 100 },
+    { id: 'b4', label: '3000 kcal', achieved: false, current: 2200, goal: 3000 },
+    { id: 'b5', label: '50 buổi', achieved: true, current: 50, goal: 50 },
+    { id: 'b6', label: '10 thử thách', achieved: false, current: 6, goal: 10 },
+  ]
+  const badgesCount = `${badges.filter(b=>b.achieved).length}/${badges.length}`
 
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
@@ -34,7 +50,7 @@ export function Profile() {
             <Box sx={{ minWidth: 0 }}>
               <Stack spacing={0.5}>
                 <Stack direction="row" spacing={1} alignItems="center">
-                  <Typography variant="subtitle1" fontWeight={800}>Người dùng T-Zone</Typography>
+              <Typography variant="subtitle1" fontWeight={800}>Người dùng T-Zone</Typography>
                   <Chip size="small" icon={<EmojiEventsIcon fontSize="small" />} label="Rank A" color="success" variant="outlined" />
                 </Stack>
               </Stack>
@@ -44,16 +60,35 @@ export function Profile() {
         </Stack>
       </Paper>
 
-      {/* Badges & Level */}
+      {/* Achievements - collapsible card */}
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2 }}>
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>Thành tích & Huy hiệu</Typography>
-        <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
-          <Chip icon={<EmojiEventsIcon />} label="5 ngày liên tiếp" size="small" variant="outlined" />
-          <Chip icon={<LocalFireDepartmentIcon />} label="2000 kcal" size="small" variant="outlined" />
-          <Chip label="10Km/tuần" size="small" variant="outlined" />
+        <Stack direction="row" alignItems="center" justifyContent="space-between" onClick={()=>setAchvOpen(!achvOpen)} sx={{ cursor: 'pointer' }}>
+          <Typography variant="subtitle2">🏆 Thành tích</Typography>
+          <Chip size="small" label={badgesCount} color="success" variant="outlined" />
         </Stack>
-        <Typography variant="caption" color="text.secondary">{exp}/{expGoal} exp</Typography>
-        <LinearProgress variant="determinate" value={(exp/expGoal)*100} sx={{ height: 8, borderRadius: 5, mt: 0.5 }} />
+        <Collapse in={achvOpen} timeout={200} unmountOnExit>
+          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.25, mt: 1.25 }}>
+            {badges.map((b) => {
+              const percent = Math.min(100, Math.round((b.current / b.goal) * 100))
+              const content = (
+                <Box key={b.id} sx={{ p: 1, borderRadius: 2, border: '1px solid rgba(255,255,255,0.1)', bgcolor: b.achieved ? 'rgba(22,163,74,0.12)' : 'rgba(255,255,255,0.04)' }}>
+                  <Stack spacing={0.5} alignItems="center">
+                    <Box sx={{ fontSize: 20, color: b.achieved ? 'success.main' : 'text.disabled' }}>🏅</Box>
+                    <Typography variant="caption" align="center" sx={{ minHeight: 28, color: b.achieved ? 'inherit' : 'text.disabled' }}>{b.label}</Typography>
+                    <LinearProgress variant="determinate" value={percent} sx={{ width: '100%', height: 6, borderRadius: 999 }} />
+                    <Typography variant="caption" color="text.secondary">{b.current}/{b.goal}</Typography>
+                  </Stack>
+                </Box>
+              )
+              return b.achieved ? content : (
+                <Tooltip key={b.id} title={`Cần ${Math.max(0, b.goal - b.current)} nữa để mở khóa`} arrow>
+                  {content}
+                </Tooltip>
+              )
+            })}
+          </Box>
+          <Button variant="outlined" sx={{ mt: 1.5 }} onClick={()=>navigate('/profile/achievements', { replace: true })}>Xem tất cả thành tích</Button>
+        </Collapse>
       </Paper>
 
       {/* Plans */}
@@ -84,25 +119,44 @@ export function Profile() {
       {/* Personal Goals */}
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2 }}>
         <Typography variant="subtitle2" sx={{ mb: 1 }}>Mục tiêu cá nhân</Typography>
-        <Stack direction="row" spacing={2} alignItems="center" sx={{ mb: 1 }}>
-          <Box sx={{ width: 64, height: 64 }}>
-            <PieChart width={64} height={64}>
-              <Pie data={[{ value: weeklyPercent }, { value: 100 - weeklyPercent }]} dataKey="value" startAngle={90} endAngle={-270} innerRadius={18} outerRadius={26} stroke="none">
+        <Box sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr 1.4fr', sm: '1fr 1.4fr' },
+          gap: 1.5,
+          alignItems: 'center'
+        }}>
+          {/* Left: progress ring with percent */}
+          <Stack alignItems="center" spacing={0.5} sx={{ justifySelf: 'center' }}>
+            <Box sx={{ width: 72, height: 72 }}>
+              <PieChart width={72} height={72}>
+                <Pie data={[{ value: weeklyPercent }, { value: 100 - weeklyPercent }]} dataKey="value" startAngle={90} endAngle={-270} innerRadius={22} outerRadius={32} stroke="none">
                 <Cell fill={RING_COLORS[0]} />
                 <Cell fill={RING_COLORS[1]} />
               </Pie>
             </PieChart>
           </Box>
-          <Box>
-            <Typography variant="body2" color="text.secondary">Hoàn thành tuần</Typography>
+            <Typography variant="caption" color="text.secondary">Hoàn thành tuần</Typography>
             <Typography variant="h6" fontWeight={900}>{weeklyPercent}%</Typography>
+          </Stack>
+
+          {/* Right: bullet goals */}
+          <Box>
+            <Stack spacing={1}>
+              <Stack direction="row" spacing={1} alignItems="flex-start">
+                <Typography variant="caption" sx={{ mt: '2px' }}>•</Typography>
+                <Typography variant="caption" sx={{ flex: 1 }}>Giảm 2kg trong 4 tuần</Typography>
+              </Stack>
+              <Stack direction="row" spacing={1} alignItems="flex-start">
+                <Typography variant="caption" sx={{ mt: '2px' }}>•</Typography>
+                <Typography variant="caption" sx={{ flex: 1 }}>Duy trì 15km/tuần</Typography>
+              </Stack>
+              <Stack direction="row" spacing={1} alignItems="flex-start">
+                <Typography variant="caption" sx={{ mt: '2px' }}>•</Typography>
+                <Typography variant="caption" sx={{ flex: 1 }}>Đốt 6.000 kcal trong tháng</Typography>
+        </Stack>
+        </Stack>
           </Box>
-        </Stack>
-        <Stack spacing={0.75}>
-          <Typography variant="caption">• Giảm 2kg trong 4 tuần</Typography>
-          <Typography variant="caption">• Duy trì 15km/tuần</Typography>
-          <Typography variant="caption">• Đốt 6.000 kcal trong tháng</Typography>
-        </Stack>
+        </Box>
       </Paper>
 
       {/* Activity log */}

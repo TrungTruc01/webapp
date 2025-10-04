@@ -1,12 +1,14 @@
 import { Box, Chip, Container, IconButton, Paper, Stack, ToggleButton, ToggleButtonGroup, Typography, Button, Menu, MenuItem } from '@mui/material'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
+ 
 import IosShareIcon from '@mui/icons-material/IosShare'
 import FavoriteIcon from '@mui/icons-material/Favorite'
 import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment'
 import DirectionsRunIcon from '@mui/icons-material/DirectionsRun'
 import DirectionsWalkIcon from '@mui/icons-material/DirectionsWalk'
 import { PieChart, Pie, Cell, ResponsiveContainer, LineChart, Line, XAxis, YAxis, BarChart, Bar } from 'recharts'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 
 const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.12)']
 
@@ -33,12 +35,22 @@ const categories = [
 ]
 
 export function Reports() {
+  const navigate = useNavigate()
   const [scope, setScope] = useState<'week'|'month'>('week')
   const [hrAvailable, setHrAvailable] = useState<boolean>(true)
   const [metric, setMetric] = useState<'steps'|'distance'|'time'>('steps')
   const [menuAnchor, setMenuAnchor] = useState<null | HTMLElement>(null)
   const [tip, setTip] = useState<null | { label: string; value: number; x: number; y: number; kind?: 'line' | 'bar' }>(null)
+
+  // Scroll to top when component mounts
+  useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [])
+  
   const data = scope === 'week' ? weekData : monthData
+  
+
+  
   const totalMinutes = useMemo(() => data.reduce((s, d) => s + d.min, 0), [data])
   const goalMinutes = scope === 'week' ? 300 : 1200
   const percent = Math.min(100, Math.round((totalMinutes / goalMinutes) * 100))
@@ -48,11 +60,21 @@ export function Reports() {
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       {/* Header */}
-      <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
         <Typography variant="h6" fontWeight={800}>Báo cáo</Typography>
         <Stack direction="row" spacing={1}>
+          <Button 
+            variant="outlined" 
+            size="small" 
+            onClick={() => navigate('/runhistory')}
+            sx={{ mr: 1 }}
+          >
+            Lịch sử
+          </Button>
           <IconButton color="inherit" aria-label="Xuất báo cáo"><IosShareIcon /></IconButton>
-          <IconButton color="inherit" aria-label="Chọn thời gian"><CalendarMonthIcon /></IconButton>
+          <IconButton color="inherit" aria-label="Chọn thời gian" onClick={()=>navigate('/reports/calendar')}>
+            <CalendarMonthIcon />
+          </IconButton>
         </Stack>
       </Stack>
 
@@ -148,6 +170,8 @@ export function Reports() {
           )}
         </Box>
       </Paper>
+
+    {/* Monthly Calendar Dialog removed; moved to ReportsCalendar screen */}
 
       {/* Categories */}
       <Stack spacing={1.5}>

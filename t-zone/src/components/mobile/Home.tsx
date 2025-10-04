@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import SearchIcon from '@mui/icons-material/Search'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
-import CardGiftcardIcon from '@mui/icons-material/CardGiftcard'
+ 
 import ExploreIcon from '@mui/icons-material/Explore'
 import HomeIcon from '@mui/icons-material/Home'
 import TimelineIcon from '@mui/icons-material/Timeline'
@@ -18,6 +18,13 @@ import { Profile } from './Profile'
 import { Settings } from './Settings'
 import { PersonalInfo } from './PersonalInfo'
 import { EditProfile } from './EditProfile'
+import { Achievements } from './Achievements'
+import { ReportsCalendar } from './ReportsCalendar'
+import { RunActivity } from './RunActivity'
+import { Meditation } from './Meditation'
+import { Workout } from './Workout'
+import { Nutrition } from './Nutrition'
+import { Smartwatch } from './Smartwatch'
 
 export function Home() {
   const [showUtilities, setShowUtilities] = useState(false)
@@ -31,8 +38,24 @@ export function Home() {
   const isSettings = location.pathname.startsWith('/settings')
   const isPersonal = location.pathname.startsWith('/personal')
   const isEditProfile = location.pathname.startsWith('/edit-profile')
-  const isHome = !isExplore && !isChallenges && !isRanking && !isReports && !isProfile && !isSettings && !isPersonal && !isEditProfile
-  const hideBottomNav = isSettings || isPersonal || isEditProfile
+  const isAchievements = location.pathname.startsWith('/profile/achievements')
+  const isReportsCalendar = location.pathname.startsWith('/reports/calendar')
+  const isRunActivity = location.pathname.startsWith('/run')
+  const isMeditation = location.pathname.startsWith('/meditation')
+  const isWorkout = location.pathname.startsWith('/workout')
+  const isCalendar = location.pathname.startsWith('/calendar')
+  const isNutrition = location.pathname.startsWith('/nutrition')
+  const isSmartwatch = location.pathname.startsWith('/smartwatch')
+  const isRunHistory = location.pathname.startsWith('/runhistory')
+  const isHome = !isExplore && !isChallenges && !isRanking && !isReports && !isProfile && !isSettings && !isPersonal && !isEditProfile && !isAchievements && !isReportsCalendar && !isRunActivity && !isMeditation && !isWorkout && !isCalendar && !isNutrition && !isSmartwatch && !isRunHistory
+  
+  // Debug
+  console.log('=== DEBUG ===')
+  console.log('pathname:', location.pathname)
+  console.log('isRunHistory:', isRunHistory)
+  console.log('isHome:', isHome)
+  
+  const hideBottomNav = isSettings || isPersonal || isEditProfile || isAchievements || isRunActivity || isMeditation || isWorkout || isCalendar || isRanking || isNutrition || isSmartwatch || isRunHistory
   const currentIndex = location.pathname.startsWith('/explore') ? 1 : location.pathname.startsWith('/challenges') ? 2 : location.pathname.startsWith('/reports') ? 3 : location.pathname.startsWith('/profile') ? 4 : 0
   return (
     <Box sx={{ pb: 8 }}>
@@ -47,7 +70,6 @@ export function Home() {
               <Stack direction="row">
                 <IconButton color="inherit"><SearchIcon /></IconButton>
                 <IconButton color="inherit"><NotificationsNoneIcon /></IconButton>
-                <IconButton color="inherit"><CardGiftcardIcon /></IconButton>
               </Stack>
             </Stack>
           </Container>
@@ -61,8 +83,12 @@ export function Home() {
           <Challenges />
         ) : isRanking ? (
           <Ranking />
+        ) : isReportsCalendar ? (
+          <ReportsCalendar />
         ) : isReports ? (
           <Reports />
+        ) : isAchievements ? (
+          <Achievements />
         ) : isProfile ? (
           <Profile />
         ) : isSettings ? (
@@ -71,6 +97,34 @@ export function Home() {
           <PersonalInfo />
         ) : isEditProfile ? (
           <EditProfile />
+        ) : isRunActivity ? (
+          <RunActivity />
+        ) : isMeditation ? (
+          <Meditation />
+        ) : isWorkout ? (
+          <Workout />
+        ) : isCalendar ? (
+          <ReportsCalendar />
+        ) : isNutrition ? (
+          <Nutrition />
+        ) : isSmartwatch ? (
+          <Smartwatch />
+        ) : isRunHistory ? (
+          <div style={{ padding: '20px', textAlign: 'center', minHeight: '100vh', backgroundColor: '#0E0E0E' }}>
+            <h1 style={{ color: 'white', fontSize: '24px', marginBottom: '20px' }}>🎉 ĐÃ CHUYỂN ĐẾN TRANG LỊCH SỬ!</h1>
+            <p style={{ color: 'white', fontSize: '16px', marginBottom: '20px' }}>URL: {location.pathname}</p>
+            <div style={{ backgroundColor: '#1f2937', padding: '20px', borderRadius: '8px', marginBottom: '20px' }}>
+              <h2 style={{ color: 'white', marginBottom: '10px' }}>Thống kê tổng quát</h2>
+              <p style={{ color: '#d1d5db' }}>• Tổng quãng đường: 156.8 km</p>
+              <p style={{ color: '#d1d5db' }}>• Tổng thời gian: 24:35:42</p>
+              <p style={{ color: '#d1d5db' }}>• Tổng calories: 12,450</p>
+            </div>
+            <div style={{ backgroundColor: '#1f2937', padding: '20px', borderRadius: '8px' }}>
+              <h2 style={{ color: 'white', marginBottom: '10px' }}>Hoạt động gần đây</h2>
+              <p style={{ color: '#d1d5db' }}>• Chạy bộ - 14/10/2024: 3.2 km, 18:45, 245 cal</p>
+              <p style={{ color: '#d1d5db' }}>• Chạy bộ - 13/10/2024: 7.5 km, 42:30, 580 cal</p>
+            </div>
+          </div>
         ) : (
           <>
             <Card variant="outlined" sx={{ mb: 2, background: 'linear-gradient(135deg, rgba(22,163,74,0.25), transparent)' }}>

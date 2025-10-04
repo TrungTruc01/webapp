@@ -6,6 +6,8 @@ import FitnessCenterIcon from '@mui/icons-material/FitnessCenter'
 import RestaurantIcon from '@mui/icons-material/Restaurant'
 import LeaderboardIcon from '@mui/icons-material/Leaderboard'
 import WatchIcon from '@mui/icons-material/Watch'
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
+import { useNavigate } from 'react-router-dom'
 
 const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.08)']
 
@@ -88,13 +90,15 @@ function MiniChallenge() {
 type DashProps = { showUtilities: boolean; onToggleUtilities: () => void }
 
 export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
+    const navigate = useNavigate()
     const quick = [
-        { icon: <DirectionsRunIcon />, label: 'Chạy bộ' },
-        { icon: <SelfImprovementIcon />, label: 'Thiền' },
-        { icon: <FitnessCenterIcon />, label: 'Tập luyện' },
-        { icon: <RestaurantIcon />, label: 'Chế độ ăn' },
-        { icon: <LeaderboardIcon />, label: 'Xếp hạng' },
-        { icon: <WatchIcon />, label: 'Smartwatch' },
+        { icon: <DirectionsRunIcon />, label: 'Chạy bộ', route: '/run' },
+        { icon: <SelfImprovementIcon />, label: 'Thiền', route: '/meditation' },
+        { icon: <FitnessCenterIcon />, label: 'Tập luyện', route: '/workout' },
+        { icon: <RestaurantIcon />, label: 'Chế độ ăn', route: '/nutrition' },
+        { icon: <LeaderboardIcon />, label: 'Xếp hạng', route: '/ranking' },
+        { icon: <WatchIcon />, label: 'Smartwatch', route: '/smartwatch' },
+        { icon: <CalendarMonthIcon />, label: 'Lịch', route: '/calendar' },
     ]
 
     return (
@@ -115,7 +119,26 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
             <Collapse in={showUtilities} timeout={200} unmountOnExit>
                 <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: 'repeat(4, 1fr)' }}>
                     {quick.map((q) => (
-                        <Box key={q.label} className="rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 transition">
+                        <Box
+                            key={q.label}
+                            onClick={() => { 
+                              if (q.route) {
+                                if (q.label === 'Lịch') {
+                                  navigate(q.route, { state: { from: 'home' } })
+                                } else if (q.label === 'Xếp hạng') {
+                                  navigate(q.route, { state: { from: 'home' } })
+                                } else if (q.label === 'Chế độ ăn') {
+                                  navigate(q.route, { state: { from: 'home' } })
+                                } else if (q.label === 'Smartwatch') {
+                                  navigate(q.route, { state: { from: 'home' } })
+                                } else {
+                                  navigate(q.route)
+                                }
+                              }
+                            }}
+                            className="rounded-2xl bg-white/5 hover:bg-white/10 border border-white/10 transition"
+                            sx={{ cursor: 'pointer' }}
+                        >
                             <Stack alignItems="center" justifyContent="center" spacing={0.75} sx={{ py: 2.5 }}>
                                 <Box sx={{ color: 'rgba(255,255,255,0.9)' }}>{q.icon}</Box>
                                 <Typography variant="caption" align="center" sx={{ lineHeight: 1.1 }}>{q.label}</Typography>
