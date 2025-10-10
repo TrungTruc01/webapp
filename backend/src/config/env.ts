@@ -1,0 +1,41 @@
+import dotenv from 'dotenv';
+import { z } from 'zod';
+
+dotenv.config();
+
+const envSchema = z.object({
+  PORT: z.string().default('3000'),
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  DB_HOST: z.string().default('127.0.0.1'),
+  DB_PORT: z.string().default('3306'),
+  DB_USER: z.string().default('root'),
+  DB_PASSWORD: z.string().default(''),
+  DB_NAME: z.string().default('tzone_app'),
+  CORS_ORIGIN: z.string().default('http://localhost:5175')
+});
+
+const parsed = envSchema.safeParse(process.env);
+
+if (!parsed.success) {
+  // Only log critical validation summary to avoid leaking envs
+  // Future maintainers: set ZOD_ERROR_VERBOSE=true if you need full detail locally
+  // eslint-disable-next-line no-console
+  console.error('Invalid environment variables');
+  process.exit(1);
+}
+
+export const env = {
+  port: parseInt(parsed.data.PORT, 10),
+  nodeEnv: parsed.data.NODE_ENV,
+  db: {
+    host: parsed.data.DB_HOST,
+    port: parseInt(parsed.data.DB_PORT, 10),
+    user: parsed.data.DB_USER,
+    password: parsed.data.DB_PASSWORD,
+    database: parsed.data.DB_NAME
+  },
+  corsOrigin: parsed.data.CORS_ORIGIN
+};
+
+export type AppEnv = typeof env;
+

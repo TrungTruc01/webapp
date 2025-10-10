@@ -1,0 +1,37 @@
+import { initializeApp, getApps, type FirebaseApp } from 'firebase/app'
+import { getAuth, type Auth } from 'firebase/auth'
+import { getFirestore, type Firestore } from 'firebase/firestore'
+import { getAnalytics, type Analytics, isSupported } from 'firebase/analytics'
+
+let app: FirebaseApp
+let auth: Auth
+let db: Firestore
+let analytics: Analytics | undefined
+
+export function getFirebase() {
+  if (!app) {
+    // Firebase config for project tzone-0273
+    const config = {
+      apiKey: 'AIzaSyBy4Cq0dytQ9Q6KCk3PwHqDtp5Y7QlHy3k',
+      authDomain: 'tzone-0273.firebaseapp.com',
+      projectId: 'tzone-0273',
+      storageBucket: 'tzone-0273.firebasestorage.app',
+      messagingSenderId: '678967777919',
+      appId: '1:678967777919:web:b75c037ec03e0a5928fd4a',
+      measurementId: 'G-4P4LVRWZY6',
+    }
+
+    // Avoid re-init during HMR
+    app = getApps().length ? getApps()[0]! : initializeApp(config)
+    auth = getAuth(app)
+    db = getFirestore(app)
+    // Analytics only works on web with supported environment (https, not SSR)
+    void isSupported().then((ok) => {
+      if (ok) analytics = getAnalytics(app)
+    })
+  }
+
+  return { app, auth, db, analytics }
+}
+
+export type { FirebaseApp }

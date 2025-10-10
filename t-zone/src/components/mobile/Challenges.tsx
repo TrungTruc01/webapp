@@ -49,7 +49,7 @@ export function Challenges() {
   }, [])
 
   return (
-    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 0, pb: 10 }}>
       {/* Header */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
         <Typography variant="h6" fontWeight={800}>Thử thách</Typography>

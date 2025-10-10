@@ -26,7 +26,7 @@ export function Ranking() {
   const arranged = [topWithRank[1], topWithRank[0], topWithRank[2]]
 
   return (
-    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 0, pb: 10 }}>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
         <IconButton color="inherit" onClick={() => {
           const fromHome = (location.state as any)?.from === 'home'

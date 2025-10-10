@@ -58,19 +58,12 @@ export function Reports() {
   const bestDay = scope === 'week' ? weekData.reduce((a,b)=> a.min>b.min?a:b) : monthData.reduce((a,b)=> a.min>b.min?a:b)
 
   return (
-    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 0, pb: 10 }}>
       {/* Header */}
         <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
         <Typography variant="h6" fontWeight={800}>Báo cáo</Typography>
         <Stack direction="row" spacing={1}>
-          <Button 
-            variant="outlined" 
-            size="small" 
-            onClick={() => navigate('/runhistory')}
-            sx={{ mr: 1 }}
-          >
-            Lịch sử
-          </Button>
+          
           <IconButton color="inherit" aria-label="Xuất báo cáo"><IosShareIcon /></IconButton>
           <IconButton color="inherit" aria-label="Chọn thời gian" onClick={()=>navigate('/reports/calendar')}>
             <CalendarMonthIcon />

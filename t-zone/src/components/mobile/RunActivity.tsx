@@ -109,7 +109,9 @@ export function RunActivity() {
         </IconButton>
         <Typography variant="h6" fontWeight={800} sx={{ flex: 1 }}>Chạy bộ</Typography>
         <IconButton color="inherit"><Share /></IconButton>
-        <IconButton color="inherit" onClick={() => navigate('/runhistory')}><History /></IconButton>
+        <IconButton color="inherit" onClick={() => navigate('/runhistory')}>
+          <History/>
+        </IconButton>
       </Stack>
 
       <Container maxWidth={false} sx={{ px: 0, py: 2 }}>

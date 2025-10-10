@@ -32,7 +32,7 @@ export function Profile() {
   const badgesCount = `${badges.filter(b=>b.achieved).length}/${badges.length}`
 
   return (
-    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
+    <Container maxWidth={false} sx={{ px: 0, py: 0, pb: 10 }}>
       {/* Top AppBar */}
       <AppBar position="sticky" color="transparent" elevation={0} sx={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
         <Toolbar sx={{ px: 2, minHeight: 56 }}>

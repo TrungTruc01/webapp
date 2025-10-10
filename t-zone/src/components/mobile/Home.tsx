@@ -2,7 +2,8 @@ import { AppBar, Avatar, BottomNavigation, BottomNavigationAction, Box, Card, Ca
 import { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import SearchIcon from '@mui/icons-material/Search'
-import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
+import { Notifications } from './Notifications'
+import { SearchOverlay } from './SearchOverlay'
  
 import ExploreIcon from '@mui/icons-material/Explore'
 import HomeIcon from '@mui/icons-material/Home'
@@ -28,6 +29,7 @@ import { Smartwatch } from './Smartwatch'
 
 export function Home() {
   const [showUtilities, setShowUtilities] = useState(false)
+  const [showSearch, setShowSearch] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
   const isExplore = location.pathname.startsWith('/explore')
@@ -49,12 +51,6 @@ export function Home() {
   const isRunHistory = location.pathname.startsWith('/runhistory')
   const isHome = !isExplore && !isChallenges && !isRanking && !isReports && !isProfile && !isSettings && !isPersonal && !isEditProfile && !isAchievements && !isReportsCalendar && !isRunActivity && !isMeditation && !isWorkout && !isCalendar && !isNutrition && !isSmartwatch && !isRunHistory
   
-  // Debug
-  console.log('=== DEBUG ===')
-  console.log('pathname:', location.pathname)
-  console.log('isRunHistory:', isRunHistory)
-  console.log('isHome:', isHome)
-  
   const hideBottomNav = isSettings || isPersonal || isEditProfile || isAchievements || isRunActivity || isMeditation || isWorkout || isCalendar || isRanking || isNutrition || isSmartwatch || isRunHistory
   const currentIndex = location.pathname.startsWith('/explore') ? 1 : location.pathname.startsWith('/challenges') ? 2 : location.pathname.startsWith('/reports') ? 3 : location.pathname.startsWith('/profile') ? 4 : 0
   return (
@@ -68,8 +64,13 @@ export function Home() {
                 <Typography variant="subtitle2">Xin chào!</Typography>
               </Stack>
               <Stack direction="row">
-                <IconButton color="inherit"><SearchIcon /></IconButton>
-                <IconButton color="inherit"><NotificationsNoneIcon /></IconButton>
+                <IconButton 
+                  color="inherit" 
+                  onClick={() => setShowSearch(true)}
+                >
+                  <SearchIcon />
+                </IconButton>
+                <Notifications />
               </Stack>
             </Stack>
           </Container>
@@ -163,6 +164,12 @@ export function Home() {
           </BottomNavigation>
         </Box>
       )}
+
+      {/* Search Overlay */}
+      <SearchOverlay 
+        isOpen={showSearch} 
+        onClose={() => setShowSearch(false)} 
+      />
 
     </Box>
   )
