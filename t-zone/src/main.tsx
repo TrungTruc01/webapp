@@ -25,17 +25,30 @@ ReactDOM.createRoot(document.getElementById('app') as HTMLElement).render(
   </React.StrictMode>,
 )
 
-// Register service worker for PWA
+// Service worker: unregister in dev, register only in production
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js')
-      .then((registration) => {
-        console.log('SW registered: ', registration);
-      })
-      .catch((registrationError) => {
-        console.log('SW registration failed: ', registrationError);
-      });
-  });
+  // Extra safeguard: if running on the Vite dev port, always unregister
+  if (window.location.port === '5175') {
+    navigator.serviceWorker.getRegistrations().then((registrations) => {
+      registrations.forEach((r) => r.unregister())
+    })
+  } else if (import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js')
+        .then(async (registration) => {
+          console.log('SW registered: ', registration)
+          try {
+            await registration.update()
+            if (registration.waiting) {
+              registration.waiting.postMessage({ type: 'SKIP_WAITING' })
+            }
+          } catch {}
+        })
+        .catch((registrationError) => {
+          console.log('SW registration failed: ', registrationError)
+        })
+    })
+  }
 }
 
 

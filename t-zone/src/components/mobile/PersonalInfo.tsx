@@ -4,9 +4,11 @@ import EditIcon from '@mui/icons-material/Edit'
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
 import { useNavigate } from 'react-router-dom'
 import { useMemo, useRef, useState, useEffect } from 'react'
+import { useUserData } from '../../services/userData.tsx'
 
 export function PersonalInfo() {
   const navigate = useNavigate()
+  const { data, save, loading } = useUserData()
 
   // Avatar & cover state (demo only; could be wired to backend/localStorage)
   const [avatarUrl, setAvatarUrl] = useState<string>('')
@@ -24,6 +26,21 @@ export function PersonalInfo() {
   const [level, setLevel] = useState<'begin'|'inter'|'adv'>('inter')
   const [heightCm, setHeightCm] = useState<number>(170)
   const [weightKg, setWeightKg] = useState<number>(65)
+
+  // Basic profile fields synced with Firestore
+  const [fullName, setFullName] = useState<string>('')
+  const [email, setEmail] = useState<string>('')
+  const [phone, setPhone] = useState<string>('')
+  const [gender, setGender] = useState<'male'|'female'|'other'>('other')
+
+  useEffect(() => {
+    if (!loading) {
+      setFullName(data?.fullName || '')
+      setEmail(data?.email || '')
+      setPhone(data?.phone || '')
+      setGender((data?.gender as any) || 'other')
+    }
+  }, [data, loading])
 
   const bmi = useMemo(() => {
     const h = heightCm / 100
@@ -80,7 +97,7 @@ export function PersonalInfo() {
 
         {/* Name and membership rank */}
         <Stack alignItems="center" spacing={0.5} sx={{ mb: 2 }}>
-          <Typography variant="subtitle1" fontWeight={800}>TRUNG TRỰC</Typography>
+          <Typography variant="subtitle1" fontWeight={800}>{loading ? 'Đang tải…' : (fullName || 'Người dùng')}</Typography>
           <Chip size="small" label="Vàng" color="success" variant="outlined" />
         </Stack>
 
@@ -90,17 +107,21 @@ export function PersonalInfo() {
           <Paper variant="outlined" sx={{ p: 1.75, borderRadius: 3 }}>
             <Typography variant="subtitle2" sx={{ mb: 2 }}>Thông tin cơ bản</Typography>
             <Stack spacing={2}>
-              <TextField size="small" type="date" label="Ngày sinh" InputLabelProps={{ shrink: true }} fullWidth />
+              <TextField size="small" label="Họ và tên" value={fullName} onChange={(e)=>setFullName(e.target.value)} fullWidth />
               <FormControl size="small">
                 <InputLabel>Giới tính</InputLabel>
-                <Select label="Giới tính" defaultValue="nam">
-                  <MenuItem value="nam">Nam</MenuItem>
-                  <MenuItem value="nu">Nữ</MenuItem>
-                  <MenuItem value="khac">Khác</MenuItem>
+                <Select label="Giới tính" value={gender} onChange={(e)=>setGender(e.target.value as any)}>
+                  <MenuItem value="male">Nam</MenuItem>
+                  <MenuItem value="female">Nữ</MenuItem>
+                  <MenuItem value="other">Khác</MenuItem>
                 </Select>
               </FormControl>
-              <TextField size="small" type="email" label="Email" fullWidth />
-              <TextField size="small" label="Số điện thoại" fullWidth />
+              <TextField size="small" type="email" label="Email" value={email} onChange={(e)=>setEmail(e.target.value)} fullWidth />
+              <TextField size="small" label="Số điện thoại" value={phone} onChange={(e)=>setPhone(e.target.value)} fullWidth />
+              <Stack direction="row" spacing={1}>
+                <Button variant="contained" onClick={async()=>{ await save({ fullName, email, phone, gender }); }}>Lưu</Button>
+                <Button variant="outlined" onClick={()=>{ setFullName(data?.fullName || ''); setEmail(data?.email || ''); setPhone(data?.phone || ''); setGender((data?.gender as any) || 'other'); }}>Hoàn tác</Button>
+              </Stack>
             </Stack>
           </Paper>
 

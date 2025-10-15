@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { diagnosticQuery } from '../config/db';
 import authRoutes from './auth.routes';
+import usersRoutes from './users.routes';
 
 const router = Router();
 
@@ -18,6 +19,7 @@ router.get('/db/diagnostics', async (_req: Request, res: Response) => {
 });
 
 router.use('/auth', authRoutes);
+router.use('/users', usersRoutes);
 
 export default router;
 

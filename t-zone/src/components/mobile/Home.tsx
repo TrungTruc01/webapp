@@ -1,5 +1,6 @@
 import { AppBar, Avatar, BottomNavigation, BottomNavigationAction, Box, Card, CardContent, Container, IconButton, Stack, Typography } from '@mui/material'
-import { useState } from 'react'
+import { useUserData } from '../../services/userData.tsx'
+import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import SearchIcon from '@mui/icons-material/Search'
 import { Notifications } from './Notifications'
@@ -32,6 +33,7 @@ export function Home() {
   const [showSearch, setShowSearch] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
+  const { data } = useUserData()
   const isExplore = location.pathname.startsWith('/explore')
   const isChallenges = location.pathname.startsWith('/challenges')
   const isRanking = location.pathname.startsWith('/ranking')
@@ -53,6 +55,13 @@ export function Home() {
   
   const hideBottomNav = isSettings || isPersonal || isEditProfile || isAchievements || isRunActivity || isMeditation || isWorkout || isCalendar || isRanking || isNutrition || isSmartwatch || isRunHistory
   const currentIndex = location.pathname.startsWith('/explore') ? 1 : location.pathname.startsWith('/challenges') ? 2 : location.pathname.startsWith('/reports') ? 3 : location.pathname.startsWith('/profile') ? 4 : 0
+
+  // Đảm bảo khi vào Home (sau đăng nhập hoặc điều hướng) luôn ở đầu trang
+  useEffect(() => {
+    if (isHome) {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
+    }
+  }, [isHome, location.pathname])
   return (
     <Box sx={{ pb: 8 }}>
       {isHome && (
@@ -61,7 +70,7 @@ export function Home() {
             <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ py: 1 }}>
               <Stack direction="row" alignItems="center" spacing={1.5} onClick={()=>navigate('/personal')} sx={{ cursor: 'pointer' }}>
                 <Avatar sx={{ width: 28, height: 28 }}>T</Avatar>
-                <Typography variant="subtitle2">Xin chào!</Typography>
+                <Typography variant="subtitle2">Xin chào{data?.fullName ? `, ${data.fullName}` : '!'}</Typography>
               </Stack>
               <Stack direction="row">
                 <IconButton 

@@ -11,7 +11,11 @@ const envSchema = z.object({
   DB_USER: z.string().default('root'),
   DB_PASSWORD: z.string().default(''),
   DB_NAME: z.string().default('tzone_app'),
-  CORS_ORIGIN: z.string().default('http://localhost:5175')
+  CORS_ORIGIN: z.string().default('http://localhost:5175'),
+  ADMIN_EMAIL: z.string().optional(),
+  ADMIN_PASSWORD: z.string().optional(),
+  ADMIN_FULL_NAME: z.string().optional(),
+  ADMIN_USERNAME: z.string().optional()
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -34,7 +38,13 @@ export const env = {
     password: parsed.data.DB_PASSWORD,
     database: parsed.data.DB_NAME
   },
-  corsOrigin: parsed.data.CORS_ORIGIN
+  corsOrigin: parsed.data.CORS_ORIGIN,
+  adminSeed: {
+    email: parsed.data.ADMIN_EMAIL || '',
+    password: parsed.data.ADMIN_PASSWORD || 'admin1',
+    fullName: parsed.data.ADMIN_FULL_NAME || 'Administrator',
+    username: parsed.data.ADMIN_USERNAME || 'admin'
+  }
 };
 
 export type AppEnv = typeof env;

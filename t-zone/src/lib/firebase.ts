@@ -24,6 +24,13 @@ export function getFirebase() {
     // Avoid re-init during HMR
     app = getApps().length ? getApps()[0]! : initializeApp(config)
     auth = getAuth(app)
+    // Set auth language for SMS/Email flows
+    auth.languageCode = 'vi'
+    // Optional test mode (ONLY if explicitly enabled)
+    const testPhoneFlag = (import.meta?.env?.VITE_FIREBASE_TEST_PHONE || '').toString().toLowerCase()
+    if (testPhoneFlag === 'true') {
+      try { (auth as any).settings.appVerificationDisabledForTesting = true } catch {}
+    }
     db = getFirestore(app)
     // Analytics only works on web with supported environment (https, not SSR)
     void isSupported().then((ok) => {

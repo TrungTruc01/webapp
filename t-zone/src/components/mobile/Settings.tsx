@@ -17,17 +17,32 @@ import OpacityIcon from '@mui/icons-material/Opacity'
 import SelfImprovementIcon from '@mui/icons-material/SelfImprovement'
 import LanguageIcon from '@mui/icons-material/Language'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { useUserData } from '../../services/userData.tsx'
+import { signOut } from 'firebase/auth'
+import { getFirebase } from '../../lib/firebase'
 import { useState, useEffect } from 'react'
 
 export function Settings() {
   const navigate = useNavigate()
   const location = useLocation()
   const sub = location.pathname.split('/')[2] || ''
+  const { data, save } = useUserData()
 
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
+
+  useEffect(() => {
+    if (data?.preferences) {
+      const p: any = data.preferences
+      if (p.darkMode !== undefined) setDarkMode(!!p.darkMode)
+      if (p.fontSize) setFontSize(p.fontSize)
+      if (p.language) setLanguage(p.language)
+      if (p.distanceUnit) setDistanceUnit(p.distanceUnit)
+      if (p.energyUnit) setEnergyUnit(p.energyUnit)
+    }
+  }, [data])
 
   // AppBar removed; keeping placeholders for previous handlers removed
 
@@ -96,7 +111,7 @@ export function Settings() {
             ))}
 
             {/* Logout button */}
-            <Button fullWidth variant="outlined" color="error" startIcon={<LogoutIcon />} sx={{ mt: 0.5 }}>Đăng xuất</Button>
+            <Button fullWidth variant="outlined" color="error" startIcon={<LogoutIcon />} sx={{ mt: 0.5 }} onClick={()=>setLogoutOpen(true)}>Đăng xuất</Button>
           </Stack>
         ) : (
           sub === 'security' ? (
@@ -192,11 +207,11 @@ export function Settings() {
             <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
               <Stack spacing={2}>
                 <Stack direction="row" alignItems="center" spacing={1}><ColorLensIcon /><Typography variant="subtitle2">Chế độ nền</Typography></Stack>
-                <FormControlLabel control={<Switch checked={darkMode} onChange={(_, v)=>setDarkMode(v)} />} label="Dark mode" />
+                <FormControlLabel control={<Switch checked={darkMode} onChange={async (_, v)=>{ setDarkMode(v); await save({ preferences: { ...(data?.preferences||{}), darkMode: v } }) }} />} label="Dark mode" />
                 <Divider sx={{ opacity: 0.1 }} />
                 <FormControl>
                   <FormLabel>Kích thước chữ</FormLabel>
-                  <RadioGroup row value={fontSize} onChange={(e)=>setFontSize(e.target.value)}>
+                  <RadioGroup row value={fontSize} onChange={async (e)=>{ const val = e.target.value; setFontSize(val); await save({ preferences: { ...(data?.preferences||{}), fontSize: val } }) }}>
                     <FormControlLabel value="sm" control={<Radio />} label="Nhỏ" />
                     <FormControlLabel value="md" control={<Radio />} label="Trung bình" />
                     <FormControlLabel value="lg" control={<Radio />} label="Lớn" />
@@ -205,7 +220,7 @@ export function Settings() {
                 <Divider sx={{ opacity: 0.1 }} />
                 <FormControl size="small">
                   <InputLabel><LanguageIcon sx={{ mr: 1 }} />Ngôn ngữ</InputLabel>
-                  <Select label="Ngôn ngữ" value={language} onChange={(e)=>setLanguage(String(e.target.value))}>
+                  <Select label="Ngôn ngữ" value={language} onChange={async (e)=>{ const val = String(e.target.value); setLanguage(val); await save({ preferences: { ...(data?.preferences||{}), language: val } }) }}>
                     <MenuItem value="vi">Tiếng Việt</MenuItem>
                     <MenuItem value="en">English</MenuItem>
                   </Select>
@@ -217,14 +232,14 @@ export function Settings() {
               <Stack spacing={2}>
                 <FormControl size="small">
                   <InputLabel>Đơn vị quãng đường</InputLabel>
-                  <Select label="Đơn vị quãng đường" value={distanceUnit} onChange={(e)=>setDistanceUnit(String(e.target.value))}>
+                  <Select label="Đơn vị quãng đường" value={distanceUnit} onChange={async (e)=>{ const val = String(e.target.value); setDistanceUnit(val); await save({ preferences: { ...(data?.preferences||{}), distanceUnit: val } }) }}>
                     <MenuItem value="km">Kilometer (km)</MenuItem>
                     <MenuItem value="mile">Mile</MenuItem>
                   </Select>
                 </FormControl>
                 <FormControl size="small">
                   <InputLabel>Năng lượng</InputLabel>
-                  <Select label="Năng lượng" value={energyUnit} onChange={(e)=>setEnergyUnit(String(e.target.value))}>
+                  <Select label="Năng lượng" value={energyUnit} onChange={async (e)=>{ const val = String(e.target.value); setEnergyUnit(val); await save({ preferences: { ...(data?.preferences||{}), energyUnit: val } }) }}>
                     <MenuItem value="kcal">kcal</MenuItem>
                     <MenuItem value="kj">kJ</MenuItem>
                   </Select>
@@ -276,7 +291,7 @@ export function Settings() {
         </DialogContent>
         <DialogActions>
           <Button onClick={()=>setLogoutOpen(false)}>Hủy</Button>
-          <Button color="error" variant="contained" onClick={()=>{ setLogoutOpen(false); navigate('/'); }}>Đăng xuất</Button>
+          <Button color="error" variant="contained" onClick={async ()=>{ setLogoutOpen(false); const { auth } = getFirebase(); try { await signOut(auth); } catch {} finally { navigate('/login'); } }}>Đăng xuất</Button>
         </DialogActions>
       </Dialog>
     </Box>

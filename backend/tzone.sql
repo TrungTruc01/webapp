@@ -5,6 +5,7 @@ USE tzone_app;
 
 CREATE TABLE users (
     id INT AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(30) UNIQUE NOT NULL,
     full_name VARCHAR(100) NOT NULL,
     email VARCHAR(100) UNIQUE NOT NULL,
     phone VARCHAR(10) DEFAULT NULL,
@@ -153,12 +154,13 @@ CREATE TABLE settings (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
-INSERT INTO users (full_name, email, password, gender)
-VALUES ('Nguyễn Văn A', 'user@tzone.com', '$2b$10$examplehash', 'male');
+INSERT INTO users (username, full_name, email, password, gender)
+VALUES ('nguyen_van_a', 'Nguyễn Văn A', 'user@tzone.com', '$2b$10$examplehash', 'male');
 
 INSERT INTO workouts (title, description, category, duration, calories)
 VALUES ('Chạy bộ buổi sáng', 'Khởi động nhẹ, cải thiện tim mạch.', 'cardio', 30, 200);
 
 INSERT INTO challenges (title, description, target_value, unit, reward_points)
 VALUES ('30 phút mỗi ngày', 'Duy trì thói quen tập thể dục liên tục 7 ngày', 30, 'minutes', 100);
+
 

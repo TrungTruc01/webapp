@@ -5,6 +5,7 @@ import { signUpWithEmail } from '../../services/firebaseAuth'
 
 export function Register() {
   const [fullName, setFullName] = useState('')
+  const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
@@ -14,14 +15,18 @@ export function Register() {
   const [loading, setLoading] = useState(false)
   const [serverErr, setServerErr] = useState<string>('')
   const [serverMsg, setServerMsg] = useState<string>('')
-  const [errors, setErrors] = useState<{ fullName?: string; email?: string; phone?: string; password?: string; confirm?: string; accept?: string }>({})
+  const [errors, setErrors] = useState<{ fullName?: string; username?: string; email?: string; phone?: string; password?: string; confirm?: string; accept?: string }>({})
   const navigate = useNavigate()
 
   function validate() {
     const next: typeof errors = {}
     if (!fullName) next.fullName = 'Vui lòng nhập họ tên'
+    if (!username) next.username = 'Vui lòng nhập tên người dùng'
+    if (username && !/^[a-zA-Z0-9_]{3,30}$/.test(username)) next.username = 'Chỉ chữ, số, _ và 3-30 ký tự'
     if (!email) next.email = 'Vui lòng nhập email'
-    if (password.length < 8) next.password = 'Mật khẩu tối thiểu 8 ký tự'
+    // Chính sách mật khẩu: tối thiểu 6 ký tự, có hoa, thường, số, ký tự đặc biệt
+    const strongPwd = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^\w\s]).{6,}$/
+    if (!strongPwd.test(password)) next.password = 'Tối thiểu 6 ký tự, gồm hoa, thường, số và ký tự đặc biệt'
     if (phone && !/^\d{1,10}$/.test(phone)) next.phone = 'Chỉ nhập số, tối đa 10 chữ số'
     if (confirm !== password) next.confirm = 'Mật khẩu xác nhận không khớp'
     if (!accept) next.accept = 'Bạn cần đồng ý Điều khoản & Chính sách'
@@ -41,6 +46,7 @@ export function Register() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           full_name: fullName,
+          username,
           email,
           phone,
           password,
@@ -51,12 +57,23 @@ export function Register() {
 
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
+        if (data && data.errors) {
+          // Map field errors từ backend sang UI
+          setErrors((prev) => ({ ...prev, 
+            fullName: data.errors.full_name || prev.fullName,
+            username: data.errors.username || prev.username,
+            email: data.errors.email || prev.email,
+            phone: data.errors.phone || prev.phone,
+            password: data.errors.password || prev.password,
+            accept: data.errors.accept || prev.accept,
+          }))
+        }
         setServerErr((data && (data.message || data.error)) || 'Đăng ký thất bại')
         return
       }
 
       try {
-        await signUpWithEmail({ fullName, email, password, phone })
+        await signUpWithEmail({ fullName, email, password, phone, gender: 'other', acceptedTerms: accept, username: data?.username || username })
       } catch (e) {
         // Không chặn luồng nếu Firebase fail; chỉ thông báo nhẹ
         console.warn('Firebase signup failed', e)
@@ -98,6 +115,22 @@ export function Register() {
             />
           </div>
           {errors.fullName ? <p className="text-red-500 text-xs mt-1">{errors.fullName}</p> : null}
+        </div>
+
+        <div>
+          <label className="block text-sm mb-1">Tên người dùng</label>
+          <div className={`flex items-center gap-2 px-4 py-3 rounded-xl border ${errors.username ? 'border-red-500' : 'border-white/10'} bg-tz-card/60`}>
+            <span className="text-white/60">🏷️</span>
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              type="text"
+              autoComplete="username"
+              className="bg-transparent outline-none flex-1 text-white placeholder-white/40"
+              placeholder="user_name"
+            />
+          </div>
+          {errors.username ? <p className="text-red-500 text-xs mt-1">{errors.username}</p> : null}
         </div>
 
         <div>

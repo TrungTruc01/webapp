@@ -7,6 +7,7 @@ import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment'
 import { PieChart, Pie, Cell } from 'recharts'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
+import { useUserData } from '../../services/userData.tsx'
 
 const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.12)']
 
@@ -15,6 +16,7 @@ export function Profile() {
   const weeklyPercent = 74
   
   const [achvOpen, setAchvOpen] = useState<boolean>(false)
+  const { data, loading } = useUserData()
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -46,11 +48,15 @@ export function Profile() {
       <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2, mt: 1.5 }} onClick={()=>navigate('/personal')}>
         <Stack direction="row" alignItems="center" justifyContent="space-between">
           <Stack direction="row" alignItems="center" spacing={1.5}>
-            <Avatar sx={{ width: 48, height: 48 }}>TZ</Avatar>
+            <Avatar sx={{ width: 48, height: 48 }}>
+              {(data?.fullName || '').trim().charAt(0).toUpperCase() || 'T'}
+            </Avatar>
             <Box sx={{ minWidth: 0 }}>
               <Stack spacing={0.5}>
                 <Stack direction="row" spacing={1} alignItems="center">
-              <Typography variant="subtitle1" fontWeight={800}>Người dùng T-Zone</Typography>
+              <Typography variant="subtitle1" fontWeight={800}>
+                {loading ? 'Đang tải…' : (data?.fullName || 'Người dùng T-Zone')}
+              </Typography>
                   <Chip size="small" icon={<EmojiEventsIcon fontSize="small" />} label="Rank A" color="success" variant="outlined" />
                 </Stack>
               </Stack>

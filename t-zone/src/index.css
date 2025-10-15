@@ -5,6 +5,7 @@
 /* Global dark theme base */
 :root {
   color-scheme: dark;
+  --tz-bg: #0f141b;
 }
 
 html, body, #root, #app {
@@ -18,13 +19,16 @@ body {
 /* Utility layer for cards */
 @layer components {
   .tz-card {
-    @apply bg-tz-card/80 backdrop-blur rounded-xl border border-white/5;
+    @apply bg-tz-card/80 backdrop-blur rounded-2xl border border-white/5;
   }
   .tz-section {
     @apply max-w-7xl mx-auto px-4 sm:px-6 lg:px-8;
   }
   .btn-primary {
     @apply w-full py-3 rounded-xl font-semibold text-white bg-gradient-to-r from-tz-green via-emerald-500 to-lime-500 hover:from-emerald-600 hover:via-emerald-500 hover:to-lime-400 transition-all duration-150 ease-out disabled:opacity-60 disabled:cursor-not-allowed shadow-lg shadow-black/10 active:translate-y-px active:shadow-sm hover:brightness-105 active:brightness-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-lime-400/60 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--tz-bg,_#0b0f13)];
+  }
+  .tz-brand-gradient {
+    @apply bg-gradient-to-r from-[#ff6a00] to-[#1e3a8a];
   }
 }
 
