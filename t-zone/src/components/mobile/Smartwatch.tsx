@@ -51,58 +51,7 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 
-// Mock data
-const MOCK_DEVICES = [
-  {
-    id: 1,
-    name: 'Apple Watch Series 9',
-    model: 'A2972',
-    battery: 85,
-    lastSync: '2024-01-15T10:30:00Z',
-    isConnected: true,
-    syncStatus: 'success',
-    type: 'smartwatch',
-    features: ['heart_rate', 'steps', 'sleep', 'gps']
-  },
-  {
-    id: 2,
-    name: 'Samsung Galaxy Watch 6',
-    model: 'SM-R960',
-    battery: 42,
-    lastSync: '2024-01-15T09:15:00Z',
-    isConnected: true,
-    syncStatus: 'warning',
-    type: 'smartwatch',
-    features: ['heart_rate', 'steps', 'sleep']
-  },
-  {
-    id: 3,
-    name: 'Fitbit Charge 5',
-    model: 'FB521',
-    battery: 15,
-    lastSync: '2024-01-14T18:45:00Z',
-    isConnected: false,
-    syncStatus: 'error',
-    type: 'fitness_tracker',
-    features: ['heart_rate', 'steps', 'sleep']
-  }
-]
-
-const MOCK_PERMISSIONS = {
-  bluetooth: true,
-  location: true,
-  backgroundLocation: false,
-  notifications: true,
-  health: true
-}
-
-const MOCK_SYNC_SETTINGS = {
-  autoSync: true,
-  hrLiveSync: true,
-  stepsSync: true,
-  sleepDataSync: true,
-  gpsSync: false
-}
+// Mock data removed - using real API data
 
 const MOCK_TROUBLESHOOTING = [
   {
@@ -130,9 +79,22 @@ export function Smartwatch() {
   const location = useLocation()
   
   // State management
-  const [devices, setDevices] = useState(MOCK_DEVICES)
-  const [permissions] = useState(MOCK_PERMISSIONS)
-  const [syncSettings, setSyncSettings] = useState(MOCK_SYNC_SETTINGS)
+  const [devices, setDevices] = useState<any[]>([])
+  const [permissions, setPermissions] = useState({
+    bluetooth: false,
+    location: false,
+    backgroundLocation: false,
+    notifications: false,
+    health: false
+  })
+  const [syncSettings, setSyncSettings] = useState({
+    autoSync: false,
+    hrLiveSync: false,
+    stepsSync: false,
+    sleepDataSync: false,
+    gpsSync: false
+  })
+  // Loading state removed - not needed for this component
   const [showAddDevice, setShowAddDevice] = useState(false)
   const [showSyncSettings, setShowSyncSettings] = useState(false)
   const [showTroubleshooting, setShowTroubleshooting] = useState(false)
@@ -143,6 +105,33 @@ export function Smartwatch() {
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
+  }, [])
+
+  // Load data from API
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        // Loading started
+        const currentUser = localStorage.getItem('currentUser') || 'test_user_data'
+        
+        // Fetch smartwatch data
+        const smartwatchResponse = await fetch(`http://localhost:3000/api/smartwatch/${currentUser}`)
+        if (smartwatchResponse.ok) {
+          const smartwatchData = await smartwatchResponse.json()
+          setDevices(smartwatchData.devices || [])
+          setPermissions(smartwatchData.permissions || permissions)
+          setSyncSettings(smartwatchData.syncSettings || syncSettings)
+        }
+        
+        // Steps data will be fetched from health API instead
+      } catch (error) {
+        console.error('Error loading smartwatch data:', error)
+      } finally {
+        // Loading completed
+      }
+    }
+    
+    loadData()
   }, [])
 
   // Handle device sync

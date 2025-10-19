@@ -11,26 +11,22 @@ import {
   DialogActions,
   TextField,
   InputAdornment,
-  MenuItem,
-  Select,
-  FormControl,
-  InputLabel,
   Chip,
-  Card,
-  CardContent,
   Avatar,
+  Paper,
 } from '@mui/material'
 import { 
   ArrowBackIosNew, 
   Search,
-  BarChart,
   PlayArrow,
   Timer,
   Star,
   Psychology,
   Spa,
   Nightlight,
-  WbSunny
+  WbSunny,
+  FilterList,
+  TrendingUp
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
@@ -110,31 +106,12 @@ const MOCK_MEDITATIONS = [
   }
 ]
 
-const DURATION_OPTIONS = [
-  { value: 'all', label: 'Tất cả thời lượng' },
-  { value: '5', label: '5 phút' },
-  { value: '10', label: '10 phút' },
-  { value: '15', label: '15 phút' },
-  { value: '20', label: '20 phút' },
-  { value: '30', label: '30 phút' }
-]
-
-const GOAL_OPTIONS = [
-  { value: 'all', label: 'Tất cả mục tiêu' },
-  { value: 'stress', label: 'Giảm stress' },
-  { value: 'sleep', label: 'Ngủ ngon' },
-  { value: 'focus', label: 'Tập trung' },
-  { value: 'anxiety', label: 'Giảm lo âu' },
-  { value: 'energy', label: 'Tăng năng lượng' }
-]
 
 export function Meditation() {
   const navigate = useNavigate()
   
   // State management
   const [searchTerm, setSearchTerm] = useState('')
-  const [durationFilter, setDurationFilter] = useState('all')
-  const [goalFilter, setGoalFilter] = useState('all')
   const [showDetail, setShowDetail] = useState(false)
   const [selectedMeditation, setSelectedMeditation] = useState<any>(null)
   // Scroll to top when component mounts
@@ -152,16 +129,8 @@ export function Meditation() {
   const filteredMeditations = MOCK_MEDITATIONS.filter(meditation => {
     const matchesSearch = meditation.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          meditation.description.toLowerCase().includes(searchTerm.toLowerCase())
-    const matchesDuration = durationFilter === 'all' || meditation.duration.includes(durationFilter)
-    const matchesGoal = goalFilter === 'all' || meditation.tags.some(tag => 
-      goalFilter === 'stress' && tag.includes('stress') ||
-      goalFilter === 'sleep' && tag.includes('Ngủ') ||
-      goalFilter === 'focus' && tag.includes('Tập trung') ||
-      goalFilter === 'anxiety' && tag.includes('lo âu') ||
-      goalFilter === 'energy' && tag.includes('Năng lượng')
-    )
     
-    return matchesSearch && matchesDuration && matchesGoal
+    return matchesSearch
   })
 
   // Get category icon
@@ -187,19 +156,91 @@ export function Meditation() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: '#0E0E0E' }}>
+    <Box sx={{ 
+      minHeight: '100vh', 
+      width: '100vw',
+      background: 'linear-gradient(135deg, #0A0E13 0%, #002622 100%)',
+      position: 'fixed',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      overflow: 'auto',
+      '&::before': {
+        content: '""',
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        background: 'radial-gradient(circle at 30% 20%, rgba(0, 255, 198, 0.05) 0%, transparent 50%)',
+        pointerEvents: 'none'
+      }
+    }}>
       {/* Header */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 0, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-        <IconButton color="inherit" onClick={() => navigate(-1)}>
+      <Stack 
+        direction="row" 
+        alignItems="center" 
+        spacing={2} 
+        sx={{ 
+          p: 3, 
+          background: 'rgba(10, 14, 19, 0.8)',
+          backdropFilter: 'blur(30px)',
+          borderBottom: '1px solid rgba(0, 255, 198, 0.1)',
+          position: 'relative',
+          zIndex: 1
+        }}
+      >
+        <IconButton 
+          onClick={() => navigate(-1)}
+          sx={{
+            color: '#F0F5F5',
+            background: 'rgba(0, 255, 198, 0.1)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(0, 255, 198, 0.2)',
+            borderRadius: '12px',
+            '&:hover': {
+              background: 'rgba(0, 255, 198, 0.2)',
+              transform: 'scale(1.05)'
+            }
+          }}
+        >
           <ArrowBackIosNew fontSize="small" />
         </IconButton>
-        <Typography variant="h6" fontWeight={800} sx={{ flex: 1 }}>Thiền</Typography>
-        <IconButton color="inherit">
-          <BarChart />
+        <Typography 
+          variant="h5" 
+          fontWeight={700} 
+          sx={{ 
+            flex: 1,
+            color: '#F0F5F5',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            background: 'linear-gradient(135deg, #F0F5F5, #00FFC6)',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent'
+          }}
+        >
+          🧘 Thiền
+        </Typography>
+        <IconButton 
+          sx={{
+            color: '#00E0C7',
+            background: 'rgba(0, 224, 199, 0.1)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(0, 224, 199, 0.2)',
+            borderRadius: '12px',
+            '&:hover': {
+              background: 'rgba(0, 224, 199, 0.2)',
+              transform: 'scale(1.05)',
+              boxShadow: '0 0 20px rgba(0, 224, 199, 0.3)'
+            }
+          }}
+        >
+          <TrendingUp />
         </IconButton>
       </Stack>
 
-      <Container maxWidth={false} sx={{ px: 0, py: 3 }}>
+      <Container maxWidth={false} sx={{ px: 3, py: 3, position: 'relative', zIndex: 1, pb: 4 }}>
         {/* Search and Filters */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -207,74 +248,122 @@ export function Meditation() {
           transition={{ duration: 0.5 }}
           className="mb-6"
         >
+          {/* Search Bar */}
+          <Paper
+            elevation={0}
+            sx={{
+              mb: 3,
+              background: 'rgba(42, 42, 42, 0.4)',
+              backdropFilter: 'blur(30px)',
+              border: '1px solid rgba(0, 255, 198, 0.2)',
+              borderRadius: '20px',
+              overflow: 'hidden',
+              position: 'relative',
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'linear-gradient(90deg, rgba(0, 255, 198, 0.05) 0%, transparent 100%)',
+                pointerEvents: 'none'
+              }
+            }}
+        >
           <TextField
             fullWidth
             placeholder="Tìm bài thiền..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             sx={{
-              mb: 2,
               '& .MuiOutlinedInput-root': {
-                borderRadius: 3,
-                bgcolor: '#1f2937',
-                '& fieldset': { borderColor: '#374151' },
-                '&:hover fieldset': { borderColor: '#6b7280' },
-                '&.Mui-focused fieldset': { borderColor: '#10b981' }
+                  borderRadius: '20px',
+                  background: 'transparent',
+                  '& fieldset': { 
+                    border: 'none'
+                  },
+                  '&:hover fieldset': { 
+                    border: 'none'
+                  },
+                  '&.Mui-focused fieldset': { 
+                    border: 'none'
+                  }
+                },
+                '& .MuiInputBase-input': {
+                  color: '#F0F5F5',
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: '16px',
+                  py: 2,
+                  '&::placeholder': {
+                    color: '#7DAAA0',
+                    opacity: 1
+                  }
               }
             }}
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
-                  <Search sx={{ color: '#9ca3af' }} />
+                    <Search sx={{ 
+                      color: '#00FFB2',
+                      filter: 'drop-shadow(0 0 8px rgba(0, 255, 178, 0.4))'
+                    }} />
                 </InputAdornment>
               )
             }}
           />
+          </Paper>
           
-          <Stack direction="row" spacing={2}>
-            <FormControl fullWidth>
-              <InputLabel sx={{ color: '#9ca3af' }}>Thời lượng</InputLabel>
-              <Select
-                value={durationFilter}
-                onChange={(e) => setDurationFilter(e.target.value)}
+          {/* Filter Buttons */}
+          <Stack direction="row" spacing={2} sx={{ mb: 3 }}>
+            <Button
+              variant="outlined"
+              startIcon={<FilterList />}
                 sx={{
-                  borderRadius: 3,
-                  bgcolor: '#1f2937',
-                  color: 'white',
-                  '& .MuiOutlinedInput-notchedOutline': { borderColor: '#374151' },
-                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6b7280' },
-                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' }
-                }}
-              >
-                {DURATION_OPTIONS.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-            
-            <FormControl fullWidth>
-              <InputLabel sx={{ color: '#9ca3af' }}>Mục tiêu</InputLabel>
-              <Select
-                value={goalFilter}
-                onChange={(e) => setGoalFilter(e.target.value)}
+                flex: 1,
+                py: 1.5,
+                borderRadius: '25px',
+                background: 'rgba(0, 255, 198, 0.1)',
+                border: '1px solid rgba(0, 255, 198, 0.3)',
+                color: '#F0F5F5',
+                fontFamily: 'Inter, sans-serif',
+                fontWeight: 600,
+                textTransform: 'none',
+                fontSize: '14px',
+                '&:hover': {
+                  background: 'rgba(0, 255, 198, 0.2)',
+                  border: '1px solid rgba(0, 255, 198, 0.5)',
+                  transform: 'translateY(-2px)',
+                  boxShadow: '0 8px 25px rgba(0, 255, 198, 0.2)'
+                }
+              }}
+            >
+              Thời lượng
+            </Button>
+            <Button
+              variant="outlined"
+              startIcon={<FilterList />}
                 sx={{
-                  borderRadius: 3,
-                  bgcolor: '#1f2937',
-                  color: 'white',
-                  '& .MuiOutlinedInput-notchedOutline': { borderColor: '#374151' },
-                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6b7280' },
-                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' }
-                }}
-              >
-                {GOAL_OPTIONS.map((option) => (
-                  <MenuItem key={option.value} value={option.value}>
-                    {option.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+                flex: 1,
+                py: 1.5,
+                borderRadius: '25px',
+                background: 'rgba(0, 255, 198, 0.1)',
+                border: '1px solid rgba(0, 255, 198, 0.3)',
+                color: '#F0F5F5',
+                fontFamily: 'Inter, sans-serif',
+                fontWeight: 600,
+                textTransform: 'none',
+                fontSize: '14px',
+                '&:hover': {
+                  background: 'rgba(0, 255, 198, 0.2)',
+                  border: '1px solid rgba(0, 255, 198, 0.5)',
+                  transform: 'translateY(-2px)',
+                  boxShadow: '0 8px 25px rgba(0, 255, 198, 0.2)'
+                }
+              }}
+            >
+              Mục tiêu
+            </Button>
           </Stack>
         </motion.div>
 
@@ -294,25 +383,35 @@ export function Meditation() {
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
-                <Card 
+                <Paper 
+                  elevation={0}
                   sx={{ 
-                    bgcolor: '#1f2937', 
-                    border: '1px solid #374151',
-                    borderRadius: 3,
+                    background: 'rgba(42, 42, 42, 0.4)',
+                    backdropFilter: 'blur(30px)',
+                    border: '1px solid rgba(0, 255, 198, 0.2)',
+                    borderRadius: '24px',
                     cursor: 'pointer',
                     overflow: 'hidden',
                     height: 240,
                     display: 'flex',
-                    flexDirection: 'column'
+                    flexDirection: 'column',
+                    position: 'relative',
+                    transition: 'all 0.3s ease',
+                    '&:hover': {
+                      border: '1px solid rgba(0, 255, 198, 0.4)',
+                      boxShadow: '0 8px 32px rgba(0, 255, 198, 0.15)',
+                      transform: 'translateY(-4px)'
+                    }
                   }}
                   onClick={() => handleMeditationSelect(meditation)}
                 >
-                  {/* Thumbnail - 40% height with hover effect */}
+                  {/* Thumbnail - Full width with overlay */}
                   <Box sx={{ 
                     position: 'relative', 
-                    height: '40%', 
-                    minHeight: 96,
-                    overflow: 'hidden'
+                    height: '45%', 
+                    minHeight: 120,
+                    overflow: 'hidden',
+                    borderRadius: '24px 24px 0 0'
                   }}>
                     <motion.div
                       whileHover={{ scale: 1.05 }}
@@ -330,39 +429,66 @@ export function Meditation() {
                         }}
                       />
                     </motion.div>
+                    {/* Gradient Overlay */}
                     <Box
                       sx={{
                         position: 'absolute',
-                        top: 8,
-                        right: 8,
-                        bgcolor: 'rgba(0,0,0,0.8)',
-                        borderRadius: 1.5,
-                        px: 1,
-                        py: 0.5
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        background: 'linear-gradient(135deg, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0.1) 100%)'
+                      }}
+                    />
+                    {/* Duration Badge */}
+                    <Box
+                      sx={{
+                        position: 'absolute',
+                        top: 12,
+                        right: 12,
+                        background: 'rgba(0, 0, 0, 0.8)',
+                        backdropFilter: 'blur(10px)',
+                        borderRadius: '20px',
+                        px: 2,
+                        py: 1,
+                        border: '1px solid rgba(0, 255, 198, 0.2)'
                       }}
                     >
-                      <Typography variant="caption" sx={{ color: 'white', display: 'flex', alignItems: 'center', fontWeight: 600 }}>
-                        <Timer sx={{ fontSize: 12, mr: 0.5 }} />
+                      <Typography 
+                        variant="caption" 
+                        sx={{ 
+                          color: '#F0F5F5', 
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          fontWeight: 600,
+                          fontFamily: 'Inter, sans-serif',
+                          fontSize: '12px'
+                        }}
+                      >
+                        <Timer sx={{ fontSize: 14, mr: 0.5, color: '#00FFC6' }} />
                         {meditation.duration}
                       </Typography>
                     </Box>
                   </Box>
 
-                  {/* Content - 60% height */}
+                  {/* Content - 55% height */}
                   <Stack sx={{ 
                     flexGrow: 1, 
-                    p: 2, 
-                    justifyContent: 'space-between',
-                    height: '60%'
+                    p: 2.5, 
+                    justifyContent: 'flex-start',
+                    height: '55%',
+                    minHeight: 120
                   }}>
                     {/* Top section - Title, level, rating */}
-                    <Stack spacing={1}>
+                    <Stack spacing={1.5}>
                       <Typography 
-                        variant="subtitle1" 
+                        variant="h6" 
                         fontWeight={700} 
                         sx={{ 
-                          color: 'white', 
+                          color: '#F0F5F5', 
                           lineHeight: 1.3,
+                          fontFamily: 'Poppins, Inter, sans-serif',
+                          fontSize: '18px',
                           overflow: 'hidden',
                           display: '-webkit-box',
                           WebkitLineClamp: 2,
@@ -372,163 +498,85 @@ export function Meditation() {
                         {meditation.title}
                       </Typography>
 
-                      <Stack direction="row" alignItems="center" spacing={1.5}>
+                      <Stack direction="row" alignItems="center" spacing={2}>
                         <Chip
                           label={meditation.level}
                           size="small"
                           sx={{
-                            bgcolor: getLevelColor(meditation.level),
+                            background: getLevelColor(meditation.level) === '#10b981' 
+                              ? 'linear-gradient(135deg, #00FFC6, #00B894)'
+                              : getLevelColor(meditation.level) === '#f59e0b'
+                              ? 'linear-gradient(135deg, #FFD85E, #FFA726)'
+                              : 'linear-gradient(135deg, #FF6B6B, #FF5252)',
                             color: 'white',
                             fontWeight: 600,
-                            fontSize: '0.7rem',
-                            height: 20
+                            fontSize: '0.75rem',
+                            height: 24,
+                            borderRadius: '12px',
+                            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.2)'
                           }}
                         />
                         <Stack direction="row" alignItems="center" spacing={0.5}>
-                          <Star sx={{ fontSize: 14, color: '#fbbf24' }} />
-                          <Typography variant="caption" sx={{ color: '#d1d5db' }}>
+                          <Star sx={{ fontSize: 16, color: '#FFD85E' }} />
+                          <Typography 
+                            variant="caption" 
+                            sx={{ 
+                              color: '#F0F5F5',
+                              fontFamily: 'Inter, sans-serif',
+                              fontWeight: 600
+                            }}
+                          >
                             {meditation.rating}
                           </Typography>
                         </Stack>
                       </Stack>
 
                       {/* Tags */}
-                      <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-                        {meditation.tags.slice(0, 2).map((tag: string, tagIndex: number) => (
+                      <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5, overflow: 'hidden' }}>
+                        {meditation.tags.slice(0, 3).map((tag: string, tagIndex: number) => (
                           <Chip
                             key={tagIndex}
                             label={tag}
                             size="small"
                             sx={{
-                              bgcolor: '#10b981',
-                              color: 'white',
+                              background: 'rgba(0, 255, 198, 0.15)',
+                              color: '#00FFC6',
+                              border: '1px solid rgba(0, 255, 198, 0.3)',
                               fontSize: '0.65rem',
                               fontWeight: 600,
-                              height: 18
+                              height: 20,
+                              borderRadius: '10px',
+                              maxWidth: 'fit-content',
+                              '&:hover': {
+                                background: 'rgba(0, 255, 198, 0.25)',
+                                boxShadow: '0 0 12px rgba(0, 255, 198, 0.3)'
+                              }
                             }}
                           />
                         ))}
-                        {meditation.tags.length > 2 && (
+                        {meditation.tags.length > 3 && (
                           <Chip
-                            label={`+${meditation.tags.length - 2}`}
+                            label={`+${meditation.tags.length - 3}`}
                             size="small"
                             sx={{
-                              bgcolor: '#374151',
-                              color: '#9ca3af',
+                              background: 'rgba(42, 42, 42, 0.6)',
+                              color: '#7DAAA0',
                               fontSize: '0.65rem',
-                              height: 18
+                              height: 20,
+                              borderRadius: '10px'
                             }}
                           />
                         )}
                       </Stack>
                     </Stack>
 
-                    {/* Bottom section - Action button */}
-                    <Button
-                      variant="contained"
-                      startIcon={<PlayArrow />}
-                      fullWidth
-                      sx={{
-                        bgcolor: '#10b981',
-                        color: 'white',
-                        borderRadius: 2,
-                        textTransform: 'none',
-                        fontWeight: 600,
-                        py: 1,
-                        mt: 1,
-                        '&:hover': { 
-                          bgcolor: '#059669',
-                          transform: 'translateY(-1px)',
-                          boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
-                        }
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleMeditationSelect(meditation)
-                      }}
-                    >
-                      Bắt đầu
-                    </Button>
                   </Stack>
-                </Card>
+                </Paper>
               </motion.div>
             ))}
           </Stack>
         </motion.div>
 
-        {/* Explore More Section */}
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.4 }}
-          className="mt-8"
-        >
-          <Typography variant="h6" fontWeight={700} sx={{ color: 'white', mb: 3 }}>
-            Khám phá thêm
-          </Typography>
-          
-          <Box sx={{ overflowX: 'auto', pb: 1 }}>
-            <Stack direction="row" spacing={2} sx={{ minWidth: 'max-content' }}>
-              {MOCK_MEDITATIONS.slice(0, 3).map((meditation) => (
-                <motion.div
-                  key={`explore-${meditation.id}`}
-                  whileHover={{ scale: 1.05 }}
-                  whileTap={{ scale: 0.95 }}
-                >
-                  <Card 
-                    sx={{ 
-                      minWidth: 200,
-                      bgcolor: '#1f2937', 
-                      border: '1px solid #374151',
-                      borderRadius: 3,
-                      cursor: 'pointer'
-                    }}
-                    onClick={() => handleMeditationSelect(meditation)}
-                  >
-                    <Box sx={{ position: 'relative' }}>
-                      <Box
-                        component="img"
-                        src={meditation.thumbnail}
-                        alt={meditation.title}
-                        sx={{
-                          width: '100%',
-                          height: 120,
-                          objectFit: 'cover'
-                        }}
-                      />
-                      <Box
-                        sx={{
-                          position: 'absolute',
-                          top: 8,
-                          right: 8,
-                          bgcolor: 'rgba(0,0,0,0.7)',
-                          borderRadius: 1,
-                          px: 1,
-                          py: 0.5
-                        }}
-                      >
-                        <Typography variant="caption" sx={{ color: 'white' }}>
-                          {meditation.duration}
-                        </Typography>
-                      </Box>
-                    </Box>
-                    <CardContent sx={{ p: 2 }}>
-                      <Typography variant="subtitle2" fontWeight={700} sx={{ color: 'white', mb: 1 }}>
-                        {meditation.title}
-                      </Typography>
-                      <Stack direction="row" alignItems="center" spacing={1}>
-                        <Star sx={{ fontSize: 14, color: '#fbbf24' }} />
-                        <Typography variant="caption" sx={{ color: '#9ca3af' }}>
-                          {meditation.rating}
-                        </Typography>
-                      </Stack>
-                    </CardContent>
-                  </Card>
-                </motion.div>
-              ))}
-            </Stack>
-          </Box>
-        </motion.div>
       </Container>
 
       {/* Detail Modal */}
@@ -539,15 +587,40 @@ export function Meditation() {
         fullWidth
         PaperProps={{ 
           sx: { 
-            borderRadius: 3,
-            bgcolor: '#1a1a1a',
-            color: 'white'
+            borderRadius: '28px',
+            background: 'rgba(10, 14, 19, 0.95)',
+            backdropFilter: 'blur(30px)',
+            border: '1px solid rgba(0, 255, 198, 0.2)',
+            color: '#F0F5F5',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)'
           } 
         }}
       >
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          Chi tiết bài thiền
-          <IconButton onClick={() => setShowDetail(false)} sx={{ color: '#9ca3af' }}>
+        <DialogTitle sx={{ 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'space-between',
+          fontFamily: 'Poppins, Inter, sans-serif',
+          fontWeight: 700,
+          color: '#F0F5F5',
+          background: 'linear-gradient(135deg, #F0F5F5, #00FFC6)',
+          backgroundClip: 'text',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent'
+        }}>
+          🧘 Chi tiết bài thiền
+          <IconButton 
+            onClick={() => setShowDetail(false)} 
+            sx={{ 
+              color: '#7DAAA0',
+              background: 'rgba(125, 170, 160, 0.1)',
+              borderRadius: '12px',
+              '&:hover': {
+                background: 'rgba(125, 170, 160, 0.2)',
+                color: '#F0F5F5'
+              }
+            }}
+          >
             ×
           </IconButton>
         </DialogTitle>
@@ -646,7 +719,19 @@ export function Meditation() {
         <DialogActions sx={{ p: 3 }}>
           <Button 
             onClick={() => setShowDetail(false)}
-            sx={{ color: '#9ca3af' }}
+            sx={{ 
+              color: '#7DAAA0',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 600,
+              textTransform: 'none',
+              borderRadius: '20px',
+              px: 3,
+              py: 1.5,
+              '&:hover': {
+                background: 'rgba(125, 170, 160, 0.1)',
+                color: '#F0F5F5'
+              }
+            }}
           >
             Đóng
           </Button>
@@ -654,12 +739,20 @@ export function Meditation() {
             variant="contained" 
             startIcon={<PlayArrow />}
             sx={{
-              bgcolor: '#10b981',
+              background: 'linear-gradient(135deg, #00FF7F, #00DFA2)',
               color: 'white',
-              borderRadius: 2,
+              borderRadius: '25px',
               textTransform: 'none',
-              fontWeight: 600,
-              '&:hover': { bgcolor: '#059669' }
+              fontWeight: 700,
+              fontFamily: 'Inter, sans-serif',
+              px: 3,
+              py: 1.5,
+              boxShadow: '0 4px 20px rgba(0, 255, 127, 0.3)',
+              '&:hover': { 
+                background: 'linear-gradient(135deg, #00E66B, #00C88A)',
+                transform: 'translateY(-2px)',
+                boxShadow: '0 8px 30px rgba(0, 255, 127, 0.4)'
+              }
             }}
           >
             Phát ngay

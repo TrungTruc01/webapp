@@ -1,0 +1,115 @@
+import { Request, Response } from 'express';
+import { query } from '../config/db';
+import admin from 'firebase-admin';
+
+export const getRankings = async (req: Request, res: Response) => {
+  try {
+    const { scope = 'week' } = req.query;
+
+    // Calculate date range based on scope
+    const now = new Date();
+    let startDate: Date;
+    
+    if (scope === 'week') {
+      startDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    } else if (scope === 'month') {
+      startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+    } else {
+      startDate = new Date(0); // All time
+    }
+
+    // Get rankings from MySQL based on activity points
+    const [rankingRows] = await query<import('mysql2/promise').RowDataPacket[]>(
+      `SELECT 
+        u.id,
+        u.username,
+        u.full_name,
+        u.avatar_url,
+        COALESCE(SUM(al.points_earned), 0) as total_points,
+        COUNT(al.id) as activity_count
+       FROM users u
+       LEFT JOIN activity_logs al ON u.id = al.user_id 
+         AND al.created_at >= ?
+       GROUP BY u.id, u.username, u.full_name, u.avatar_url
+       ORDER BY total_points DESC, activity_count DESC
+       LIMIT 50`,
+      [startDate]
+    );
+
+    // Get additional user data from Firestore
+    const rankings = await Promise.all(
+      rankingRows.map(async (row, index) => {
+        try {
+          const userDoc = await admin.firestore().collection('users').doc(row.username).get();
+          const userData = userDoc.exists ? userDoc.data() : {};
+          
+          // Determine level based on points
+          let level = 'Đồng';
+          if (row.total_points >= 2500) level = 'Kim cương';
+          else if (row.total_points >= 2000) level = 'Vàng';
+          else if (row.total_points >= 1500) level = 'Bạc';
+
+          return {
+            id: row.id,
+            username: row.username,
+            name: row.full_name || row.username,
+            points: row.total_points,
+            avatar: row.avatar_url,
+            level,
+            rank: index + 1,
+            activityCount: row.activity_count,
+            // Additional data from Firestore
+            streak: userData?.progress?.streak || 0,
+            totalMinutes: userData?.progress?.totalMinutes || 0,
+            achievements: userData?.achievements?.totalAchievements || 0
+          };
+        } catch (error) {
+          console.error(`Error fetching user data for ${row.username}:`, error);
+          return {
+            id: row.id,
+            username: row.username,
+            name: row.full_name || row.username,
+            points: row.total_points,
+            avatar: row.avatar_url,
+            level: 'Đồng',
+            rank: index + 1,
+            activityCount: row.activity_count,
+            streak: 0,
+            totalMinutes: 0,
+            achievements: 0
+          };
+        }
+      })
+    );
+
+    // Get current user's rank if username is provided
+    const { username } = req.query;
+    let currentUserRank = null;
+    
+    if (username) {
+      const userRank = rankings.find(rank => rank.username === username);
+      if (userRank) {
+        currentUserRank = {
+          ...userRank,
+          isCurrentUser: true
+        };
+      }
+    }
+
+    return res.json({
+      message: 'Rankings retrieved successfully',
+      rankings,
+      currentUserRank,
+      scope,
+      totalUsers: rankings.length,
+      lastUpdated: new Date().toISOString()
+    });
+
+  } catch (error) {
+    console.error('Error fetching rankings:', error);
+    return res.status(500).json({ 
+      message: 'Internal server error',
+      error: error instanceof Error ? error.message : 'Unknown error'
+    });
+  }
+};

@@ -1,88 +1,491 @@
-import { AppBar, Avatar, Box, Button, Chip, Container, IconButton, LinearProgress, Paper, Stack, Typography, Toolbar, Collapse, Tooltip } from '@mui/material'
+import { Avatar, Box, Button, Chip, Container, IconButton, Paper, Stack, Typography, Collapse, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControl, InputLabel, Select, MenuItem } from '@mui/material'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import SettingsIcon from '@mui/icons-material/Settings'
-import AssessmentIcon from '@mui/icons-material/Assessment'
-import LocalFireDepartmentIcon from '@mui/icons-material/LocalFireDepartment'
+import AddIcon from '@mui/icons-material/Add'
+import EditIcon from '@mui/icons-material/Edit'
+import DeleteIcon from '@mui/icons-material/Delete'
 import { PieChart, Pie, Cell } from 'recharts'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useUserData } from '../../services/userData.tsx'
-
-const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.12)']
+import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore'
+import { db } from '../../lib/firebase'
 
 export function Profile() {
   const navigate = useNavigate()
-  const weeklyPercent = 74
   
   const [achvOpen, setAchvOpen] = useState<boolean>(false)
-  const { data, loading } = useUserData()
+  const [plansOpen, setPlansOpen] = useState<boolean>(true)
+  const { uid, data, loading } = useUserData()
+  
+  // Profile data from API
+  const [profileData, setProfileData] = useState<any>(null)
+
+  // Plans state
+  const [plans, setPlans] = useState<any[]>([])
+  const [showPlanModal, setShowPlanModal] = useState(false)
+  const [editingPlan, setEditingPlan] = useState<any>(null)
+  const [planFormData, setPlanFormData] = useState({
+    title: '',
+    category: 'running',
+    targetValue: 30,
+    targetUnit: 'minutes',
+    frequency: 'daily',
+    daysPerWeek: 7,
+    startDate: new Date().toISOString().split('T')[0],
+    endDate: '',
+    notes: ''
+  })
+
+  // Activity logs state
+  const [activities, setActivities] = useState<any[]>([])
+  const [activitiesOpen, setActivitiesOpen] = useState<boolean>(false)
 
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
 
-  const badges = [
-    { id: 'b1', label: '7 ngày liên tiếp', achieved: true, current: 7, goal: 7 },
-    { id: 'b2', label: '30 ngày liên tiếp', achieved: false, current: 27, goal: 30 },
-    { id: 'b3', label: '100 Km', achieved: true, current: 100, goal: 100 },
-    { id: 'b4', label: '3000 kcal', achieved: false, current: 2200, goal: 3000 },
-    { id: 'b5', label: '50 buổi', achieved: true, current: 50, goal: 50 },
-    { id: 'b6', label: '10 thử thách', achieved: false, current: 6, goal: 10 },
-  ]
-  const badgesCount = `${badges.filter(b=>b.achieved).length}/${badges.length}`
+  // Fetch profile data from API
+  useEffect(() => {
+    async function fetchProfileData() {
+      try {
+        const username = localStorage.getItem('currentUser') || 'test_user_data'
+        const defaults = {
+          weeklyPercent: 0,
+          rank: 'Chưa xếp hạng',
+          lastActivity: 'Chưa có hoạt động',
+          badges: [
+            { id: 'b1', label: '7 ngày liên tiếp', achieved: false, current: 0, goal: 7 },
+            { id: 'b2', label: '30 ngày liên tiếp', achieved: false, current: 0, goal: 30 },
+            { id: 'b3', label: '100 Km', achieved: false, current: 0, goal: 100 },
+            { id: 'b4', label: '3000 kcal', achieved: false, current: 0, goal: 3000 },
+            { id: 'b5', label: '50 buổi', achieved: false, current: 0, goal: 50 },
+            { id: 'b6', label: '10 thử thách', achieved: false, current: 0, goal: 10 },
+          ],
+          badgesCount: '0/6'
+        }
+
+        // Skip backend call for placeholder username
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:3000' : '')
+        if (!username || username === 'test_user_data' || !API_BASE) {
+          setProfileData(defaults)
+          return
+        }
+
+        const response = await fetch(`${API_BASE}/api/profile/${username}`)
+        if (!response.ok) {
+          if (response.status === 404) {
+            setProfileData(defaults)
+            return
+          }
+          throw new Error('Failed to fetch profile data')
+        }
+        const data = await response.json()
+        setProfileData(data)
+      } catch (error) {
+        // Set defaults silently on any error
+        setProfileData({
+          weeklyPercent: 0,
+          rank: 'Chưa xếp hạng',
+          lastActivity: 'Chưa có hoạt động',
+          badges: [
+            { id: 'b1', label: '7 ngày liên tiếp', achieved: false, current: 0, goal: 7 },
+            { id: 'b2', label: '30 ngày liên tiếp', achieved: false, current: 0, goal: 30 },
+            { id: 'b3', label: '100 Km', achieved: false, current: 0, goal: 100 },
+            { id: 'b4', label: '3000 kcal', achieved: false, current: 0, goal: 3000 },
+            { id: 'b5', label: '50 buổi', achieved: false, current: 0, goal: 50 },
+            { id: 'b6', label: '10 thử thách', achieved: false, current: 0, goal: 10 },
+          ],
+          badgesCount: '0/6'
+        })
+      }
+    }
+    
+    fetchProfileData()
+  }, [])
+
+  // Fetch user plans
+  useEffect(() => {
+    async function fetchPlans() {
+      if (!uid) return
+      try {
+        const plansQuery = query(
+          collection(db, 'user_plans'),
+          where('userId', '==', uid)
+        )
+        const snapshot = await getDocs(plansQuery)
+        const plansData = snapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }))
+        setPlans(plansData)
+      } catch (error) {
+        console.error('Error fetching plans:', error)
+      }
+    }
+    fetchPlans()
+  }, [uid])
+
+  // Fetch activity logs
+  useEffect(() => {
+    async function fetchActivities() {
+      if (!uid) return
+      try {
+        const activitiesQuery = query(
+          collection(db, 'activity_logs'),
+          where('userId', '==', uid)
+        )
+        const snapshot = await getDocs(activitiesQuery)
+        const activitiesData = snapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data(),
+          date: doc.data().date?.toDate() || new Date()
+        }))
+        // Sort by date desc
+        activitiesData.sort((a, b) => b.date.getTime() - a.date.getTime())
+        setActivities(activitiesData.slice(0, 10)) // Get latest 10
+      } catch (error) {
+        console.error('Error fetching activities:', error)
+      }
+    }
+    fetchActivities()
+  }, [uid])
+
+  // Use profile data from API
+  const badges = profileData?.badges || []
+  const badgesCount = profileData?.badgesCount || '0/6'
 
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 0, pb: 10 }}>
-      {/* Top AppBar */}
-      <AppBar position="sticky" color="transparent" elevation={0} sx={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-        <Toolbar sx={{ px: 2, minHeight: 56 }}>
-          <Typography variant="h6" fontWeight={800} sx={{ flex: 1 }}>Trung tâm cá nhân</Typography>
-          <IconButton color="inherit" size="small" aria-label="Cài đặt" onClick={() => navigate('/settings')}>
+      {/* Modern Header with Blurred Background */}
+      <Box sx={{ position: 'relative', mb: 3, mx: -2 }}>
+        {/* Blurred Background */}
+        <Box sx={{
+          height: 200,
+          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3) 0%, rgba(20, 184, 166, 0.2) 50%, rgba(59, 130, 246, 0.2) 100%)',
+          position: 'relative',
+          overflow: 'hidden'
+        }}>
+          <Box sx={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: 'url("data:image/svg+xml,%3Csvg width=\'60\' height=\'60\' viewBox=\'0 0 60 60\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'none\' fill-rule=\'evenodd\'%3E%3Cg fill=\'%23ffffff\' fill-opacity=\'0.03\'%3E%3Cpath d=\'M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z\'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")',
+            opacity: 0.5
+          }} />
+        </Box>
+        
+        {/* Settings Button */}
+        <IconButton 
+          onClick={() => navigate('/settings')}
+          sx={{
+            position: 'absolute',
+            top: 12,
+            right: 12,
+            bgcolor: 'rgba(0,0,0,0.5)',
+            backdropFilter: 'blur(12px)',
+            border: '1px solid rgba(255,255,255,0.2)',
+            '&:hover': {
+              bgcolor: 'rgba(0,0,0,0.7)',
+              boxShadow: '0 0 20px rgba(16, 185, 129, 0.5)'
+            }
+          }}
+        >
             <SettingsIcon />
           </IconButton>
-        </Toolbar>
-      </AppBar>
-      {/* User info */}
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2, mt: 1.5 }} onClick={()=>navigate('/personal')}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between">
-          <Stack direction="row" alignItems="center" spacing={1.5}>
-            <Avatar sx={{ width: 48, height: 48 }}>
-              {(data?.fullName || '').trim().charAt(0).toUpperCase() || 'T'}
-            </Avatar>
-            <Box sx={{ minWidth: 0 }}>
-              <Stack spacing={0.5}>
-                <Stack direction="row" spacing={1} alignItems="center">
-              <Typography variant="subtitle1" fontWeight={800}>
-                {loading ? 'Đang tải…' : (data?.fullName || 'Người dùng T-Zone')}
-              </Typography>
-                  <Chip size="small" icon={<EmojiEventsIcon fontSize="small" />} label="Rank A" color="success" variant="outlined" />
+
+        {/* User Profile Card - Overlapping */}
+        <Box sx={{
+          position: 'absolute',
+          bottom: -60,
+          left: 16,
+          right: 16
+        }}>
+          <Paper 
+            elevation={0}
+            onClick={()=>navigate('/personal')}
+            sx={{
+              p: 2.5,
+              borderRadius: '24px',
+              background: 'linear-gradient(135deg, rgba(255,255,255,0.15) 0%, rgba(255,255,255,0.08) 100%)',
+              backdropFilter: 'blur(20px)',
+              border: '1px solid rgba(255,255,255,0.2)',
+              boxShadow: '0 12px 40px rgba(0,0,0,0.3)',
+              cursor: 'pointer',
+              transition: 'all 0.3s ease',
+              '&:hover': {
+                transform: 'translateY(-4px)',
+                boxShadow: '0 16px 50px rgba(16, 185, 129, 0.3)'
+              }
+            }}
+          >
+            <Stack direction="row" alignItems="center" spacing={3}>
+              {/* Large Avatar with Glow */}
+              <Box sx={{ position: 'relative', flexShrink: 0 }}>
+                <Avatar sx={{ 
+                  width: 80, 
+                  height: 80,
+                  border: '4px solid rgba(16, 185, 129, 0.5)',
+                  boxShadow: '0 0 30px rgba(16, 185, 129, 0.6), 0 8px 24px rgba(0,0,0,0.4)',
+                  fontSize: '32px',
+                  fontWeight: 900,
+                  background: 'linear-gradient(135deg, #10b981, #14b8a6)'
+                }}>
+                  {(data?.fullName || 'T').charAt(0).toUpperCase()}
+                </Avatar>
+                <Box sx={{
+                  position: 'absolute',
+                  bottom: 2,
+                  right: 2,
+                  width: 20,
+                  height: 20,
+                  borderRadius: '50%',
+                  bgcolor: '#10b981',
+                  border: '3px solid rgba(10, 14, 20, 0.9)',
+                  boxShadow: '0 0 12px rgba(16, 185, 129, 0.8)'
+                }} />
+              </Box>
+              
+              {/* User Info Section with Better Layout */}
+              <Box sx={{ 
+                flex: 1, 
+                minWidth: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 1.5,
+                py: 0.5
+              }}>
+                {/* Name */}
+                <Typography variant="h6" sx={{ 
+                  fontWeight: 900, 
+                  fontSize: '20px', 
+                  color: '#FFFFFF',
+                  lineHeight: 1.2
+                }}>
+                  {loading ? 'Đang tải…' : (data?.fullName || 'Người dùng T-Zone')}
+                </Typography>
+                
+                {/* Rank and Activity in a balanced row */}
+                <Stack direction="row" alignItems="center" spacing={2} sx={{ flexWrap: 'wrap' }}>
+                  {/* Rank Chip with better styling */}
+                  <Chip 
+                    icon={<EmojiEventsIcon sx={{ fontSize: 16 }} />} 
+                    label={profileData?.rank || 'Chưa xếp hạng'} 
+                    size="small"
+                    sx={{
+                      bgcolor: 'rgba(251, 146, 60, 0.25)',
+                      color: '#fb923c',
+                      fontWeight: 700,
+                      fontSize: '12px',
+                      border: '2px solid rgba(251, 146, 60, 0.6)',
+                      boxShadow: '0 4px 12px rgba(251, 146, 60, 0.3)',
+                      backdropFilter: 'blur(8px)'
+                    }}
+                  />
+                  
+                  {/* Activity Status without frame */}
+                  <Box sx={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 0.5
+                  }}>
+                    <Box sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: '50%',
+                      bgcolor: 'rgba(255,255,255,0.6)'
+                    }} />
+                    <Typography variant="caption" sx={{ 
+                      color: 'rgba(255,255,255,0.8)',
+                      fontSize: '11px',
+                      fontWeight: 500
+                    }}>
+                      {profileData?.lastActivity || 'Chưa có hoạt động'}
+                    </Typography>
+                  </Box>
                 </Stack>
-              </Stack>
+              </Box>
+              
+              {/* Chevron Icon without frame */}
+              <Box sx={{ 
+                flexShrink: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <ChevronRightIcon sx={{ 
+                  color: 'rgba(255,255,255,0.7)',
+                  fontSize: 20
+                }} />
+              </Box>
+            </Stack>
+          </Paper>
+        </Box>
+      </Box>
+
+      {/* Spacer for overlapping card */}
+      <Box sx={{ height: 70 }} />
+
+      {/* Achievements - Modern Card with Better Frame */}
+      <Paper 
+        elevation={0}
+        sx={{ 
+          p: 3,
+          borderRadius: '24px',
+          mb: 2.5,
+          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(251, 146, 60, 0.15) 100%)',
+          backdropFilter: 'blur(20px)',
+          border: '2px solid rgba(16, 185, 129, 0.4)',
+          boxShadow: '0 8px 32px rgba(16, 185, 129, 0.2), inset 0 1px 0 rgba(255,255,255,0.1)'
+        }}
+      >
+        <Stack 
+          direction="row" 
+          alignItems="center" 
+          justifyContent="space-between" 
+          onClick={()=>setAchvOpen(!achvOpen)} 
+          sx={{ 
+            cursor: 'pointer', 
+            mb: achvOpen ? 2 : 0,
+            p: 1,
+            borderRadius: '16px',
+            transition: 'all 0.3s ease',
+            '&:hover': {
+              bgcolor: 'rgba(255,255,255,0.05)'
+            }
+          }}
+        >
+          <Stack direction="row" alignItems="center" spacing={2}>
+            <Box sx={{
+              width: 52,
+              height: 52,
+              borderRadius: '18px',
+              background: 'linear-gradient(135deg, rgba(251, 146, 60, 0.4), rgba(249, 115, 22, 0.3))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '26px',
+              border: '2px solid rgba(251, 146, 60, 0.6)',
+              boxShadow: '0 6px 20px rgba(251, 146, 60, 0.4), inset 0 1px 0 rgba(255,255,255,0.2)'
+            }}>
+              🏆
+            </Box>
+            <Box>
+              <Typography variant="subtitle1" sx={{ 
+                fontWeight: 800, 
+                fontSize: '17px',
+                color: '#FFFFFF',
+                mb: 0.5
+              }}>
+                Thành tích
+              </Typography>
+              <Typography variant="caption" sx={{ 
+                color: 'rgba(255,255,255,0.8)', 
+                fontSize: '12px',
+                fontWeight: 500
+              }}>
+                Huy hiệu của bạn
+              </Typography>
             </Box>
           </Stack>
-          <ChevronRightIcon />
-        </Stack>
-      </Paper>
-
-      {/* Achievements - collapsible card */}
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2 }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" onClick={()=>setAchvOpen(!achvOpen)} sx={{ cursor: 'pointer' }}>
-          <Typography variant="subtitle2">🏆 Thành tích</Typography>
-          <Chip size="small" label={badgesCount} color="success" variant="outlined" />
+          <Chip 
+            label={badgesCount} 
+            size="small"
+            sx={{
+              bgcolor: 'rgba(251, 146, 60, 0.3)',
+              color: '#fb923c',
+              fontWeight: 800,
+              fontSize: '13px',
+              border: '2px solid rgba(251, 146, 60, 0.6)',
+              boxShadow: '0 4px 12px rgba(251, 146, 60, 0.4)',
+              backdropFilter: 'blur(8px)'
+            }}
+          />
         </Stack>
         <Collapse in={achvOpen} timeout={200} unmountOnExit>
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.25, mt: 1.25 }}>
-            {badges.map((b) => {
+          <Box sx={{ 
+            display: 'grid', 
+            gridTemplateColumns: 'repeat(3, 1fr)', 
+            gap: 2,
+            mt: 2,
+            p: 2,
+            borderRadius: '20px',
+            bgcolor: 'rgba(255,255,255,0.03)',
+            border: '1px solid rgba(255,255,255,0.1)'
+          }}>
+            {badges.map((b: any) => {
               const percent = Math.min(100, Math.round((b.current / b.goal) * 100))
               const content = (
-                <Box key={b.id} sx={{ p: 1, borderRadius: 2, border: '1px solid rgba(255,255,255,0.1)', bgcolor: b.achieved ? 'rgba(22,163,74,0.12)' : 'rgba(255,255,255,0.04)' }}>
-                  <Stack spacing={0.5} alignItems="center">
-                    <Box sx={{ fontSize: 20, color: b.achieved ? 'success.main' : 'text.disabled' }}>🏅</Box>
-                    <Typography variant="caption" align="center" sx={{ minHeight: 28, color: b.achieved ? 'inherit' : 'text.disabled' }}>{b.label}</Typography>
-                    <LinearProgress variant="determinate" value={percent} sx={{ width: '100%', height: 6, borderRadius: 999 }} />
-                    <Typography variant="caption" color="text.secondary">{b.current}/{b.goal}</Typography>
+                <Box 
+                  key={b.id} 
+                  sx={{ 
+                    p: 2,
+                    borderRadius: '20px',
+                    border: '2px solid',
+                    borderColor: b.achieved ? 'rgba(16, 185, 129, 0.6)' : 'rgba(255,255,255,0.2)',
+                    background: b.achieved 
+                      ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(20, 184, 166, 0.15))'
+                      : 'linear-gradient(135deg, rgba(255,255,255,0.08), rgba(255,255,255,0.03))',
+                    backdropFilter: 'blur(12px)',
+                    boxShadow: b.achieved 
+                      ? '0 8px 24px rgba(16, 185, 129, 0.4), inset 0 1px 0 rgba(255,255,255,0.1)' 
+                      : '0 4px 12px rgba(0,0,0,0.1), inset 0 1px 0 rgba(255,255,255,0.05)',
+                    transition: 'all 0.3s ease',
+                    '&:hover': {
+                      transform: b.achieved ? 'scale(1.05) rotate(2deg)' : 'scale(1.02)',
+                      boxShadow: b.achieved 
+                        ? '0 12px 32px rgba(16, 185, 129, 0.6), inset 0 1px 0 rgba(255,255,255,0.2)' 
+                        : '0 8px 20px rgba(0,0,0,0.2), inset 0 1px 0 rgba(255,255,255,0.1)'
+                    }
+                  }}
+                >
+                  <Stack spacing={0.75} alignItems="center">
+                    <Box sx={{ 
+                      fontSize: 28,
+                      filter: b.achieved ? 'drop-shadow(0 0 8px rgba(16, 185, 129, 0.6))' : 'grayscale(1)',
+                      opacity: b.achieved ? 1 : 0.4,
+                      transition: 'all 0.3s ease'
+                    }}>
+                      🏅
+                    </Box>
+                    <Typography variant="caption" align="center" sx={{ 
+                      minHeight: 32,
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      color: b.achieved ? 'white' : 'rgba(255,255,255,0.5)',
+                      lineHeight: 1.2
+                    }}>
+                      {b.label}
+                    </Typography>
+                    <Box sx={{
+                      width: '100%',
+                      height: 6,
+                      borderRadius: '12px',
+                      bgcolor: 'rgba(255,255,255,0.1)',
+                      overflow: 'hidden'
+                    }}>
+                      <Box sx={{
+                        width: `${percent}%`,
+                        height: '100%',
+                        background: b.achieved 
+                          ? 'linear-gradient(90deg, #10b981, #14b8a6)'
+                          : 'linear-gradient(90deg, rgba(255,255,255,0.3), rgba(255,255,255,0.2))',
+                        borderRadius: '12px',
+                        boxShadow: b.achieved ? '0 0 8px rgba(16, 185, 129, 0.6)' : 'none',
+                        transition: 'width 0.5s ease'
+                      }} />
+                    </Box>
+                    <Typography variant="caption" sx={{ 
+                      color: b.achieved ? '#10b981' : 'rgba(255,255,255,0.5)',
+                      fontSize: '10px',
+                      fontWeight: 700
+                    }}>
+                      {b.current}/{b.goal}
+                    </Typography>
                   </Stack>
                 </Box>
               )
@@ -93,106 +496,714 @@ export function Profile() {
               )
             })}
           </Box>
-          <Button variant="outlined" sx={{ mt: 1.5 }} onClick={()=>navigate('/profile/achievements', { replace: true })}>Xem tất cả thành tích</Button>
+          <Button 
+            fullWidth
+            variant="outlined" 
+            onClick={()=>navigate('/profile/achievements', { replace: true })}
+            sx={{ 
+              mt: 2,
+              borderRadius: '16px',
+              py: 1.5,
+              borderColor: 'rgba(16, 185, 129, 0.5)',
+              color: '#10b981',
+              fontWeight: 700,
+              '&:hover': {
+                borderColor: 'rgba(16, 185, 129, 0.7)',
+                bgcolor: 'rgba(16, 185, 129, 0.1)',
+                boxShadow: '0 4px 20px rgba(16, 185, 129, 0.3)'
+              }
+            }}
+          >
+            🏆 Xem tất cả thành tích
+          </Button>
         </Collapse>
       </Paper>
 
-      {/* Plans */}
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2 }}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-          <Typography variant="subtitle2">Kế hoạch</Typography>
-          <Button size="small" variant="outlined" onClick={()=>navigate('/challenges')} sx={{ textTransform: 'none' }}>Xem chi tiết</Button>
+      {/* Plans & Goals - Modern Style */}
+      <Paper 
+        elevation={0}
+        sx={{ 
+          p: 2.5,
+          borderRadius: '22px',
+          mb: 2.5,
+          background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.15) 0%, rgba(147, 51, 234, 0.1) 100%)',
+          backdropFilter: 'blur(16px)',
+          border: '1px solid rgba(59, 130, 246, 0.2)'
+        }}
+      >
+        <Stack 
+          direction="row" 
+          alignItems="center" 
+          justifyContent="space-between" 
+          onClick={()=>setPlansOpen(!plansOpen)} 
+          sx={{ cursor: 'pointer', mb: plansOpen ? 2 : 0 }}
+        >
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <Box sx={{
+              width: 48,
+              height: 48,
+              borderRadius: '16px',
+              background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.3), rgba(147, 51, 234, 0.2))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '24px',
+              border: '1px solid rgba(59, 130, 246, 0.4)',
+              boxShadow: '0 4px 16px rgba(59, 130, 246, 0.3)'
+            }}>
+              🎯
+            </Box>
+            <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800, fontSize: '16px' }}>Kế hoạch & Mục tiêu</Typography>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px' }}>
+                {plans.length} kế hoạch đang hoạt động
+              </Typography>
+            </Box>
+          </Stack>
+          <IconButton 
+            size="small"
+            onClick={(e) => { e.stopPropagation(); setShowPlanModal(true); setEditingPlan(null); }}
+            sx={{
+              bgcolor: 'rgba(59, 130, 246, 0.2)',
+              border: '1px solid rgba(59, 130, 246, 0.3)',
+              '&:hover': {
+                bgcolor: 'rgba(59, 130, 246, 0.3)',
+                boxShadow: '0 0 15px rgba(59, 130, 246, 0.5)'
+              }
+            }}
+          >
+            <AddIcon sx={{ fontSize: 20, color: '#3b82f6' }} />
+          </IconButton>
         </Stack>
-        <Stack spacing={1.25}>
-          <Box>
-            <Typography variant="body2">Chạy 15km/tuần</Typography>
-            <LinearProgress variant="determinate" value={70} sx={{ height: 8, borderRadius: 5, mt: 0.5 }} />
-            <Typography variant="caption" color="text.secondary">10.5/15 km</Typography>
+        <Collapse in={plansOpen} timeout={200} unmountOnExit>
+          <Stack spacing={1.5}>
+            {plans.length === 0 ? (
+              <Box sx={{ textAlign: 'center', py: 3 }}>
+                <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+                  Chưa có kế hoạch nào. Thêm kế hoạch mới để bắt đầu!
+                </Typography>
+              </Box>
+            ) : (
+              plans.map((plan) => {
+                const progress = plan.currentProgress || 0
+                return (
+                  <Paper 
+                    key={plan.id}
+                    elevation={0}
+                    sx={{
+                      p: 2,
+                      borderRadius: '18px',
+                      background: 'linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.05))',
+                      border: '1px solid rgba(255,255,255,0.1)'
+                    }}
+                  >
+                    <Stack direction="row" alignItems="flex-start" justifyContent="space-between" sx={{ mb: 1 }}>
+                      <Box sx={{ flex: 1 }}>
+                        <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '14px', mb: 0.5 }}>
+                          {plan.title}
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
+                          {plan.frequency === 'daily' ? 'Hàng ngày' : plan.frequency === 'weekly' ? `${plan.daysPerWeek} ngày/tuần` : 'Hàng tháng'}
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.5}>
+                        <IconButton 
+                          size="small"
+                          onClick={() => { setEditingPlan(plan); setPlanFormData(plan); setShowPlanModal(true); }}
+                          sx={{ bgcolor: 'rgba(59, 130, 246, 0.2)', '&:hover': { bgcolor: 'rgba(59, 130, 246, 0.3)' } }}
+                        >
+                          <EditIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                        <IconButton 
+                          size="small"
+                          onClick={async () => {
+                            if (confirm('Xóa kế hoạch này?')) {
+                              await deleteDoc(doc(db, 'user_plans', plan.id))
+                              setPlans(plans.filter(p => p.id !== plan.id))
+                            }
+                          }}
+                          sx={{ bgcolor: 'rgba(239, 68, 68, 0.2)', '&:hover': { bgcolor: 'rgba(239, 68, 68, 0.3)' } }}
+                        >
+                          <DeleteIcon sx={{ fontSize: 16 }} />
+                        </IconButton>
+                      </Stack>
+                    </Stack>
+                    <Box sx={{
+                      height: 8,
+                      borderRadius: '12px',
+                      bgcolor: 'rgba(255,255,255,0.1)',
+                      overflow: 'hidden',
+                      mb: 0.75
+                    }}>
+                      <Box sx={{
+                        width: `${progress}%`,
+                        height: '100%',
+                        background: 'linear-gradient(90deg, #3b82f6, #8b5cf6)',
+                        borderRadius: '12px',
+                        boxShadow: '0 0 12px rgba(59, 130, 246, 0.6)',
+                        transition: 'width 0.5s ease'
+                      }} />
           </Box>
-          <Box>
-            <Typography variant="body2">Thiền 5 ngày/tuần</Typography>
-            <LinearProgress variant="determinate" value={60} sx={{ height: 8, borderRadius: 5, mt: 0.5 }} />
-            <Typography variant="caption" color="text.secondary">3/5 ngày</Typography>
-          </Box>
-          <Box>
-            <Typography variant="body2">Đốt 6.000 kcal/tháng</Typography>
-            <LinearProgress variant="determinate" value={45} sx={{ height: 8, borderRadius: 5, mt: 0.5 }} />
-            <Typography variant="caption" color="text.secondary">2.700/6.000 kcal</Typography>
-          </Box>
-        </Stack>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <Typography variant="caption" sx={{ color: '#3b82f6', fontSize: '11px', fontWeight: 700 }}>
+                        {progress}% hoàn thành
+                      </Typography>
+                      <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '11px' }}>
+                        {plan.completedSessions || 0}/{plan.totalSessions || 0} buổi
+                      </Typography>
+                    </Stack>
+                  </Paper>
+                )
+              })
+            )}
+          </Stack>
+        </Collapse>
       </Paper>
 
-      {/* Personal Goals */}
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2 }}>
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>Mục tiêu cá nhân</Typography>
+      {/* Activity Timeline - Modern Style */}
+      <Paper 
+        elevation={0}
+        sx={{ 
+          p: 2.5,
+          borderRadius: '22px',
+          mb: 2.5,
+          background: 'linear-gradient(135deg, rgba(251, 146, 60, 0.15) 0%, rgba(239, 68, 68, 0.1) 100%)',
+          backdropFilter: 'blur(16px)',
+          border: '1px solid rgba(251, 146, 60, 0.2)'
+        }}
+      >
+        <Stack 
+          direction="row" 
+          alignItems="center" 
+          justifyContent="space-between" 
+          onClick={()=>setActivitiesOpen(!activitiesOpen)} 
+          sx={{ cursor: 'pointer', mb: activitiesOpen ? 2 : 0 }}
+        >
+          <Stack direction="row" alignItems="center" spacing={1.5}>
+            <Box sx={{
+              width: 48,
+              height: 48,
+              borderRadius: '16px',
+              background: 'linear-gradient(135deg, rgba(251, 146, 60, 0.3), rgba(239, 68, 68, 0.2))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '24px',
+              border: '1px solid rgba(251, 146, 60, 0.4)',
+              boxShadow: '0 4px 16px rgba(251, 146, 60, 0.3)'
+            }}>
+              📔
+          </Box>
+          <Box>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800, fontSize: '16px' }}>Nhật ký hoạt động</Typography>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px' }}>
+                {activities.length} hoạt động gần đây
+              </Typography>
+          </Box>
+          </Stack>
+          <IconButton size="small">
+            <ChevronRightIcon sx={{ 
+              fontSize: 24,
+              transform: activitiesOpen ? 'rotate(90deg)' : 'rotate(0deg)',
+              transition: 'transform 0.3s ease'
+            }} />
+          </IconButton>
+        </Stack>
+        <Collapse in={activitiesOpen} timeout={200} unmountOnExit>
+          <Stack spacing={2}>
+            {activities.length === 0 ? (
+              <Box sx={{ textAlign: 'center', py: 3 }}>
+                <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+                  Chưa có hoạt động nào được ghi nhận
+                </Typography>
+              </Box>
+            ) : (
+              activities.map((activity, index) => {
+                const activityIcons: any = {
+                  running: '🏃',
+                  meditation: '🧘',
+                  workout: '💪',
+                  yoga: '🧘‍♀️',
+                  nutrition: '🥗'
+                }
+                const icon = activityIcons[activity.type] || '📝'
+                
+                return (
+                  <Box key={activity.id} sx={{ position: 'relative', pl: 4 }}>
+                    {/* Timeline line */}
+                    {index < activities.length - 1 && (
+                      <Box sx={{
+                        position: 'absolute',
+                        left: '18px',
+                        top: '32px',
+                        bottom: '-24px',
+                        width: '2px',
+                        background: 'linear-gradient(180deg, rgba(251, 146, 60, 0.5), rgba(251, 146, 60, 0.1))'
+                      }} />
+                    )}
+                    {/* Timeline dot */}
+                    <Box sx={{
+                      position: 'absolute',
+                      left: '8px',
+                      top: '8px',
+                      width: 24,
+                      height: 24,
+                      borderRadius: '50%',
+                      background: 'linear-gradient(135deg, #fb923c, #ef4444)',
+                      border: '3px solid #0a0e14',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '12px',
+                      boxShadow: '0 0 12px rgba(251, 146, 60, 0.6)'
+                    }}>
+                      {icon}
+                    </Box>
+                    <Paper elevation={0} sx={{
+                      p: 1.5,
+                      borderRadius: '16px',
+                      background: 'linear-gradient(135deg, rgba(255,255,255,0.1), rgba(255,255,255,0.05))',
+                      border: '1px solid rgba(255,255,255,0.1)'
+                    }}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="flex-start">
+                        <Box sx={{ flex: 1 }}>
+                          <Typography variant="body2" sx={{ fontWeight: 700, fontSize: '14px', mb: 0.5 }}>
+                            {activity.title}
+                          </Typography>
+                          <Stack direction="row" spacing={2} sx={{ flexWrap: 'wrap' }}>
+                            {activity.duration && (
+                              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
+                                ⏱️ {activity.duration} phút
+                              </Typography>
+                            )}
+                            {activity.distance && (
+                              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
+                                📏 {activity.distance} km
+                              </Typography>
+                            )}
+                            {activity.calories && (
+                              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '11px' }}>
+                                🔥 {activity.calories} kcal
+                              </Typography>
+                            )}
+                          </Stack>
+                        </Box>
+                        <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '10px', whiteSpace: 'nowrap', ml: 2 }}>
+                          {new Date(activity.date).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}
+                        </Typography>
+                      </Stack>
+                    </Paper>
+                  </Box>
+                )
+              })
+            )}
+            {activities.length > 0 && (
+              <Button 
+                fullWidth
+                variant="outlined"
+                onClick={() => navigate('/reports')}
+                sx={{
+                  borderRadius: '14px',
+                  py: 1.2,
+                  borderColor: 'rgba(251, 146, 60, 0.3)',
+                  color: '#fb923c',
+                  '&:hover': {
+                    borderColor: '#fb923c',
+                    bgcolor: 'rgba(251, 146, 60, 0.1)'
+                  }
+                }}
+              >
+                📊 Xem tất cả hoạt động
+              </Button>
+            )}
+          </Stack>
+        </Collapse>
+      </Paper>
+
+      {/* Personal Goals - Modern Glassmorphism */}
+      <Paper 
+        elevation={0}
+        sx={{ 
+          p: 3,
+          borderRadius: '24px',
+          mb: 3,
+          background: 'rgba(15, 17, 21, 0.6)',
+          backdropFilter: 'blur(30px)',
+          border: '1px solid rgba(0, 255, 198, 0.15)',
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4), 0 0 0 1px rgba(43, 43, 43, 0.3)',
+          position: 'relative',
+          overflow: 'hidden'
+        }}
+      >
+        {/* Subtle glow effect */}
+        <Box sx={{
+          position: 'absolute',
+          top: -80,
+          right: -80,
+          width: 160,
+          height: 160,
+          borderRadius: '50%',
+          background: 'radial-gradient(circle, rgba(0, 255, 198, 0.15) 0%, transparent 70%)',
+          filter: 'blur(60px)',
+          pointerEvents: 'none'
+        }} />
+
+        <Typography 
+          variant="h6" 
+          sx={{ 
+            mb: 3,
+            fontWeight: 700,
+            fontSize: '18px',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            color: '#FAFAFA',
+            position: 'relative',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 1.5
+          }}
+        >
+          🎯 Mục tiêu cá nhân
+        </Typography>
+        
         <Box sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr 1.4fr', sm: '1fr 1.4fr' },
-          gap: 1.5,
-          alignItems: 'center'
+          gridTemplateColumns: { xs: '1fr 1.6fr', sm: '1fr 1.6fr' },
+          gap: 3,
+          alignItems: 'center',
+          position: 'relative'
         }}>
-          {/* Left: progress ring with percent */}
-          <Stack alignItems="center" spacing={0.5} sx={{ justifySelf: 'center' }}>
-            <Box sx={{ width: 72, height: 72 }}>
-              <PieChart width={72} height={72}>
-                <Pie data={[{ value: weeklyPercent }, { value: 100 - weeklyPercent }]} dataKey="value" startAngle={90} endAngle={-270} innerRadius={22} outerRadius={32} stroke="none">
-                <Cell fill={RING_COLORS[0]} />
-                <Cell fill={RING_COLORS[1]} />
+          {/* Left: Progress ring with percent */}
+          <Stack alignItems="center" spacing={1.5} sx={{ justifySelf: 'center' }}>
+            <Box sx={{ 
+              width: 100, 
+              height: 100,
+              position: 'relative',
+              filter: 'drop-shadow(0 0 20px rgba(0, 255, 198, 0.4))'
+            }}>
+              <PieChart width={100} height={100}>
+                <defs>
+                  <linearGradient id="progressGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                    <stop offset="0%" stopColor="#00FFC6" />
+                    <stop offset="100%" stopColor="#4A90E2" />
+                  </linearGradient>
+                </defs>
+                <Pie 
+                  data={[{ value: profileData?.weeklyPercent || 0 }, { value: 100 - (profileData?.weeklyPercent || 0) }]} 
+                  dataKey="value" 
+                  startAngle={90} 
+                  endAngle={-270} 
+                  innerRadius={32} 
+                  outerRadius={46} 
+                  stroke="none"
+                >
+                  <Cell fill="url(#progressGradient)" />
+                  <Cell fill="rgba(255,255,255,0.08)" />
               </Pie>
             </PieChart>
+              <Box sx={{
+                position: 'absolute',
+                top: '50%',
+                left: '50%',
+                transform: 'translate(-50%, -50%)',
+                textAlign: 'center'
+              }}>
+                <Typography 
+                  variant="h5" 
+                  sx={{ 
+                    fontWeight: 900,
+                    fontSize: '24px',
+                    color: '#00FFC6',
+                    fontFamily: 'Poppins, Inter, sans-serif',
+                    textShadow: '0 0 20px rgba(0, 255, 198, 0.6)',
+                    lineHeight: 1
+                  }}
+                >
+                  {profileData?.weeklyPercent || 0}%
+                </Typography>
           </Box>
-            <Typography variant="caption" color="text.secondary">Hoàn thành tuần</Typography>
-            <Typography variant="h6" fontWeight={900}>{weeklyPercent}%</Typography>
+            </Box>
+            <Typography 
+              variant="caption" 
+              sx={{ 
+                color: 'rgba(234, 234, 234, 0.7)',
+                fontSize: '12px',
+                fontWeight: 600,
+                fontFamily: 'Poppins, Inter, sans-serif'
+              }}
+            >
+              Hoàn thành tuần
+            </Typography>
           </Stack>
 
-          {/* Right: bullet goals */}
-          <Box>
-            <Stack spacing={1}>
-              <Stack direction="row" spacing={1} alignItems="flex-start">
-                <Typography variant="caption" sx={{ mt: '2px' }}>•</Typography>
-                <Typography variant="caption" sx={{ flex: 1 }}>Giảm 2kg trong 4 tuần</Typography>
+          {/* Right: Goals list with icons */}
+          <Stack spacing={1.8}>
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <Box sx={{
+                fontSize: '20px',
+                filter: 'drop-shadow(0 0 6px rgba(0, 255, 198, 0.4))'
+              }}>
+                💪
+              </Box>
+              <Typography 
+                variant="body2" 
+                sx={{ 
+                  flex: 1,
+                  color: '#EAEAEA',
+                  fontSize: '14px',
+                  fontWeight: 500,
+                  fontFamily: 'Inter, sans-serif',
+                  lineHeight: 1.5
+                }}
+              >
+                Giảm 2kg trong 4 tuần
+              </Typography>
               </Stack>
-              <Stack direction="row" spacing={1} alignItems="flex-start">
-                <Typography variant="caption" sx={{ mt: '2px' }}>•</Typography>
-                <Typography variant="caption" sx={{ flex: 1 }}>Duy trì 15km/tuần</Typography>
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <Box sx={{
+                fontSize: '20px',
+                filter: 'drop-shadow(0 0 6px rgba(0, 255, 198, 0.4))'
+              }}>
+                🏃
+              </Box>
+              <Typography 
+                variant="body2" 
+                sx={{ 
+                  flex: 1,
+                  color: '#EAEAEA',
+                  fontSize: '14px',
+                  fontWeight: 500,
+                  fontFamily: 'Inter, sans-serif',
+                  lineHeight: 1.5
+                }}
+              >
+                Duy trì 15km/tuần
+              </Typography>
               </Stack>
-              <Stack direction="row" spacing={1} alignItems="flex-start">
-                <Typography variant="caption" sx={{ mt: '2px' }}>•</Typography>
-                <Typography variant="caption" sx={{ flex: 1 }}>Đốt 6.000 kcal trong tháng</Typography>
+            <Stack direction="row" spacing={1.5} alignItems="center">
+              <Box sx={{
+                fontSize: '20px',
+                filter: 'drop-shadow(0 0 6px rgba(0, 255, 198, 0.4))'
+              }}>
+                🔥
+              </Box>
+              <Typography 
+                variant="body2" 
+                sx={{ 
+                  flex: 1,
+                  color: '#EAEAEA',
+                  fontSize: '14px',
+                  fontWeight: 500,
+                  fontFamily: 'Inter, sans-serif',
+                  lineHeight: 1.5
+                }}
+              >
+                Đốt 6.000 kcal trong tháng
+              </Typography>
         </Stack>
         </Stack>
           </Box>
-        </Box>
+
+        {/* Action button */}
+        <Button
+          fullWidth
+          variant="outlined"
+          sx={{
+            mt: 3,
+            borderRadius: '16px',
+            py: 1.5,
+            border: '1px solid rgba(0, 255, 198, 0.3)',
+            color: '#00FFC6',
+            fontWeight: 700,
+            fontSize: '14px',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            backdropFilter: 'blur(10px)',
+            position: 'relative',
+            transition: 'all 0.3s ease',
+            '&:hover': {
+              border: '1px solid rgba(0, 255, 198, 0.5)',
+              bgcolor: 'rgba(0, 255, 198, 0.08)',
+              boxShadow: '0 0 20px rgba(0, 255, 198, 0.3)',
+              transform: 'translateY(-2px)'
+            }
+          }}
+        >
+          📊 Xem chi tiết mục tiêu
+        </Button>
       </Paper>
 
-      {/* Activity log */}
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2 }}>
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>Nhật ký hoạt động</Typography>
-        <Stack spacing={1}>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <EmojiEventsIcon fontSize="small" />
-            <Typography variant="body2">Hoàn thành thử thách "Thiền 15 phút"</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>Hôm qua 20:15</Typography>
+      {/* Plan Add/Edit Modal */}
+      <Dialog 
+        open={showPlanModal} 
+        onClose={() => setShowPlanModal(false)} 
+        fullWidth 
+        maxWidth="sm"
+        PaperProps={{ sx: { borderRadius: '20px', bgcolor: '#1a1a1a' } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, fontSize: '20px' }}>
+          {editingPlan ? '✏️ Chỉnh sửa kế hoạch' : '➕ Thêm kế hoạch mới'}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2.5} sx={{ mt: 2 }}>
+            <TextField
+              fullWidth
+              label="Tên kế hoạch"
+              value={planFormData.title}
+              onChange={(e) => setPlanFormData({...planFormData, title: e.target.value})}
+              placeholder="VD: Chạy bộ buổi sáng"
+            />
+            <FormControl fullWidth>
+              <InputLabel>Danh mục</InputLabel>
+              <Select
+                value={planFormData.category}
+                label="Danh mục"
+                onChange={(e) => setPlanFormData({...planFormData, category: e.target.value})}
+              >
+                <MenuItem value="running">🏃 Chạy bộ</MenuItem>
+                <MenuItem value="meditation">🧘 Thiền</MenuItem>
+                <MenuItem value="workout">💪 Tập luyện</MenuItem>
+                <MenuItem value="nutrition">🥗 Dinh dưỡng</MenuItem>
+                <MenuItem value="yoga">🧘‍♀️ Yoga</MenuItem>
+                <MenuItem value="other">📋 Khác</MenuItem>
+              </Select>
+            </FormControl>
+            <Stack direction="row" spacing={2}>
+              <TextField
+                type="number"
+                label="Mục tiêu"
+                value={planFormData.targetValue}
+                onChange={(e) => setPlanFormData({...planFormData, targetValue: Number(e.target.value)})}
+                sx={{ flex: 1 }}
+              />
+              <FormControl sx={{ flex: 1 }}>
+                <InputLabel>Đơn vị</InputLabel>
+                <Select
+                  value={planFormData.targetUnit}
+                  label="Đơn vị"
+                  onChange={(e) => setPlanFormData({...planFormData, targetUnit: e.target.value})}
+                >
+                  <MenuItem value="minutes">Phút</MenuItem>
+                  <MenuItem value="km">Km</MenuItem>
+                  <MenuItem value="sessions">Buổi</MenuItem>
+                  <MenuItem value="calories">Kcal</MenuItem>
+                  <MenuItem value="kg">Kg</MenuItem>
+                </Select>
+              </FormControl>
+            </Stack>
+            <FormControl fullWidth>
+              <InputLabel>Tần suất</InputLabel>
+              <Select
+                value={planFormData.frequency}
+                label="Tần suất"
+                onChange={(e) => setPlanFormData({...planFormData, frequency: e.target.value})}
+              >
+                <MenuItem value="daily">Hàng ngày</MenuItem>
+                <MenuItem value="weekly">Hàng tuần</MenuItem>
+                <MenuItem value="monthly">Hàng tháng</MenuItem>
+              </Select>
+            </FormControl>
+            {planFormData.frequency === 'weekly' && (
+              <TextField
+                type="number"
+                label="Số ngày/tuần"
+                value={planFormData.daysPerWeek}
+                onChange={(e) => setPlanFormData({...planFormData, daysPerWeek: Number(e.target.value)})}
+                inputProps={{ min: 1, max: 7 }}
+              />
+            )}
+            <Stack direction="row" spacing={2}>
+              <TextField
+                type="date"
+                label="Ngày bắt đầu"
+                value={planFormData.startDate}
+                onChange={(e) => setPlanFormData({...planFormData, startDate: e.target.value})}
+                InputLabelProps={{ shrink: true }}
+                sx={{ flex: 1 }}
+              />
+              <TextField
+                type="date"
+                label="Ngày kết thúc"
+                value={planFormData.endDate}
+                onChange={(e) => setPlanFormData({...planFormData, endDate: e.target.value})}
+                InputLabelProps={{ shrink: true }}
+                sx={{ flex: 1 }}
+              />
+            </Stack>
+            <TextField
+              fullWidth
+              multiline
+              rows={3}
+              label="Ghi chú"
+              value={planFormData.notes}
+              onChange={(e) => setPlanFormData({...planFormData, notes: e.target.value})}
+              placeholder="Ghi chú về kế hoạch..."
+            />
           </Stack>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <LocalFireDepartmentIcon fontSize="small" />
-            <Typography variant="body2">Đạt 320 kcal hôm nay</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>Hôm nay 11:05</Typography>
-          </Stack>
-          <Stack direction="row" spacing={1} alignItems="center">
-            <AssessmentIcon fontSize="small" />
-            <Typography variant="body2">Vượt mục tiêu tuần 70%</Typography>
-            <Typography variant="caption" color="text.secondary" sx={{ ml: 'auto' }}>Tuần này</Typography>
-          </Stack>
-        </Stack>
-      </Paper>
-
-      {/* Quick support */}
-      <Typography variant="subtitle2" sx={{ mb: 1 }}>Hỗ trợ nhanh</Typography>
-      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1.5 }}>
-        <Button variant="outlined" startIcon={<AssessmentIcon />} sx={{ justifyContent: 'flex-start', textTransform: 'none' }}>Liên hệ CSKH</Button>
-        <Button variant="outlined" startIcon={<LocalFireDepartmentIcon />} sx={{ justifyContent: 'flex-start', textTransform: 'none' }}>Liên hệ Admin</Button>
-      </Box>
+        </DialogContent>
+        <DialogActions sx={{ p: 2.5 }}>
+          <Button 
+            onClick={() => setShowPlanModal(false)}
+            sx={{ borderRadius: '12px', px: 3 }}
+          >
+            Hủy
+          </Button>
+          <Button 
+            variant="contained"
+            onClick={async () => {
+              if (!planFormData.title.trim()) {
+                alert('Vui lòng nhập tên kế hoạch!')
+                return
+              }
+              try {
+                if (editingPlan) {
+                  await updateDoc(doc(db, 'user_plans', editingPlan.id), {
+                    ...planFormData,
+                    updatedAt: new Date()
+                  })
+                  setPlans(plans.map(p => p.id === editingPlan.id ? {...p, ...planFormData} : p))
+                } else {
+                  const newPlan = {
+                    ...planFormData,
+                    userId: uid || 'demo-user-001',
+                    currentProgress: 0,
+                    completedSessions: 0,
+                    totalSessions: 0,
+                    status: 'active',
+                    createdAt: new Date(),
+                    updatedAt: new Date()
+                  }
+                  const docRef = await addDoc(collection(db, 'user_plans'), newPlan)
+                  setPlans([...plans, { id: docRef.id, ...newPlan }])
+                }
+                setShowPlanModal(false)
+                setPlanFormData({
+                  title: '',
+                  category: 'running',
+                  targetValue: 30,
+                  targetUnit: 'minutes',
+                  frequency: 'daily',
+                  daysPerWeek: 7,
+                  startDate: new Date().toISOString().split('T')[0],
+                  endDate: '',
+                  notes: ''
+                })
+              } catch (error) {
+                console.error('Error saving plan:', error)
+                alert('Có lỗi xảy ra khi lưu kế hoạch!')
+              }
+            }}
+            sx={{
+              borderRadius: '12px',
+              px: 3,
+              background: 'linear-gradient(135deg, #3b82f6, #8b5cf6)',
+              '&:hover': {
+                background: 'linear-gradient(135deg, #2563eb, #7c3aed)'
+              }
+            }}
+          >
+            {editingPlan ? 'Cập nhật' : 'Thêm kế hoạch'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Container>
   )
 }

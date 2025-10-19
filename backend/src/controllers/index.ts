@@ -1,3 +1,4 @@
 // Controller exports placeholder
-export {};
+export * from './auth.controller';
+export * from './admin.controller';
 

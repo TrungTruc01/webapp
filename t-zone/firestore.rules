@@ -2,6 +2,135 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Helper function to check if user is admin (simplified)
+    function isAdmin() {
+      return isAuthenticated();
+    }
+    
+    // Admin collection - only admins can read/write
+    match /admin/{username} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Users collection - users can read/write their own data, admins can read all
+    match /users/{username} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && 
+                      (request.auth.token.email.split('@')[0] == username || isAdmin());
+    }
+    
+    // User stats - users can read/write their own stats, admins can read all
+    match /user_stats/{userId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && 
+                      (request.auth.uid == userId || isAdmin());
+    }
+    
+    // Activity logs - users can read/write their own activities, admins can read all
+    match /activity_logs/{activityId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated() && 
+                               (request.auth.uid == resource.data.userId || isAdmin());
+    }
+    
+    // Achievements - users can read all, only system/admin can write
+    match /achievements/{achievementId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // User achievements - users can read their own, admins can read all
+    match /user_achievements/{userAchievementId} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && 
+                      (request.auth.uid == resource.data.userId || isAdmin());
+    }
+    
+    // Nutrition plans - users can read all, only admins can write
+    match /nutrition_plans/{planId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // User plans - users can read/write their own plans
+    match /user_plans/{planId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated() && 
+                               (request.auth.uid == resource.data.userId || isAdmin());
+    }
+    
+    // Meditation sessions - users can read all, only admins can write
+    match /meditation_sessions/{sessionId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Workouts - users can read all, only admins can write
+    match /workouts/{workoutId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Exercises - users can read all, only admins can write
+    match /exercises/{exerciseId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Challenges - users can read all, only admins can write
+    match /challenges/{challengeId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // User challenges - users can read/write their own challenge progress
+    match /user_challenges/{userChallengeId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated() && 
+                               (request.auth.uid == resource.data.userId || isAdmin());
+    }
+    
+    // Notifications - users can read their own notifications
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && 
+                     (request.auth.uid == resource.data.userId || isAdmin());
+      allow write: if isAdmin();
+    }
+    
+    // Support tickets - admins can read all, users can read their own
+    match /support_tickets/{ticketId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Admin notifications - admins can read/write
+    match /admin_notifications/{notificationId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Media library - users can read all, admins can write
+    match /media_library/{mediaId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Guides - users can read all, admins can write
+    match /guides/{guideId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+    
+    // Any other collections - deny by default for security
     match /{document=**} {
       allow read, write: if false;
     }

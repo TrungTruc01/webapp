@@ -1,5 +1,5 @@
 // Versioned cache names to ensure old caches are purged on deploy
-const SW_VERSION = 'v3';
+const SW_VERSION = 'v4';
 const STATIC_CACHE = `t-zone-static-${SW_VERSION}`;
 const RUNTIME_CACHE = `t-zone-runtime-${SW_VERSION}`;
 

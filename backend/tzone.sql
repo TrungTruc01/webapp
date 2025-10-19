@@ -154,6 +154,24 @@ CREATE TABLE settings (
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE user_reports (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    report_date DATE NOT NULL,
+    total_steps INT DEFAULT 0,
+    total_distance DECIMAL(6,2) DEFAULT 0,
+    total_calories INT DEFAULT 0,
+    total_duration INT DEFAULT 0,
+    heart_rate_avg INT DEFAULT NULL,
+    heart_rate_max INT DEFAULT NULL,
+    sleep_hours DECIMAL(4,2) DEFAULT 0,
+    activity_type VARCHAR(50) DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    UNIQUE KEY unique_user_date (user_id, report_date)
+);
+
 INSERT INTO users (username, full_name, email, password, gender)
 VALUES ('nguyen_van_a', 'Nguyễn Văn A', 'user@tzone.com', '$2b$10$examplehash', 'male');
 

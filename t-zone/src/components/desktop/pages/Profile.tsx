@@ -10,7 +10,7 @@ const history = [
 ]
 
 export default function Profile() {
-  const { data, uid } = useUserData()
+  const { data } = useUserData()
   const fullName = data?.fullName || 'T-Zone User'
   const email = data?.email || 'user@example.com'
   const role = (data as any)?.role || 'user'

@@ -14,10 +14,6 @@ import {
   LinearProgress,
   TextField,
   InputAdornment,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
   Card
 } from '@mui/material'
 import { 
@@ -35,11 +31,12 @@ import {
   LocalFireDepartment,
   CheckCircle,
   Add,
-  Share
+  Share,
+  FilterList
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { motion, AnimatePresence } from 'framer-motion'
 
 // Mock data
 const MOCK_WORKOUTS = [
@@ -157,6 +154,11 @@ export function Workout() {
   const [showRestTimer, setShowRestTimer] = useState(false)
   const [completedExercises, setCompletedExercises] = useState<any[]>([])
   const [sessionNotes, setSessionNotes] = useState('')
+  
+  // Filter dropdown states
+  const [showCategoryDropdown, setShowCategoryDropdown] = useState(false)
+  const [showDifficultyDropdown, setShowDifficultyDropdown] = useState(false)
+  const [showDurationDropdown, setShowDurationDropdown] = useState(false)
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -190,6 +192,41 @@ export function Workout() {
     
     setFilteredWorkouts(filtered)
   }, [searchQuery, categoryFilter, difficultyFilter, durationFilter, workouts])
+
+  // Filter dropdown handlers
+  const handleCategorySelect = (category: string) => {
+    setCategoryFilter(category)
+    setShowCategoryDropdown(false)
+  }
+
+  const handleDifficultySelect = (difficulty: string) => {
+    setDifficultyFilter(difficulty)
+    setShowDifficultyDropdown(false)
+  }
+
+  const handleDurationSelect = (duration: string) => {
+    setDurationFilter(duration)
+    setShowDurationDropdown(false)
+  }
+
+  // Get filter display labels
+  const getCategoryLabel = () => {
+    if (categoryFilter === 'all') return 'Loại'
+    return categoryFilter
+  }
+
+  const getDifficultyLabel = () => {
+    if (difficultyFilter === 'all') return 'Cấp độ'
+    return difficultyFilter
+  }
+
+  const getDurationLabel = () => {
+    if (durationFilter === 'all') return 'Thời lượng'
+    if (durationFilter === 'short') return 'Dưới 15 phút'
+    if (durationFilter === 'medium') return '15–30 phút'
+    if (durationFilter === 'long') return 'Trên 45 phút'
+    return 'Thời lượng'
+  }
 
   // Handle workout selection
   const handleSelectWorkout = (workout: any) => {
@@ -287,128 +324,533 @@ export function Workout() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh'}}>
+    <Box sx={{ 
+      minHeight: '100vh', 
+      width: '100vw',
+      background: 'linear-gradient(135deg, #0A0A0A 0%, #1B1B1B 100%)',
+      position: 'fixed',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      overflow: 'auto',
+      '&::before': {
+        content: '""',
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        background: 'radial-gradient(circle at 20% 30%, rgba(0, 255, 178, 0.03) 0%, transparent 50%)',
+        pointerEvents: 'none'
+      }
+    }}>
       {/* Header */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 0, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-        <IconButton color="inherit" onClick={() => navigate(-1)}>
+      <Stack 
+        direction="row" 
+        alignItems="center" 
+        spacing={2} 
+        sx={{ 
+          p: 3, 
+          background: 'rgba(10, 10, 10, 0.8)',
+          backdropFilter: 'blur(30px)',
+          borderBottom: '1px solid rgba(0, 255, 178, 0.1)',
+          position: 'relative',
+          zIndex: 1
+        }}
+      >
+        <IconButton 
+          onClick={() => navigate(-1)}
+          sx={{
+            color: '#F9F9F9',
+            background: 'rgba(0, 255, 178, 0.1)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(0, 255, 178, 0.2)',
+            borderRadius: '12px',
+            '&:hover': {
+              background: 'rgba(0, 255, 178, 0.2)',
+              transform: 'scale(1.05)',
+              boxShadow: '0 0 20px rgba(0, 255, 178, 0.3)'
+            }
+          }}
+        >
           <ArrowBackIosNew fontSize="small" />
         </IconButton>
-        <Typography variant="h6" fontWeight={800} sx={{ flex: 1, color: 'white' }}>Tập luyện</Typography>
-        <IconButton color="inherit">
+        <Typography 
+          variant="h5" 
+          fontWeight={700} 
+          sx={{ 
+            flex: 1,
+            color: '#F9F9F9',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            background: 'linear-gradient(135deg, #F9F9F9, #00FFB2)',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent'
+          }}
+        >
+          🏋️ Tập luyện
+        </Typography>
+        <IconButton 
+          sx={{
+            color: '#00FFB2',
+            background: 'rgba(0, 255, 178, 0.1)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(0, 255, 178, 0.2)',
+            borderRadius: '12px',
+            '&:hover': {
+              background: 'rgba(0, 255, 178, 0.2)',
+              transform: 'scale(1.05)',
+              boxShadow: '0 0 20px rgba(0, 255, 178, 0.3)'
+            }
+          }}
+        >
           <Add />
         </IconButton>
       </Stack>
 
-      <Container maxWidth={false} sx={{ px: 0, py: 2 }}>
+      <Container maxWidth={false} sx={{ px: 3, py: 3, position: 'relative', zIndex: 1 }}>
         {/* Search and Filters */}
-        <Stack spacing={2} sx={{ mb: 3 }}>
+        <Stack spacing={3} sx={{ mb: 4 }}>
+          {/* Search Bar */}
+          <Paper
+            elevation={0}
+            sx={{
+              background: 'rgba(255, 255, 255, 0.08)',
+              backdropFilter: 'blur(30px)',
+              border: '1px solid rgba(0, 255, 178, 0.2)',
+              borderRadius: '20px',
+              overflow: 'hidden',
+              position: 'relative',
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'linear-gradient(90deg, rgba(0, 255, 178, 0.05) 0%, transparent 100%)',
+                pointerEvents: 'none'
+              }
+            }}
+          >
           <TextField
             placeholder="Tìm kiếm bài tập..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            InputProps={{
-              startAdornment: (
-                <InputAdornment position="start">
-                  <Search />
-                </InputAdornment>
-              ),
-            }}
-            size="small"
             fullWidth
             sx={{
               '& .MuiOutlinedInput-root': {
-                bgcolor: '#000000',
-                color: 'white',
-                '& fieldset': { borderColor: 'rgba(255,255,255,0.1)' },
-                '&:hover fieldset': { borderColor: '#10b981' },
-                '&.Mui-focused fieldset': { borderColor: '#10b981' }
-              },
-              '& .MuiInputBase-input::placeholder': { color: '#9ca3af' }
-            }}
-          />
+                  borderRadius: '20px',
+                  background: 'transparent',
+                  '& fieldset': { 
+                    border: 'none'
+                  },
+                  '&:hover fieldset': { 
+                    border: 'none'
+                  },
+                  '&.Mui-focused fieldset': { 
+                    border: 'none'
+                  }
+                },
+                '& .MuiInputBase-input': {
+                  color: '#F9F9F9',
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: '16px',
+                  py: 2,
+                  '&::placeholder': {
+                    color: '#7EA8A0',
+                    opacity: 1
+                  }
+                }
+              }}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                    <Search sx={{ 
+                      color: '#00FFD1',
+                      filter: 'drop-shadow(0 0 8px rgba(0, 255, 209, 0.4))'
+                    }} />
+                </InputAdornment>
+                )
+              }}
+            />
+          </Paper>
           
-          <Stack direction="row" spacing={1} alignItems="flex-start" sx={{ flexWrap: 'nowrap', gap: 1, overflowX: 'auto', pt: 1 }}>
-            <FormControl size="small" sx={{ minWidth: 90, flexShrink: 0 }}>
-              <InputLabel sx={{ color: '#9ca3af' }}>Loại</InputLabel>
-              <Select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                label="Loại"
+          {/* Filter Buttons */}
+          <Stack direction="row" spacing={1.5} sx={{ flexWrap: 'wrap', gap: 0.5, position: 'relative' }}>
+            {/* Category Filter */}
+            <Box sx={{ flex: 1, position: 'relative', minWidth: 0 }}>
+              <Button
+                variant="outlined"
+                startIcon={<FilterList />}
+                onClick={() => {
+                  setShowCategoryDropdown(!showCategoryDropdown)
+                  setShowDifficultyDropdown(false)
+                  setShowDurationDropdown(false)
+                }}
                 sx={{
-                  bgcolor: '#000000',
-                  color: 'white',
-                  '& .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,0.1)' },
-                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' },
-                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' }
+                  width: '100%',
+                  py: 1.5,
+                  px: 1.5,
+                  borderRadius: '25px',
+                  background: categoryFilter !== 'all' 
+                    ? 'rgba(0, 255, 178, 0.15)' 
+                    : 'rgba(255, 255, 255, 0.08)',
+                  border: categoryFilter !== 'all' 
+                    ? '1px solid rgba(0, 255, 178, 0.5)' 
+                    : '1px solid rgba(0, 255, 178, 0.3)',
+                  color: '#F9F9F9',
+                  fontFamily: 'Inter, sans-serif',
+                  fontWeight: 600,
+                  textTransform: 'none',
+                  fontSize: '13px',
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  '&:hover': {
+                    background: 'rgba(0, 255, 178, 0.15)',
+                    border: '1px solid rgba(0, 255, 178, 0.5)',
+                    transform: 'translateY(-2px)',
+                    boxShadow: '0 8px 25px rgba(0, 255, 178, 0.2)'
+                  }
                 }}
               >
-                <MenuItem value="all">Tất cả</MenuItem>
-                <MenuItem value="HIIT">HIIT</MenuItem>
-                <MenuItem value="Strength">Strength</MenuItem>
-                <MenuItem value="Cardio">Cardio</MenuItem>
-                <MenuItem value="Yoga">Yoga</MenuItem>
-                <MenuItem value="Core">Core</MenuItem>
-              </Select>
-            </FormControl>
-            
-            <FormControl size="small" sx={{ minWidth: 90, flexShrink: 2 }}>
-              <InputLabel sx={{ color: '#9ca3af' }}>Cấp độ</InputLabel>
-              <Select
-                value={difficultyFilter}
-                onChange={(e) => setDifficultyFilter(e.target.value)}
-                label="Cấp độ"
+                {getCategoryLabel()}
+              </Button>
+              
+              {/* Category Dropdown */}
+              <AnimatePresence>
+                {showCategoryDropdown && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.2 }}
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 1000,
+                      marginTop: 8
+                    }}
+                  >
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        background: 'rgba(28, 28, 28, 0.95)',
+                        backdropFilter: 'blur(30px)',
+                        border: '1px solid rgba(0, 255, 178, 0.2)',
+                        borderRadius: '16px',
+                        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)',
+                        overflow: 'hidden'
+                      }}
+                    >
+                      {['all', 'HIIT', 'Cardio', 'Yoga', 'Strength', 'Core'].map((category) => (
+                        <Button
+                          key={category}
+            fullWidth
+                          onClick={() => handleCategorySelect(category)}
+            sx={{
+                            py: 1.5,
+                            px: 2,
+                            justifyContent: 'space-between',
+                            color: '#F9F9F9',
+                            fontFamily: 'Inter, sans-serif',
+                            fontWeight: 500,
+                            textTransform: 'none',
+                            borderRadius: 0,
+                            '&:hover': {
+                              background: 'rgba(0, 255, 178, 0.1)',
+                              borderLeft: '3px solid #00FFB2'
+                            }
+                          }}
+                        >
+                          <Typography variant="body2">
+                            {category === 'all' ? 'Tất cả' : category}
+                          </Typography>
+                          {categoryFilter === category && (
+                            <Typography sx={{ color: '#00FFB2', fontSize: '16px' }}>✓</Typography>
+                          )}
+                        </Button>
+                      ))}
+                    </Paper>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </Box>
+
+            {/* Difficulty Filter */}
+            <Box sx={{ flex: 1, position: 'relative', minWidth: 0 }}>
+              <Button
+                variant="outlined"
+                startIcon={<FilterList />}
+                onClick={() => {
+                  setShowDifficultyDropdown(!showDifficultyDropdown)
+                  setShowCategoryDropdown(false)
+                  setShowDurationDropdown(false)
+                }}
                 sx={{
-                  bgcolor: '#000000',
-                  color: 'white',
-                  '& .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,0.1)' },
-                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' },
-                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' }
+                  width: '100%',
+                  py: 1.5,
+                  px: 1.5,
+                  borderRadius: '25px',
+                  background: difficultyFilter !== 'all' 
+                    ? 'rgba(0, 255, 178, 0.15)' 
+                    : 'rgba(255, 255, 255, 0.08)',
+                  border: difficultyFilter !== 'all' 
+                    ? '1px solid rgba(0, 255, 178, 0.5)' 
+                    : '1px solid rgba(0, 255, 178, 0.3)',
+                  color: '#F9F9F9',
+                  fontFamily: 'Inter, sans-serif',
+                  fontWeight: 600,
+                  textTransform: 'none',
+                  fontSize: '13px',
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  '&:hover': {
+                    background: 'rgba(0, 255, 178, 0.15)',
+                    border: '1px solid rgba(0, 255, 178, 0.5)',
+                    transform: 'translateY(-2px)',
+                    boxShadow: '0 8px 25px rgba(0, 255, 178, 0.2)'
+                  }
                 }}
               >
-                <MenuItem value="all">Tất cả</MenuItem>
-                <MenuItem value="Cơ bản">Cơ bản</MenuItem>
-                <MenuItem value="Trung bình">Trung bình</MenuItem>
-                <MenuItem value="Nâng cao">Nâng cao</MenuItem>
-              </Select>
-            </FormControl>
-            
-            <FormControl size="small" sx={{ minWidth: 90, flexShrink: 0 }}>
-              <InputLabel sx={{ color: '#9ca3af' }}>Thời lượng</InputLabel>
-              <Select
-                value={durationFilter}
-                onChange={(e) => setDurationFilter(e.target.value)}
-                label="Thời lượng"
+                {getDifficultyLabel()}
+              </Button>
+              
+              {/* Difficulty Dropdown */}
+              <AnimatePresence>
+                {showDifficultyDropdown && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.2 }}
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 1000,
+                      marginTop: 8
+                    }}
+                  >
+                    <Paper
+                      elevation={0}
                 sx={{
-                  bgcolor: '#000000',
-                  color: 'white',
-                  '& .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(255,255,255,0.1)' },
-                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' },
-                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#10b981' }
+                        background: 'rgba(28, 28, 28, 0.95)',
+                        backdropFilter: 'blur(30px)',
+                        border: '1px solid rgba(0, 255, 178, 0.2)',
+                        borderRadius: '16px',
+                        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)',
+                        overflow: 'hidden'
+                      }}
+                    >
+                      {['all', 'Cơ bản', 'Trung bình', 'Nâng cao'].map((difficulty) => (
+                        <Button
+                          key={difficulty}
+                          fullWidth
+                          onClick={() => handleDifficultySelect(difficulty)}
+                          sx={{
+                            py: 1.5,
+                            px: 2,
+                            justifyContent: 'space-between',
+                            color: '#F9F9F9',
+                            fontFamily: 'Inter, sans-serif',
+                            fontWeight: 500,
+                            textTransform: 'none',
+                            borderRadius: 0,
+                            '&:hover': {
+                              background: 'rgba(0, 255, 178, 0.1)',
+                              borderLeft: '3px solid #00FFB2'
+                            }
+                          }}
+                        >
+                          <Typography variant="body2">
+                            {difficulty === 'all' ? 'Tất cả' : difficulty}
+                          </Typography>
+                          {difficultyFilter === difficulty && (
+                            <Typography sx={{ color: '#00FFB2', fontSize: '16px' }}>✓</Typography>
+                          )}
+                        </Button>
+                      ))}
+                    </Paper>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </Box>
+
+            {/* Duration Filter */}
+            <Box sx={{ flex: 1, position: 'relative', minWidth: 0 }}>
+              <Button
+                variant="outlined"
+                startIcon={<FilterList />}
+                onClick={() => {
+                  setShowDurationDropdown(!showDurationDropdown)
+                  setShowCategoryDropdown(false)
+                  setShowDifficultyDropdown(false)
+                }}
+                sx={{
+                  width: '100%',
+                  py: 1.5,
+                  px: 1.5,
+                  borderRadius: '25px',
+                  background: durationFilter !== 'all' 
+                    ? 'rgba(0, 255, 178, 0.15)' 
+                    : 'rgba(255, 255, 255, 0.08)',
+                  border: durationFilter !== 'all' 
+                    ? '1px solid rgba(0, 255, 178, 0.5)' 
+                    : '1px solid rgba(0, 255, 178, 0.3)',
+                  color: '#F9F9F9',
+                  fontFamily: 'Inter, sans-serif',
+                  fontWeight: 600,
+                  textTransform: 'none',
+                  fontSize: '13px',
+                  minWidth: 0,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  '&:hover': {
+                    background: 'rgba(0, 255, 178, 0.15)',
+                    border: '1px solid rgba(0, 255, 178, 0.5)',
+                    transform: 'translateY(-2px)',
+                    boxShadow: '0 8px 25px rgba(0, 255, 178, 0.2)'
+                  }
                 }}
               >
-                <MenuItem value="all">Tất cả</MenuItem>
-                <MenuItem value="short">Ngắn (≤20p)</MenuItem>
-                <MenuItem value="medium">Trung bình (21-40p)</MenuItem>
-                <MenuItem value="long">Dài (&gt;40p)</MenuItem>
-              </Select>
-            </FormControl>
+                {getDurationLabel()}
+              </Button>
+              
+              {/* Duration Dropdown */}
+              <AnimatePresence>
+                {showDurationDropdown && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -10 }}
+                    transition={{ duration: 0.2 }}
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 1000,
+                      marginTop: 8
+                    }}
+                  >
+                    <Paper
+                      elevation={0}
+                      sx={{
+                        background: 'rgba(28, 28, 28, 0.95)',
+                        backdropFilter: 'blur(30px)',
+                        border: '1px solid rgba(0, 255, 178, 0.2)',
+                        borderRadius: '16px',
+                        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.6)',
+                        overflow: 'hidden'
+                      }}
+                    >
+                      {[
+                        { value: 'all', label: 'Tất cả' },
+                        { value: 'short', label: 'Dưới 15 phút' },
+                        { value: 'medium', label: '15–30 phút' },
+                        { value: 'long', label: 'Trên 45 phút' }
+                      ].map((duration) => (
+                        <Button
+                          key={duration.value}
+                          fullWidth
+                          onClick={() => handleDurationSelect(duration.value)}
+                          sx={{
+                            py: 1.5,
+                            px: 2,
+                            justifyContent: 'space-between',
+                            color: '#F9F9F9',
+                            fontFamily: 'Inter, sans-serif',
+                            fontWeight: 500,
+                            textTransform: 'none',
+                            borderRadius: 0,
+                            '&:hover': {
+                              background: 'rgba(0, 255, 178, 0.1)',
+                              borderLeft: '3px solid #00FFB2'
+                            }
+                          }}
+                        >
+                          <Typography variant="body2">
+                            {duration.label}
+                          </Typography>
+                          {durationFilter === duration.value && (
+                            <Typography sx={{ color: '#00FFB2', fontSize: '16px' }}>✓</Typography>
+                          )}
+                        </Button>
+                      ))}
+                    </Paper>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </Box>
           </Stack>
         </Stack>
 
         {/* Workouts Grid */}
         {filteredWorkouts.length === 0 ? (
-          <Paper variant="outlined" sx={{ p: 4, borderRadius: 3, textAlign: 'center', bgcolor: '#000000', border: '1px solid rgba(255,255,255,0.1)' }}>
-            <FitnessCenter sx={{ fontSize: 48, color: '#10b981', mb: 2 }} />
-            <Typography variant="h6" sx={{ mb: 1, color: 'white' }}>Chưa có bài tập nào</Typography>
-            <Typography variant="body2" sx={{ mb: 2, color: '#9ca3af' }}>
+          <Paper 
+            elevation={0}
+            sx={{ 
+              p: 4, 
+              borderRadius: '24px', 
+              textAlign: 'center', 
+              background: 'rgba(255, 255, 255, 0.08)',
+              backdropFilter: 'blur(30px)',
+              border: '1px solid rgba(0, 255, 178, 0.2)',
+              position: 'relative',
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'linear-gradient(135deg, rgba(0, 255, 178, 0.05) 0%, transparent 100%)',
+                pointerEvents: 'none'
+              }
+            }}
+          >
+            <FitnessCenter sx={{ fontSize: 64, color: '#00FFB2', mb: 2, filter: 'drop-shadow(0 0 20px rgba(0, 255, 178, 0.3))' }} />
+            <Typography variant="h5" sx={{ mb: 1, color: '#F9F9F9', fontFamily: 'Poppins, Inter, sans-serif', fontWeight: 700 }}>
+              Chưa có bài tập nào
+            </Typography>
+            <Typography variant="body1" sx={{ mb: 3, color: '#7EA8A0', fontFamily: 'Inter, sans-serif' }}>
               Tạo bài tập đầu tiên của bạn
             </Typography>
-            <Button variant="contained" sx={{ bgcolor: '#10b981', '&:hover': { bgcolor: '#059669' } }} startIcon={<Add />}>
+            <Button 
+              variant="contained" 
+              sx={{ 
+                background: 'linear-gradient(135deg, #00FFB2, #00DFA2)',
+                color: 'white',
+                borderRadius: '25px',
+                py: 1.5,
+                px: 3,
+                fontFamily: 'Inter, sans-serif',
+                fontWeight: 700,
+                textTransform: 'none',
+                boxShadow: '0 4px 20px rgba(0, 255, 178, 0.3)',
+                '&:hover': { 
+                  background: 'linear-gradient(135deg, #00E66B, #00C88A)',
+                  transform: 'translateY(-2px)',
+                  boxShadow: '0 8px 30px rgba(0, 255, 178, 0.4)'
+                }
+              }} 
+              startIcon={<Add />}
+            >
               Tạo bài tập
             </Button>
           </Paper>
         ) : (
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 2 }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 3 }}>
             {filteredWorkouts.map((workout, index) => (
               <motion.div
                 key={workout.id}
@@ -418,25 +860,35 @@ export function Workout() {
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.98 }}
               >
-                <Card 
+                <Paper 
+                  elevation={0}
                   sx={{ 
-                    bgcolor: 'transparent',
-                    border: '1px solid #404040',
-                    borderRadius: 3, 
+                    background: 'rgba(255, 255, 255, 0.08)',
+                    backdropFilter: 'blur(30px)',
+                    border: '1px solid rgba(0, 255, 178, 0.2)',
+                    borderRadius: '24px',
                     cursor: 'pointer',
                     overflow: 'hidden',
-                    height: 280,
+                    height: 320,
                     display: 'flex',
-                    flexDirection: 'column'
+                    flexDirection: 'column',
+                    position: 'relative',
+                    transition: 'all 0.3s ease',
+                    '&:hover': {
+                      border: '1px solid rgba(0, 255, 178, 0.4)',
+                      boxShadow: '0 8px 32px rgba(0, 255, 178, 0.15)',
+                      transform: 'translateY(-4px)'
+                    }
                   }}
                   onClick={() => handleSelectWorkout(workout)}
                 >
-                  {/* Thumbnail - 35% height with hover effect */}
+                  {/* Thumbnail - Full width with gradient overlay */}
                   <Box sx={{ 
                     position: 'relative', 
-                    height: '35%', 
-                    minHeight: 100,
-                    overflow: 'hidden'
+                    height: '40%', 
+                    minHeight: 120,
+                    overflow: 'hidden',
+                    borderRadius: '24px 24px 0 0'
                   }}>
                     <motion.div
                       whileHover={{ scale: 1.05 }}
@@ -455,61 +907,88 @@ export function Workout() {
                       />
                     </motion.div>
                     
+                    {/* Gradient Overlay */}
+                    <Box
+                      sx={{
+                        position: 'absolute',
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        height: '60%',
+                        background: 'linear-gradient(to top, rgba(0,0,0,0.8), transparent)'
+                      }}
+                    />
+                    
                     {/* Favorite button */}
                       <IconButton 
                       sx={{
                         position: 'absolute',
-                        top: 8,
-                        right: 8,
-                        bgcolor: 'rgba(0,0,0,0.6)',
+                        top: 12,
+                        right: 12,
+                        background: 'rgba(0, 0, 0, 0.6)',
+                        backdropFilter: 'blur(10px)',
                         color: 'white',
-                        '&:hover': { bgcolor: 'rgba(0,0,0,0.8)' }
+                        borderRadius: '12px',
+                        border: '1px solid rgba(255, 255, 255, 0.2)',
+                        '&:hover': { 
+                          background: 'rgba(0, 0, 0, 0.8)',
+                          transform: 'scale(1.1)',
+                          boxShadow: '0 0 20px rgba(255, 255, 255, 0.3)'
+                        }
                       }}
                         onClick={(e) => {
                           e.stopPropagation()
                           handleToggleFavorite(workout.id)
                         }}
                       >
-                      {workout.isFavorite ? <Favorite sx={{ color: '#ef4444' }} /> : <FavoriteBorder />}
+                      {workout.isFavorite ? (
+                        <Favorite sx={{ 
+                          color: '#FF6B3E',
+                          filter: 'drop-shadow(0 0 8px rgba(255, 107, 62, 0.5))'
+                        }} />
+                      ) : (
+                        <FavoriteBorder sx={{ color: 'white' }} />
+                      )}
                       </IconButton>
                   </Box>
 
-                  {/* Content - 65% height */}
+                  {/* Content - 60% height */}
                   <Stack sx={{ 
                     flexGrow: 1, 
-                    p: 2, 
-                    justifyContent: 'space-between',
-                    minHeight: '65%',
-                    bgcolor: '#000000',
-                    borderRadius: '0 0 12px 12px'
+                    p: 3, 
+                    justifyContent: 'flex-start',
+                    minHeight: '60%',
+                    background: 'rgba(255, 255, 255, 0.05)',
+                    backdropFilter: 'blur(10px)'
                   }}>
                     {/* Top section - Title, rating, duration, difficulty */}
-                    <Stack spacing={1} sx={{ flexGrow: 1 }}>
+                    <Stack spacing={2}>
                       <Typography 
-                        variant="subtitle1" 
+                        variant="h6" 
                         fontWeight={700} 
                         sx={{ 
-                          color: 'white', 
+                          color: '#FFFFFF', 
                           lineHeight: 1.3,
+                          fontFamily: 'Poppins, Inter, sans-serif',
                           overflow: 'hidden',
                           display: '-webkit-box',
-                          WebkitLineClamp: 1,
+                          WebkitLineClamp: 2,
                           WebkitBoxOrient: 'vertical'
                         }}
                       >
                         {workout.title}
                       </Typography>
 
-                      <Stack direction="row" alignItems="center" spacing={1.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                      <Stack direction="row" alignItems="center" spacing={2} sx={{ flexWrap: 'wrap', gap: 1 }}>
                         <Stack direction="row" alignItems="center" spacing={0.5}>
-                          <Star sx={{ fontSize: 14, color: '#fbbf24' }} />
-                          <Typography variant="caption" sx={{ color: '#d1d5db' }}>
+                          <Star sx={{ fontSize: 16, color: '#FFD85E', filter: 'drop-shadow(0 0 4px rgba(255, 216, 94, 0.4))' }} />
+                          <Typography variant="body2" sx={{ color: '#F9F9F9', fontWeight: 600 }}>
                             {workout.rating}
                           </Typography>
                         </Stack>
                       <Stack direction="row" alignItems="center" spacing={0.5}>
-                          <AccessTime sx={{ fontSize: 14, color: '#9ca3af' }} />
-                          <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+                          <AccessTime sx={{ fontSize: 16, color: '#EAEAEA' }} />
+                          <Typography variant="body2" sx={{ color: '#EAEAEA', fontWeight: 500 }}>
                             {workout.duration}p
                           </Typography>
                         </Stack>
@@ -517,20 +996,23 @@ export function Workout() {
                           label={workout.difficulty}
                           size="small"
                           sx={{
-                            bgcolor: workout.difficulty === 'Cơ bản' ? '#10b981' : 
-                                    workout.difficulty === 'Trung bình' ? '#f59e0b' : '#ef4444',
+                            background: workout.difficulty === 'Cơ bản' ? 'linear-gradient(135deg, #00FFB2, #00DFA2)' : 
+                                      workout.difficulty === 'Trung bình' ? 'linear-gradient(135deg, #FFD85E, #FFA500)' : 
+                                      'linear-gradient(135deg, #FF56C1, #FF1493)',
                             color: 'white',
-                            fontWeight: 600,
+                            fontWeight: 700,
                             fontSize: '0.7rem',
-                            height: 20
+                            height: 24,
+                            borderRadius: '12px',
+                            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.2)'
                           }}
                         />
                       </Stack>
 
-                      <Stack direction="row" alignItems="center" spacing={1} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                      <Stack direction="row" alignItems="center" spacing={2} sx={{ flexWrap: 'wrap', gap: 1 }}>
                         <Stack direction="row" alignItems="center" spacing={0.5}>
-                          <LocalFireDepartment sx={{ fontSize: 14, color: '#ef4444' }} />
-                          <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+                          <LocalFireDepartment sx={{ fontSize: 16, color: '#FF6B3E', filter: 'drop-shadow(0 0 4px rgba(255, 107, 62, 0.4))' }} />
+                          <Typography variant="body2" sx={{ color: '#F9F9F9', fontWeight: 600 }}>
                             {workout.calories} cal
                           </Typography>
                         </Stack>
@@ -538,11 +1020,17 @@ export function Workout() {
                           label={workout.category}
                           size="small"
                           sx={{
-                            bgcolor: '#10b981',
-                            color: 'white',
+                            background: 'rgba(0, 255, 178, 0.15)',
+                            color: '#00FFB2',
+                            border: '1px solid rgba(0, 255, 178, 0.3)',
                             fontSize: '0.65rem',
                             fontWeight: 600,
-                            height: 18
+                            height: 22,
+                            borderRadius: '11px',
+                            '&:hover': {
+                              background: 'rgba(0, 255, 178, 0.25)',
+                              boxShadow: '0 0 12px rgba(0, 255, 178, 0.3)'
+                            }
                           }}
                         />
                     </Stack>
@@ -550,11 +1038,12 @@ export function Workout() {
                       <Typography 
                         variant="body2" 
                         sx={{ 
-                          color: '#9ca3af', 
+                          color: '#7EA8A0', 
                           lineHeight: 1.4,
+                          fontFamily: 'Inter, sans-serif',
                           overflow: 'hidden',
                           display: '-webkit-box',
-                          WebkitLineClamp: 1,
+                          WebkitLineClamp: 3,
                           WebkitBoxOrient: 'vertical'
                         }}
                       >
@@ -562,36 +1051,8 @@ export function Workout() {
                     </Typography>
                     </Stack>
                     
-                    {/* Bottom section - Action button */}
-                    <Box sx={{ mt: 'auto', pt: 1 }}>
-                      <Button
-                        variant="contained"
-                        startIcon={<PlayArrow />}
-                        fullWidth
-                        sx={{
-                          bgcolor: '#10b981',
-                          color: 'white',
-                          borderRadius: 2,
-                          textTransform: 'none',
-                          fontWeight: 600,
-                          py: 1.5,
-                          minHeight: 44,
-                          '&:hover': { 
-                            bgcolor: '#059669',
-                            transform: 'translateY(-1px)',
-                            boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
-                          }
-                        }}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          handleSelectWorkout(workout)
-                        }}
-                      >
-                        Bắt đầu
-                      </Button>
-                    </Box>
                   </Stack>
-                </Card>
+                </Paper>
               </motion.div>
             ))}
           </Box>

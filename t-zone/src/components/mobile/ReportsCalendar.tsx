@@ -1,9 +1,9 @@
 import { Box, Chip, Container, IconButton, Paper, Stack, Typography } from '@mui/material'
-import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
-import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
-import CircleIcon from '@mui/icons-material/Circle'
-import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
-import ChevronRightIcon from '@mui/icons-material/ChevronRight'
+import ArrowBackIcon from '@mui/icons-material/ArrowBack'
+import CalendarTodayIcon from '@mui/icons-material/CalendarToday'
+import FiberManualRecordIcon from '@mui/icons-material/FiberManualRecord'
+import KeyboardArrowLeftIcon from '@mui/icons-material/KeyboardArrowLeft'
+import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight'
 import { useMemo, useState, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
@@ -47,46 +47,253 @@ export function ReportsCalendar() {
   const weekdays = ['CN','T2','T3','T4','T5','T6','T7']
   const list = MOCK_BY_DAY[formatDate(selectedDate)] || []
 
+  const isToday = (date: Date) => {
+    const today = new Date()
+    return date.getDate() === today.getDate() && 
+           date.getMonth() === today.getMonth() && 
+           date.getFullYear() === today.getFullYear()
+  }
+
   return (
-    <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1.5 }}>
-        <IconButton color="inherit" onClick={() => {
+    <Container 
+      maxWidth={false} 
+      sx={{ 
+        px: 0, 
+        py: 0, 
+        pb: 0,
+        bgcolor: '#0B0C0E',
+        minHeight: '100vh'
+      }}
+    >
+      {/* Header */}
+      <Stack direction="row" alignItems="center" spacing={2} sx={{ mb: 4, px: 0, pt: 3 }}>
+        <IconButton 
+          onClick={() => {
           const fromHome = (location.state as any)?.from === 'home'
           navigate(fromHome ? '/' : '/reports')
-        }}>
-          <ArrowBackIosNewIcon fontSize="small" />
+          }}
+          sx={{
+            bgcolor: 'rgba(255,255,255,0.05)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(255,255,255,0.08)',
+            borderRadius: '12px',
+            width: 44,
+            height: 44,
+            transition: 'all 0.3s ease',
+            '&:hover': {
+              bgcolor: 'rgba(0, 255, 178, 0.1)',
+              border: '1px solid rgba(0, 255, 178, 0.3)',
+              transform: 'translateX(-2px)',
+              boxShadow: '0 4px 16px rgba(0, 255, 178, 0.2)'
+            }
+          }}
+        >
+          <ArrowBackIcon sx={{ color: '#FFFFFF', fontSize: 20 }} />
         </IconButton>
-        <Typography variant="h6" fontWeight={800}>Báo cáo theo tháng</Typography>
-        <CalendarMonthIcon sx={{ ml: 0.5, opacity: 0.7 }} />
+        
+        <Stack direction="row" alignItems="center" spacing={1.5} sx={{ flex: 1 }}>
+          <Typography 
+            variant="h5" 
+            sx={{ 
+              fontWeight: 900, 
+              fontSize: '26px',
+              fontFamily: 'Inter, Poppins, sans-serif',
+              background: 'linear-gradient(135deg, #FFFFFF, rgba(255,255,255,0.7))',
+              backgroundClip: 'text',
+              WebkitBackgroundClip: 'text',
+              WebkitTextFillColor: 'transparent'
+            }}
+          >
+            Báo cáo tháng
+          </Typography>
+          <CalendarTodayIcon 
+            sx={{ 
+              color: '#00FFB2', 
+              fontSize: 24,
+              opacity: 0.8,
+              filter: 'drop-shadow(0 0 8px rgba(0, 255, 178, 0.4))'
+            }} 
+          />
+        </Stack>
       </Stack>
 
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3, mb: 2 }}>
-        <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
-          <IconButton color="inherit" onClick={()=>setCursorDate(new Date(cursorDate.getFullYear(), cursorDate.getMonth()-1, Math.min(selectedDate.getDate(), 28)))}>
-            <ChevronLeftIcon />
+      {/* Calendar Card - Glassmorphism */}
+      <Paper 
+        elevation={0}
+        sx={{ 
+          p: 3,
+          borderRadius: '0px',
+          mb: 3,
+          background: 'rgba(42, 42, 42, 0.4)',
+          backdropFilter: 'blur(30px)',
+          border: '1px solid rgba(255,255,255,0.1)',
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255,255,255,0.05)',
+          position: 'relative',
+          overflow: 'hidden'
+        }}
+      >
+        {/* Subtle glow effect */}
+        <Box sx={{
+          position: 'absolute',
+          top: -100,
+          right: -100,
+          width: 200,
+          height: 200,
+          borderRadius: '50%',
+          background: 'radial-gradient(circle, rgba(0, 255, 178, 0.1) 0%, transparent 70%)',
+          filter: 'blur(60px)',
+          pointerEvents: 'none'
+        }} />
+        
+        {/* Month Navigation */}
+        <Stack 
+          direction="row" 
+          justifyContent="space-between" 
+          alignItems="center" 
+          sx={{ mb: 3, position: 'relative' }}
+        >
+          <IconButton 
+            onClick={()=>setCursorDate(new Date(cursorDate.getFullYear(), cursorDate.getMonth()-1, Math.min(selectedDate.getDate(), 28)))}
+            sx={{
+              width: 40,
+              height: 40,
+              bgcolor: 'rgba(255,255,255,0.05)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              transition: 'all 0.3s ease',
+              '&:hover': {
+                bgcolor: 'rgba(0, 255, 178, 0.1)',
+                border: '1px solid rgba(0, 255, 178, 0.3)',
+                transform: 'translateX(-2px)'
+              }
+            }}
+          >
+            <KeyboardArrowLeftIcon sx={{ color: '#FFFFFF', fontSize: 24 }} />
           </IconButton>
-          <Typography variant="subtitle2">{`Tháng ${cursorDate.getMonth()+1}/${cursorDate.getFullYear()}`}</Typography>
-          <IconButton color="inherit" onClick={()=>setCursorDate(new Date(cursorDate.getFullYear(), cursorDate.getMonth()+1, Math.min(selectedDate.getDate(), 28)))}>
-            <ChevronRightIcon />
+          
+          <Typography 
+            variant="h6"
+            sx={{
+              fontWeight: 700,
+              fontSize: '18px',
+              fontFamily: 'Inter, Poppins, sans-serif',
+              color: '#FFFFFF',
+              letterSpacing: '0.5px'
+            }}
+          >
+            Tháng {cursorDate.getMonth()+1} / {cursorDate.getFullYear()}
+          </Typography>
+          
+          <IconButton 
+            onClick={()=>setCursorDate(new Date(cursorDate.getFullYear(), cursorDate.getMonth()+1, Math.min(selectedDate.getDate(), 28)))}
+            sx={{
+              width: 40,
+              height: 40,
+              bgcolor: 'rgba(255,255,255,0.05)',
+              border: '1px solid rgba(255,255,255,0.08)',
+              transition: 'all 0.3s ease',
+              '&:hover': {
+                bgcolor: 'rgba(0, 255, 178, 0.1)',
+                border: '1px solid rgba(0, 255, 178, 0.3)',
+                transform: 'translateX(2px)'
+              }
+            }}
+          >
+            <KeyboardArrowRightIcon sx={{ color: '#FFFFFF', fontSize: 24 }} />
           </IconButton>
         </Stack>
-        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 0.5 }}>
-          {weekdays.map((w)=> (<Typography key={w} variant="caption" align="center" color="text.secondary">{w}</Typography>))}
+
+        {/* Calendar Grid */}
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1, mb: 1 }}>
+          {weekdays.map((w)=> (
+            <Typography 
+              key={w} 
+              variant="caption" 
+              align="center" 
+              sx={{
+                color: 'rgba(255,255,255,0.5)',
+                fontWeight: 700,
+                fontSize: '12px',
+                fontFamily: 'Inter, Poppins, sans-serif',
+                letterSpacing: '0.5px',
+                mb: 1
+              }}
+            >
+              {w}
+            </Typography>
+          ))}
+        </Box>
+
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1 }}>
           {days.map((d,i)=>{
             const key = d ? formatDate(d) : `empty-${i}`
             const hasWorkout = d ? Boolean(MOCK_BY_DAY[formatDate(d)]) : false
             const isSelected = d ? formatDate(d) === formatDate(selectedDate) : false
+            const isTodayDate = d ? isToday(d) : false
+            
             return (
-              <Box key={key} onClick={()=> d && setSelectedDate(d)} sx={{
-                height: 44, borderRadius: 2, display: 'grid', placeItems: 'center',
-                border: isSelected ? '1px solid rgba(34,197,94,0.8)' : '1px solid rgba(255,255,255,0.08)',
-                bgcolor: isSelected ? 'rgba(34,197,94,0.12)' : 'transparent', cursor: d ? 'pointer':'default'
-              }}>
+              <Box 
+                key={key} 
+                onClick={()=> d && setSelectedDate(d)} 
+                sx={{
+                  height: 48,
+                  borderRadius: '12px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  position: 'relative',
+                  cursor: d ? 'pointer' : 'default',
+                  bgcolor: isSelected 
+                    ? 'rgba(0, 255, 178, 0.15)' 
+                    : 'transparent',
+                  border: isTodayDate && !isSelected
+                    ? '2px solid rgba(0, 255, 178, 0.6)'
+                    : isSelected
+                    ? '2px solid #00FFB2'
+                    : '1px solid rgba(255,255,255,0.06)',
+                  transition: 'all 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+                  boxShadow: isSelected 
+                    ? '0 4px 16px rgba(0, 255, 178, 0.3), inset 0 0 20px rgba(0, 255, 178, 0.1)' 
+                    : isTodayDate
+                    ? '0 0 16px rgba(0, 255, 178, 0.2)'
+                    : 'none',
+                  '&:hover': d ? {
+                    bgcolor: isSelected 
+                      ? 'rgba(0, 255, 178, 0.2)' 
+                      : 'rgba(255,255,255,0.08)',
+                    border: isSelected 
+                      ? '2px solid #00FFB2'
+                      : '1px solid rgba(0, 255, 178, 0.4)',
+                    transform: 'translateY(-2px) scale(1.05)',
+                    boxShadow: '0 6px 20px rgba(0, 255, 178, 0.2)'
+                  } : {}
+                }}
+              >
                 {d && (
-                  <Stack alignItems="center" spacing={0}>
-                    <Typography variant="caption">{d.getDate()}</Typography>
-                    {hasWorkout && <CircleIcon sx={{ fontSize: 6, color: 'success.main' }} />}
-                  </Stack>
+                  <>
+                    <Typography 
+                      variant="body2" 
+                      sx={{
+                        fontWeight: isSelected || isTodayDate ? 700 : 500,
+                        fontSize: '14px',
+                        color: isSelected || isTodayDate ? '#00FFB2' : '#FFFFFF',
+                        fontFamily: 'Inter, Poppins, sans-serif',
+                        textShadow: isSelected ? '0 0 8px rgba(0, 255, 178, 0.5)' : 'none'
+                      }}
+                    >
+                      {d.getDate()}
+                    </Typography>
+                    {hasWorkout && (
+                      <FiberManualRecordIcon 
+                        sx={{ 
+                          fontSize: 6, 
+                          color: '#00FFB2',
+                          mt: 0.3,
+                          filter: 'drop-shadow(0 0 4px rgba(0, 255, 178, 0.6))'
+                        }} 
+                      />
+                    )}
+                  </>
                 )}
               </Box>
             )
@@ -94,19 +301,143 @@ export function ReportsCalendar() {
         </Box>
       </Paper>
 
-      <Paper variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
-        <Typography variant="subtitle2" sx={{ mb: 1 }}>Chi tiết ngày {formatDate(selectedDate)}</Typography>
-        <Stack spacing={1}>
+      {/* Day Details Card - Glassmorphism */}
+      <Paper 
+        elevation={0}
+        sx={{ 
+          p: 3,
+          borderRadius: '0px',
+          background: 'rgba(42, 42, 42, 0.4)',
+          backdropFilter: 'blur(30px)',
+          border: '1px solid rgba(255,255,255,0.1)',
+          boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(255,255,255,0.05)',
+          position: 'relative',
+          overflow: 'hidden'
+        }}
+      >
+        {/* Subtle glow effect */}
+        <Box sx={{
+          position: 'absolute',
+          bottom: -80,
+          left: -80,
+          width: 160,
+          height: 160,
+          borderRadius: '50%',
+          background: 'radial-gradient(circle, rgba(0, 255, 178, 0.08) 0%, transparent 70%)',
+          filter: 'blur(60px)',
+          pointerEvents: 'none'
+        }} />
+
+        <Typography 
+          variant="h6" 
+          sx={{ 
+            mb: 2.5,
+            fontWeight: 700,
+            fontSize: '17px',
+            fontFamily: 'Inter, Poppins, sans-serif',
+            color: '#FFFFFF',
+            position: 'relative'
+          }}
+        >
+          Chi tiết ngày {formatDate(selectedDate)}
+        </Typography>
+        
+        <Stack spacing={1.5} sx={{ position: 'relative' }}>
           {list.map((w, idx) => (
-            <Stack key={idx} direction="row" alignItems="center" spacing={1} sx={{ border: '1px solid rgba(255,255,255,0.08)', borderRadius: 2, p: 1 }}>
-              <Typography variant="body2" sx={{ flex: 1 }}>{w.title}</Typography>
-              <Chip size="small" label={`${w.durationMin}p`} variant="outlined" />
-              <Chip size="small" label={`${w.kcal} kcal`} variant="outlined" />
-              <Chip size="small" label={`${w.percent}%`} color="success" variant="outlined" />
+            <Box 
+              key={idx}
+              sx={{
+                p: 2,
+                borderRadius: '16px',
+                background: 'rgba(60, 60, 60, 0.3)',
+                backdropFilter: 'blur(10px)',
+                border: '1px solid rgba(255,255,255,0.08)',
+                transition: 'all 0.3s ease',
+                '&:hover': {
+                  background: 'rgba(60, 60, 60, 0.5)',
+                  border: '1px solid rgba(0, 255, 178, 0.3)',
+                  transform: 'translateX(4px)',
+                  boxShadow: '0 4px 16px rgba(0, 255, 178, 0.15)'
+                }
+              }}
+            >
+              <Stack direction="row" alignItems="center" spacing={1.5} flexWrap="wrap">
+                <Typography 
+                  variant="body2" 
+                  sx={{ 
+                    flex: 1, 
+                    minWidth: '150px',
+                    fontWeight: 600,
+                    fontSize: '14px',
+                    color: '#FFFFFF',
+                    fontFamily: 'Inter, Poppins, sans-serif'
+                  }}
+                >
+                  {w.title}
+                </Typography>
+                <Chip 
+                  size="small" 
+                  label={`${w.durationMin}p`}
+                  sx={{
+                    bgcolor: 'rgba(0, 255, 178, 0.1)',
+                    color: '#00FFB2',
+                    border: '1px solid rgba(0, 255, 178, 0.3)',
+                    fontWeight: 600,
+                    fontSize: '12px',
+                    fontFamily: 'Inter, Poppins, sans-serif'
+                  }}
+                />
+                <Chip 
+                  size="small" 
+                  label={`${w.kcal} kcal`}
+                  sx={{
+                    bgcolor: 'rgba(255, 178, 0, 0.1)',
+                    color: '#FFB200',
+                    border: '1px solid rgba(255, 178, 0, 0.3)',
+                    fontWeight: 600,
+                    fontSize: '12px',
+                    fontFamily: 'Inter, Poppins, sans-serif'
+                  }}
+                />
+                <Chip 
+                  size="small" 
+                  label={`${w.percent}%`}
+                  sx={{
+                    bgcolor: 'rgba(0, 255, 178, 0.15)',
+                    color: '#00FFB2',
+                    border: '1px solid rgba(0, 255, 178, 0.4)',
+                    fontWeight: 700,
+                    fontSize: '12px',
+                    fontFamily: 'Inter, Poppins, sans-serif',
+                    boxShadow: '0 0 12px rgba(0, 255, 178, 0.2)'
+                  }}
+                />
             </Stack>
+            </Box>
           ))}
+          
           {!list.length && (
-            <Typography variant="caption" color="text.secondary">Không có hoạt động trong ngày.</Typography>
+            <Box
+              sx={{
+                p: 4,
+                textAlign: 'center',
+                borderRadius: '16px',
+                background: 'rgba(60, 60, 60, 0.2)',
+                border: '1px dashed rgba(255,255,255,0.1)'
+              }}
+            >
+              <Typography 
+                variant="body2" 
+                sx={{
+                  color: 'rgba(255,255,255,0.4)',
+                  fontSize: '14px',
+                  fontFamily: 'Inter, Poppins, sans-serif',
+                  fontStyle: 'italic'
+                }}
+              >
+                Không có hoạt động trong ngày.
+              </Typography>
+            </Box>
           )}
         </Stack>
       </Paper>

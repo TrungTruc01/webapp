@@ -23,8 +23,16 @@ import { LayoutAdmin } from './components/admin/components/LayoutAdmin'
 import AdminDashboard from './components/admin/pages/Dashboard'
 import AdminUsers from './components/admin/pages/Users'
 import AdminActivities from './components/admin/pages/Activities'
+import AdminExercises from './components/admin/pages/Exercises'
 import AdminNutrition from './components/admin/pages/Nutrition'
 import AdminMeditation from './components/admin/pages/Meditation'
+import AdminChallenges from './components/admin/pages/Challenges'
+import AdminAchievements from './components/admin/pages/Achievements'
+import AdminRanking from './components/admin/pages/Ranking'
+import AdminGuide from './components/admin/pages/Guide'
+import AdminMedia from './components/admin/pages/MediaLibrary'
+import AdminNotifications from './components/admin/pages/Notifications'
+import AdminSupport from './components/admin/pages/Support'
 import AdminReports from './components/admin/pages/Reports'
 import AdminSettings from './components/admin/pages/Settings'
 import AdminLogin from './components/admin/pages/Login'
@@ -41,26 +49,69 @@ function AppShell() {
   const isMobile = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true })
   const location = useLocation()
   const isAuthRoute = location.pathname.startsWith('/login') || location.pathname.startsWith('/register')
-  const { uid, loading } = useUserData()
+  const isAdminRoute = location.pathname.startsWith('/admin')
+  const isAdminLogin = location.pathname === '/admin/login'
+  const { uid, loading, data } = useUserData()
+  const userRole = data?.role || 'user'
 
-  // Redirect unauthenticated users to /login
-  if (!loading && !uid && !isAuthRoute) {
+  // Debug logging
+  if (uid && data) {
+    console.log('🔍 Debug - User Role:', userRole, 'Path:', location.pathname, 'Data:', data)
+  }
+
+  // Redirect unauthenticated users to /login (except admin login)
+  if (!loading && !uid && !isAuthRoute && !isAdminLogin) {
     return <Navigate to="/login" replace />
   }
-  // Redirect authenticated users away from auth routes
-  if (!loading && uid && isAuthRoute) {
-    return <Navigate to="/" replace />
+  
+  // Redirect authenticated users based on role
+  if (!loading && uid && data && !isAdminLogin) {
+    // If admin accessing non-admin routes (except auth), redirect to admin dashboard
+    if (userRole === 'admin' && !isAdminRoute && !isAuthRoute) {
+      console.log('🔄 Redirecting admin to /admin')
+      return <Navigate to="/admin" replace />
+    }
+    // If regular user trying to access admin routes, redirect to home
+    if (userRole !== 'admin' && isAdminRoute) {
+      console.log('🔄 Redirecting user to /')
+      return <Navigate to="/" replace />
+    }
+    // Redirect authenticated users away from general auth routes
+    if (isAuthRoute) {
+      console.log('🔄 Redirecting authenticated user to', userRole === 'admin' ? '/admin' : '/')
+      return <Navigate to={userRole === 'admin' ? '/admin' : '/'} replace />
+    }
   }
 
   return (
     <Box sx={{ minHeight: '100dvh', bgcolor: 'background.default' }}>
-      {!isMobile && !isAuthRoute && <Header />}
+      {!isMobile && !isAuthRoute && !isAdminRoute && <Header />}
       <main>
         <Routes>
           {/* Auth routes visible on all breakpoints */}
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
           <Route path="/forgot" element={<ForgotPassword />} />
+
+          {/* Admin routes - available on all devices */}
+          <Route path="/admin/login" element={<AdminLogin />} />
+          <Route element={<LayoutAdmin title="Admin" />}>
+            <Route path="/admin" element={<AdminDashboard />} />
+            <Route path="/admin/users" element={<AdminUsers />} />
+            <Route path="/admin/exercises" element={<AdminExercises />} />
+            <Route path="/admin/activities" element={<AdminActivities />} />
+            <Route path="/admin/nutrition" element={<AdminNutrition />} />
+            <Route path="/admin/meditation" element={<AdminMeditation />} />
+            <Route path="/admin/challenges" element={<AdminChallenges />} />
+            <Route path="/admin/achievements" element={<AdminAchievements />} />
+            <Route path="/admin/ranking" element={<AdminRanking />} />
+            <Route path="/admin/guide" element={<AdminGuide />} />
+            <Route path="/admin/media" element={<AdminMedia />} />
+            <Route path="/admin/notifications" element={<AdminNotifications />} />
+            <Route path="/admin/support" element={<AdminSupport />} />
+            <Route path="/admin/reports" element={<AdminReports />} />
+            <Route path="/admin/settings" element={<AdminSettings />} />
+          </Route>
 
           {isMobile ? (
             // Mobile: keep bottom navigation persistent by routing everything else to Home
@@ -104,23 +155,11 @@ function AppShell() {
                   }
                 />
               </Route>
-
-              {/* Admin routes */}
-              <Route path="/admin/login" element={<AdminLogin />} />
-              <Route element={<LayoutAdmin title="Admin" />}>
-                <Route path="/admin" element={<AdminDashboard />} />
-                <Route path="/admin/users" element={<AdminUsers />} />
-                <Route path="/admin/activities" element={<AdminActivities />} />
-                <Route path="/admin/nutrition" element={<AdminNutrition />} />
-                <Route path="/admin/meditation" element={<AdminMeditation />} />
-                <Route path="/admin/reports" element={<AdminReports />} />
-                <Route path="/admin/settings" element={<AdminSettings />} />
-              </Route>
             </>
           )}
         </Routes>
       </main>
-      {!isMobile && !isAuthRoute && <Footer />}
+      {!isMobile && !isAuthRoute && !isAdminRoute && <Footer />}
     </Box>
   )
 }

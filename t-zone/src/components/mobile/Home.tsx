@@ -1,4 +1,4 @@
-import { AppBar, Avatar, BottomNavigation, BottomNavigationAction, Box, Card, CardContent, Container, IconButton, Stack, Typography } from '@mui/material'
+import { AppBar, Avatar, BottomNavigation, BottomNavigationAction, Box, Container, IconButton, Stack, Typography } from '@mui/material'
 import { useUserData } from '../../services/userData.tsx'
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
@@ -65,19 +65,70 @@ export function Home() {
   return (
     <Box sx={{ pb: 8 }}>
       {isHome && (
-        <AppBar position="sticky" color="transparent" elevation={0} sx={{ borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+        <AppBar 
+          position="sticky" 
+          elevation={0}
+          sx={{ 
+            background: 'linear-gradient(180deg, rgba(10, 14, 20, 0.95) 0%, rgba(10, 14, 20, 0.7) 100%)',
+            backdropFilter: 'blur(20px)',
+            borderBottom: '1px solid rgba(16, 185, 129, 0.1)',
+            boxShadow: '0 4px 20px rgba(0, 0, 0, 0.3)'
+          }}
+        >
           <Container maxWidth={false} sx={{ px: 2 }}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ py: 1 }}>
-              <Stack direction="row" alignItems="center" spacing={1.5} onClick={()=>navigate('/personal')} sx={{ cursor: 'pointer' }}>
-                <Avatar sx={{ width: 28, height: 28 }}>T</Avatar>
-                <Typography variant="subtitle2">Xin chào{data?.fullName ? `, ${data.fullName}` : '!'}</Typography>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ py: 1.5 }}>
+              <Stack 
+                direction="row" 
+                alignItems="center" 
+                spacing={1.5} 
+                onClick={()=>navigate('/personal')} 
+                sx={{ cursor: 'pointer', transition: 'transform 0.2s', '&:hover': { transform: 'scale(1.02)' } }}
+              >
+                <Box sx={{ position: 'relative' }}>
+                  <Avatar sx={{ 
+                    width: 40, 
+                    height: 40, 
+                    border: '2px solid',
+                    borderColor: 'rgba(16, 185, 129, 0.5)',
+                    boxShadow: '0 0 15px rgba(16, 185, 129, 0.3)'
+                  }}>
+                    {(data?.fullName || 'T').charAt(0).toUpperCase()}
+                  </Avatar>
+                  <Box sx={{
+                    position: 'absolute',
+                    bottom: -2,
+                    right: -2,
+                    width: 12,
+                    height: 12,
+                    borderRadius: '50%',
+                    bgcolor: '#10b981',
+                    border: '2px solid #0a0e14',
+                    boxShadow: '0 0 8px rgba(16, 185, 129, 0.6)'
+                  }} />
+                </Box>
+                <Box>
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '10px', display: 'block', lineHeight: 1 }}>
+                    Xin chào 👋
+                  </Typography>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '14px', lineHeight: 1.2, mt: 0.3 }}>
+                    {data?.fullName || 'T-Zone User'}
+                  </Typography>
+                </Box>
               </Stack>
-              <Stack direction="row">
+              <Stack direction="row" spacing={0.5}>
                 <IconButton 
                   color="inherit" 
                   onClick={() => setShowSearch(true)}
+                  sx={{
+                    bgcolor: 'rgba(16, 185, 129, 0.1)',
+                    border: '1px solid rgba(16, 185, 129, 0.2)',
+                    '&:hover': {
+                      bgcolor: 'rgba(16, 185, 129, 0.2)',
+                      boxShadow: '0 0 15px rgba(16, 185, 129, 0.3)'
+                    }
+                  }}
                 >
-                  <SearchIcon />
+                  <SearchIcon sx={{ fontSize: 20 }} />
                 </IconButton>
                 <Notifications />
               </Stack>
@@ -137,11 +188,51 @@ export function Home() {
           </div>
         ) : (
           <>
-            <Card variant="outlined" sx={{ mb: 2, background: 'linear-gradient(135deg, rgba(22,163,74,0.25), transparent)' }}>
-              <CardContent>
-                <Typography variant="subtitle1" fontWeight={700}>Thử thách chạy 5Km đầu năm – Hoàn thành nhận quà</Typography>
-              </CardContent>
-            </Card>
+            <Box sx={{ 
+              mb: 2.5, 
+              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)',
+              backdropFilter: 'blur(16px)',
+              borderRadius: '20px',
+              border: '1px solid rgba(16, 185, 129, 0.3)',
+              p: 2,
+              boxShadow: '0 8px 24px rgba(16, 185, 129, 0.15), 0 0 40px rgba(16, 185, 129, 0.1)',
+              position: 'relative',
+              overflow: 'hidden'
+            }}>
+              <Box sx={{
+                position: 'absolute',
+                top: -50,
+                right: -50,
+                width: 150,
+                height: 150,
+                borderRadius: '50%',
+                background: 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 70%)',
+                filter: 'blur(40px)'
+              }} />
+              <Stack direction="row" alignItems="center" spacing={1.5} sx={{ position: 'relative' }}>
+                <Box sx={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: '16px',
+                  background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: '24px',
+                  boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
+                }}>
+                  🏆
+                </Box>
+                <Box sx={{ flex: 1 }}>
+                  <Typography variant="subtitle1" fontWeight={800} sx={{ fontSize: '15px', lineHeight: 1.3 }}>
+                    Thử thách chạy 5Km đầu năm
+                  </Typography>
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px' }}>
+                    Hoàn thành nhận quà 🎁
+                  </Typography>
+                </Box>
+              </Stack>
+            </Box>
             <Dash showUtilities={showUtilities} onToggleUtilities={() => setShowUtilities(!showUtilities)} />
           </>
         )}
@@ -150,21 +241,66 @@ export function Home() {
       </Container>
 
       {!hideBottomNav && (
-        <Box sx={{ position: 'fixed', bottom: 0, left: 0, right: 0, borderTop: '1px solid rgba(255,255,255,0.06)', zIndex: 1201, transform: 'translateZ(0)' }}>
-          <BottomNavigation showLabels value={currentIndex} onChange={(_, v) => {
-            if (v === 0) navigate('/')
-            if (v === 1) navigate('/explore')
-            if (v === 2) navigate('/challenges')
-            if (v === 3) navigate('/reports')
-            if (v === 4) navigate('/profile')
-          }} sx={{ bgcolor: 'background.default',
-            '& .MuiBottomNavigationAction-root': { minWidth: 0, py: 0.5 },
-            '& .MuiSvgIcon-root': { fontSize: 22, opacity: 0.7, transition: 'all .2s ease' },
-            '& .Mui-selected .MuiSvgIcon-root': { fontSize: 30, opacity: 1, filter: 'drop-shadow(0 0 6px rgba(22,163,74,0.7))' },
-            '& .MuiBottomNavigationAction-label': { fontSize: '0.75rem', opacity: 1, whiteSpace: 'nowrap' },
-            '& .Mui-selected .MuiBottomNavigationAction-label': { fontSize: '0.75rem', opacity: 1, whiteSpace: 'nowrap' },
-            '& .MuiBottomNavigationAction-root.Mui-selected': { color: 'primary.main' }
-          }}>
+        <Box sx={{ 
+          position: 'fixed', 
+          bottom: 0, 
+          left: 0, 
+          right: 0, 
+          borderTop: '1px solid rgba(16, 185, 129, 0.15)', 
+          zIndex: 1201, 
+          transform: 'translateZ(0)',
+          background: 'linear-gradient(180deg, rgba(10, 14, 20, 0.7) 0%, rgba(10, 14, 20, 0.95) 100%)',
+          backdropFilter: 'blur(20px)',
+          boxShadow: '0 -4px 20px rgba(0, 0, 0, 0.3)'
+        }}>
+          <BottomNavigation 
+            showLabels 
+            value={currentIndex} 
+            onChange={(_, v) => {
+              if (v === 0) navigate('/')
+              if (v === 1) navigate('/explore')
+              if (v === 2) navigate('/challenges')
+              if (v === 3) navigate('/reports')
+              if (v === 4) navigate('/profile')
+            }} 
+            sx={{ 
+              bgcolor: 'transparent',
+              '& .MuiBottomNavigationAction-root': { 
+                minWidth: 0, 
+                py: 1,
+                transition: 'all 0.3s ease'
+              },
+              '& .MuiSvgIcon-root': { 
+                fontSize: 24, 
+                opacity: 0.6, 
+                transition: 'all 0.3s ease',
+                filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))'
+              },
+              '& .Mui-selected .MuiSvgIcon-root': { 
+                fontSize: 32, 
+                opacity: 1, 
+                filter: 'drop-shadow(0 0 8px rgba(16, 185, 129, 0.8))',
+                color: '#10b981'
+              },
+              '& .MuiBottomNavigationAction-label': { 
+                fontSize: '0.7rem', 
+                opacity: 0.7, 
+                whiteSpace: 'nowrap',
+                transition: 'all 0.3s ease',
+                fontWeight: 500
+              },
+              '& .Mui-selected .MuiBottomNavigationAction-label': { 
+                fontSize: '0.75rem', 
+                opacity: 1, 
+                whiteSpace: 'nowrap',
+                fontWeight: 700,
+                color: '#10b981'
+              },
+              '& .MuiBottomNavigationAction-root.Mui-selected': { 
+                color: '#10b981'
+              }
+            }}
+          >
             <BottomNavigationAction label="Trang chủ" icon={<HomeIcon />} />
             <BottomNavigationAction label="Khám phá" icon={<ExploreIcon />} />
             <BottomNavigationAction label="Thử thách" icon={<EmojiEventsIcon />} />

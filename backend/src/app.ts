@@ -15,7 +15,31 @@ const app = express();
 app.use(helmet());
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
-app.use(cors({ origin: env.corsOrigin || true }));
+app.use(cors({ 
+  origin: [
+    'http://localhost:5173',
+    'http://localhost:5175',
+    'http://localhost:3000',
+    'https://tzone-0273.web.app',
+    'https://tzone-0273.firebaseapp.com'
+  ],
+  methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
+  allowedHeaders: ['Content-Type','Authorization'],
+  credentials: true
+}));
+// Explicitly handle preflight
+app.options('*', cors({
+  origin: [
+    'http://localhost:5173',
+    'http://localhost:5175',
+    'http://localhost:3000',
+    'https://tzone-0273.web.app',
+    'https://tzone-0273.firebaseapp.com'
+  ],
+  methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
+  allowedHeaders: ['Content-Type','Authorization'],
+  credentials: true
+}));
 app.use(morgan(env.nodeEnv === 'production' ? 'combined' : 'dev'));
 
 app.get('/', (_req, res) => {
@@ -41,6 +65,7 @@ app.use((_req, res) => {
 // Centralized error handler
 app.use(errorHandler);
 
+// Handle port conflicts gracefully
 const server = app.listen(env.port, async () => {
   // eslint-disable-next-line no-console
   console.log(`T-Zone API listening on http://localhost:${env.port}`);
@@ -52,13 +77,13 @@ const server = app.listen(env.port, async () => {
     const { email, password, fullName, username } = env.adminSeed;
     if (email && password) {
       const [existing] = await query<import('mysql2/promise').RowDataPacket[]>(
-        'SELECT id FROM users WHERE email = ? LIMIT 1',
+        'SELECT id, username FROM users WHERE email = ? LIMIT 1',
         [email]
       );
+      let finalUsername = username;
       if (existing.length === 0) {
         const pwdHash = await bcrypt.hash(password, 10);
         // Ensure username unique
-        let finalUsername = username;
         let suffix = 0;
         while (true) {
           const [rows] = await query<import('mysql2/promise').RowDataPacket[]>(
@@ -73,36 +98,51 @@ const server = app.listen(env.port, async () => {
           'INSERT INTO users (username, full_name, email, password, gender) VALUES (?, ?, ?, ?, ?)',
           [finalUsername, fullName, email, pwdHash, 'other']
         );
-        try {
-          const db = getAdminFirestore();
-          await db.collection('users').doc(finalUsername).set({
-            username: finalUsername,
-            fullName,
-            email,
-            gender: 'other',
-            role: 'admin',
-            preferences: {}
-          }, { merge: true });
-        } catch {}
-
-        // Ensure Firebase Authentication user exists with the provided credentials
-        try {
-          const app = getAdminApp();
-          const auth = app.auth();
-          try {
-            const user = await auth.getUserByEmail(email);
-            await auth.updateUser(user.uid, { password, displayName: fullName });
-          } catch {
-            await auth.createUser({ email, password, displayName: fullName });
-          }
-        } catch {}
-        // eslint-disable-next-line no-console
-        console.log('Seeded default admin account:', email);
+      } else {
+        // Reuse existing username if available
+        finalUsername = String(existing[0].username || username);
       }
+
+      // Upsert Firestore admin doc regardless of existence in MySQL
+      try {
+        const db = getAdminFirestore();
+        await db.collection('admin').doc(finalUsername).set({
+          username: finalUsername,
+          fullName,
+          email,
+          role: 'admin'
+        }, { merge: true });
+      } catch {}
+
+      // Ensure Firebase Authentication user exists; if exists, update password
+      try {
+        const app = getAdminApp();
+        const auth = app.auth();
+        try {
+          const user = await auth.getUserByEmail(email);
+          await auth.updateUser(user.uid, { password, displayName: fullName });
+        } catch {
+          await auth.createUser({ email, password, displayName: fullName });
+        }
+      } catch {}
+      // eslint-disable-next-line no-console
+      console.log('Seeded/updated default admin account:', email);
     }
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error('MySQL connection FAILED:', err);
+  }
+});
+
+// Handle port conflicts
+server.on('error', (err: any) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${env.port} is already in use. Please stop the existing process or use a different port.`);
+    console.error('To stop existing process, run: netstat -ano | findstr :' + env.port);
+    process.exit(1);
+  } else {
+    console.error('Server error:', err);
+    process.exit(1);
   }
 });
 

@@ -41,4 +41,6 @@ export function getFirebase() {
   return { app, auth, db, analytics }
 }
 
+// Export for convenience
+export { auth, db, app }
 export type { FirebaseApp }
