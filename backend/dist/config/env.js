@@ -8,7 +8,7 @@ const dotenv_1 = __importDefault(require("dotenv"));
 const zod_1 = require("zod");
 dotenv_1.default.config();
 const envSchema = zod_1.z.object({
-    PORT: zod_1.z.string().default('3000'),
+    PORT: zod_1.z.string().default('5175'),
     NODE_ENV: zod_1.z.enum(['development', 'test', 'production']).default('development'),
     DB_HOST: zod_1.z.string().default('127.0.0.1'),
     DB_PORT: zod_1.z.string().default('3306'),
@@ -19,7 +19,9 @@ const envSchema = zod_1.z.object({
     ADMIN_EMAIL: zod_1.z.string().optional(),
     ADMIN_PASSWORD: zod_1.z.string().optional(),
     ADMIN_FULL_NAME: zod_1.z.string().optional(),
-    ADMIN_USERNAME: zod_1.z.string().optional()
+    ADMIN_USERNAME: zod_1.z.string().optional(),
+    GEMINI_API_KEY: zod_1.z.string().optional(),
+    AI_MODEL: zod_1.z.string().default('gemini-2.5-flash')
 });
 const parsed = envSchema.safeParse(process.env);
 if (!parsed.success) {
@@ -45,5 +47,9 @@ exports.env = {
         password: parsed.data.ADMIN_PASSWORD || 'admin1',
         fullName: parsed.data.ADMIN_FULL_NAME || 'Administrator',
         username: parsed.data.ADMIN_USERNAME || 'admin'
+    },
+    ai: {
+        geminiApiKey: parsed.data.GEMINI_API_KEY || 'AIzaSyBestYdyavV97-e3ZKWJmPrHHQgVva0fK0',
+        model: parsed.data.AI_MODEL
     }
 };

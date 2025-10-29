@@ -13,6 +13,7 @@ const MENU_SECTIONS = [
     items: [
       { label: 'Người dùng', path: '/admin/users', icon: '👥' },
       { label: 'Bài tập', path: '/admin/exercises', icon: '🏋️' },
+      { label: 'Khám phá', path: '/admin/explore', icon: '⚡' },
       { label: 'Hoạt động', path: '/admin/activities', icon: '🏃' },
       { label: 'Dinh dưỡng', path: '/admin/nutrition', icon: '🥗' },
       { label: 'Thiền', path: '/admin/meditation', icon: '🧘' },

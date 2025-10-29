@@ -75,7 +75,7 @@ export default function Dashboard() {
       
       // Try to get data from backend API first
       try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:3000' : '')
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
         if (API_BASE) {
           const { auth } = getFirebase()
           const token = await auth.currentUser?.getIdToken()

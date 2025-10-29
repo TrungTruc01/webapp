@@ -2,65 +2,31 @@ import { Box, Container, IconButton, Paper, Stack, Typography, Button } from '@m
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import { useNavigate } from 'react-router-dom'
 import { useEffect, useState } from 'react'
+import { useChallenges, useUserChallenges } from '../../hooks/useFirebase'
 
-type ChallengeItem = {
+// Challenge types từ Firebase
+interface ChallengeItem {
   id: string
   title: string
-  desc: string
-  progress: number
-  joined: boolean
+  description: string
+  type: 'running' | 'meditation' | 'workout' | 'nutrition' | 'general'
+  targetValue: number
+  targetUnit: string
+  duration: number
+  difficulty: 'easy' | 'medium' | 'hard'
+  reward?: string | number
+  isActive: boolean
+  progress?: number
+  joined?: boolean
+  tasks?: Array<{ title: string; description?: string; targetValue?: number; targetUnit?: string }>
 }
 
-// API service for challenges
-const fetchChallenges = async (): Promise<ChallengeItem[]> => {
-  try {
-    const response = await fetch('http://localhost:3000/api/challenges');
-    if (!response.ok) throw new Error('Failed to fetch challenges');
-    const data = await response.json();
-    return data.challenges || [];
-  } catch (error) {
-    console.error('Error fetching challenges:', error);
-    return [];
-  }
-};
-
-const fetchUserChallenges = async (username: string): Promise<any[]> => {
-  try {
-    // Skip backend call for placeholder username
-    if (!username || username === 'test_user_data') {
-      return []
-    }
-    // Check if API base is configured (production with backend)
-    const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:3000' : '')
-    if (!API_BASE) {
-      // No backend configured, return empty array (will use Firebase data instead)
-      return []
-    }
-    
-    const response = await fetch(`${API_BASE}/api/challenges/user-challenges/${username}`);
-    if (!response.ok) {
-      // If backend returns 404, it means the endpoint doesn't exist, so fall back silently
-      if (response.status === 404) {
-        return []
-      }
-      throw new Error('Failed to fetch user challenges');
-    }
-    const data = await response.json();
-    return data.userChallenges || [];
-  } catch (error) {
-    // Only log error if it's not a network error (backend not running)
-    if (error instanceof TypeError && error.message.includes('fetch')) {
-      // Network error - backend not running, fall back silently
-      return []
-    }
-    console.error('Error fetching user challenges:', error);
-    return [];
-  }
-};
-
-function ChallengeCard({ item }: { item: ChallengeItem }) {
+function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJoin: (id: string) => void, onComplete: (ch: ChallengeItem) => void }) {
   const icons = ['🏃', '🧘', '💪', '🔥', '🎯', '⚡']
   const randomIcon = icons[Math.floor(Math.random() * icons.length)]
+  const [expanded, setExpanded] = useState(false)
+  const [localJoined, setLocalJoined] = useState<boolean>(!!item.joined)
+  const joined = localJoined || !!item.joined
   
   return (
     <Paper 
@@ -106,8 +72,62 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
             {item.title}
           </Typography>
           <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px', display: 'block', mb: 1.5 }}>
-            {item.desc}
+            {item.description}
           </Typography>
+          {/* Compact meta */}
+          <Stack direction="row" spacing={2} sx={{ mb: 1, flexWrap: 'wrap', rowGap: 0.5 }}>
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)' }}>
+              ⏱️ {item.duration}d
+            </Typography>
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)' }}>
+              {(() => {
+                const unitRaw = String(item.targetUnit || '')
+                const map: Record<string,string> = {
+                  seconds: 's', second: 's', s: 's',
+                  minutes: 'p', minute: 'p', mins: 'p', min: 'p',
+                  days: 'd', day: 'd', d: 'd',
+                  kilometers: 'km', kilometer: 'km', kms: 'km', km: 'km',
+                  metres: 'm', meters: 'm', meter: 'm', m: 'm'
+                }
+                const short = map[unitRaw.toLowerCase()] || unitRaw
+                return `🎯 ${item.targetValue} ${short}`
+              })()}
+            </Typography>
+            {(() => {
+              const rewardField: any = (item as any).rewardPoints ?? (item as any).points
+              const reward = rewardField ?? ((typeof item.reward === 'object' && item.reward)
+                ? (item.reward as any).points ?? (item.reward as any).value ?? ''
+                : item.reward)
+              return reward ? (
+                <Typography variant="caption" sx={{ color: '#10b981', fontWeight: 700 }}>
+                  ⭐ +{reward}
+                </Typography>
+              ) : null
+            })()}
+          </Stack>
+          {/* Sub tasks list (optional) */}
+          {Array.isArray(item.tasks) && item.tasks.length > 0 && (
+            <Box sx={{ mt: 1 }}>
+              {item.tasks.slice(0, 4).map((t, i) => (
+                <Stack key={i} direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                  <Typography variant="caption" sx={{ color: '#10b981' }}>•</Typography>
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.8)' }}>
+                    {t.title}
+                  </Typography>
+                  {t.targetValue !== undefined && (
+                    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+                      – {t.targetValue} {String(t.targetUnit || '').toLowerCase()}
+                    </Typography>
+                  )}
+                </Stack>
+              ))}
+              {item.tasks.length > 4 && (
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)' }}>
+                  +{item.tasks.length - 4} mục khác
+                </Typography>
+              )}
+            </Box>
+          )}
           <Box>
             <Box sx={{ 
               height: 10, 
@@ -119,7 +139,7 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
             }}>
               <Box sx={{
                 height: '100%',
-                width: `${item.progress}%`,
+                width: `${item.progress || 0}%`,
                 background: 'linear-gradient(90deg, #10b981 0%, #14b8a6 100%)',
                 borderRadius: '12px',
                 boxShadow: '0 0 12px rgba(16, 185, 129, 0.6)',
@@ -143,11 +163,20 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
             </Box>
             <Stack direction="row" justifyContent="space-between" alignItems="center">
               <Typography variant="caption" sx={{ color: '#10b981', fontWeight: 700, fontSize: '12px' }}>
-                {item.progress}% hoàn thành
+                {item.progress || 0}% hoàn thành
               </Typography>
               <Button 
                 size="small"
-                variant={item.joined ? 'contained' : 'outlined'}
+                variant={joined ? 'contained' : 'outlined'}
+                onClick={() => {
+                  if (joined) {
+                    setExpanded(prev => !prev)
+                    return
+                  }
+                  onJoin(item.id)
+                  setLocalJoined(true)
+                  setExpanded(true)
+                }}
                 sx={{
                   borderRadius: '12px',
                   px: 2,
@@ -155,7 +184,7 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
                   fontSize: '12px',
                   fontWeight: 700,
                   textTransform: 'none',
-                  ...(item.joined ? {
+                  ...(joined ? {
                     background: 'linear-gradient(135deg, #10b981 0%, #14b8a6 100%)',
                     boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4)',
                     '&:hover': {
@@ -172,9 +201,48 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
                   })
                 }}
               >
-                {item.joined ? '▶ Tiếp tục' : '+ Tham gia'}
+                {joined ? (expanded ? '▼ Đang tham gia' : '▶ Đang tham gia') : '+ Tham gia'}
               </Button>
+              {joined && (item.progress || 0) >= 100 && (
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => onComplete(item)}
+                  sx={{
+                    ml: 1,
+                    borderColor: 'rgba(16,185,129,0.5)',
+                    color: '#10b981',
+                    borderRadius: '12px',
+                    px: 2,
+                    py: 0.75,
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    textTransform: 'none',
+                    '&:hover': { bgcolor: 'rgba(16,185,129,0.15)' }
+                  }}
+                >
+                  ✓ Hoàn thành
+                </Button>
+              )}
             </Stack>
+            {/* Collapsible tasks under join button when joined */}
+            {joined && expanded && Array.isArray(item.tasks) && item.tasks.length > 0 && (
+              <Box sx={{ mt: 1.25, pl: 0.5 }}>
+                {item.tasks.map((t, i) => (
+                  <Stack key={i} direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                    <Typography variant="caption" sx={{ color: '#10b981' }}>•</Typography>
+                    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.85)' }}>
+                      {t.title}
+                    </Typography>
+                    {t.targetValue !== undefined && (
+                      <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+                        – {t.targetValue} {String(t.targetUnit || '').toLowerCase()}
+                      </Typography>
+                    )}
+                  </Stack>
+                ))}
+              </Box>
+            )}
           </Box>
         </Box>
       </Stack>
@@ -184,8 +252,8 @@ function ChallengeCard({ item }: { item: ChallengeItem }) {
 
 export function Challenges() {
   const navigate = useNavigate()
-  const [challenges, setChallenges] = useState<ChallengeItem[]>([])
-  const [loading, setLoading] = useState(true)
+  const { challenges: firebaseChallenges, loading: challengesLoading } = useChallenges()
+  const { userChallenges, loading: userChallengesLoading, joinChallenge, updateProgress } = useUserChallenges()
   const [overallProgress, setOverallProgress] = useState({ completed: 0, total: 0, percentage: 0 })
 
   // Scroll to top when component mounts
@@ -193,37 +261,26 @@ export function Challenges() {
     window.scrollTo(0, 0)
   }, [])
 
-  // Fetch data from API
+  // Calculate overall progress
   useEffect(() => {
-    const loadData = async () => {
-      try {
-        setLoading(true)
-        
-        // Get current user (you might need to get this from context/auth)
-        const currentUser = localStorage.getItem('currentUser') || 'test_user_data'
-        
-        const [challengesData, userChallengesData] = await Promise.all([
-          fetchChallenges(),
-          fetchUserChallenges(currentUser)
-        ])
-        
-        setChallenges(challengesData)
-        
-        // Calculate overall progress
-        const completed = userChallengesData.filter(uc => uc.status === 'completed').length
-        const total = challengesData.length
-        const percentage = total > 0 ? Math.round((completed / total) * 100) : 0
-        
-        setOverallProgress({ completed, total, percentage })
-      } catch (error) {
-        console.error('Error loading challenges data:', error)
-      } finally {
-        setLoading(false)
-      }
-    }
+    const completed = userChallenges.filter(uc => uc.status === 'completed').length
+    const total = firebaseChallenges.length
+    const percentage = total > 0 ? Math.round((completed / total) * 100) : 0
     
-    loadData()
-  }, [])
+    setOverallProgress({ completed, total, percentage })
+  }, [userChallenges, firebaseChallenges])
+
+  // Merge Firebase challenges with user progress
+  const challenges = firebaseChallenges.map(challenge => {
+    const userChallenge = userChallenges.find(uc => uc.challengeId === challenge.id)
+    return {
+      ...challenge,
+      progress: userChallenge?.progress || 0,
+      joined: !!userChallenge
+    }
+  })
+
+  const loading = challengesLoading || userChallengesLoading
 
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 0, pb: 10 }}>
@@ -354,7 +411,27 @@ export function Challenges() {
           </Box>
         ) : (
           challenges.map((c) => (
-            <ChallengeCard key={c.id} item={c} />
+            <ChallengeCard 
+              key={c.id} 
+              item={c} 
+              onJoin={async (id) => {
+                try {
+                  await joinChallenge(id)
+                  alert('Đã tham gia thử thách!')
+                } catch (e) {
+                  console.error('joinChallenge error', e)
+                }
+              }}
+              onComplete={async (challenge) => {
+                try {
+                  const uc = userChallenges.find(uc => uc.challengeId === challenge.id)
+                  if (uc) await updateProgress(uc.id!, 100, challenge.targetValue)
+                  alert('Bạn đã hoàn thành thử thách!')
+                } catch (e) {
+                  console.error('complete challenge error', e)
+                }
+              }}
+            />
           ))
         )}
       </Stack>
@@ -377,14 +454,18 @@ export function Challenges() {
             transform: 'translateY(-2px)'
           }
         }}
+        onClick={() => {
+          console.log('Test update progress')
+          alert('Tính năng cập nhật tiến độ đang được phát triển!')
+        }}
       >
         <Typography variant="body2" sx={{ fontWeight: 700, color: '#10b981', fontSize: '15px' }}>
           ➕ Khám phá thêm thử thách mới
+        </Typography>
+        <Typography variant="caption" sx={{ color: 'rgba(16, 185, 129, 0.7)', fontSize: '12px', mt: 1, display: 'block' }}>
+          (Click để test cập nhật tiến độ)
         </Typography>
       </Paper>
     </Container>
   )
 }
-
-
-

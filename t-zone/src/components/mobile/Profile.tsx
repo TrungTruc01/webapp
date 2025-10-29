@@ -8,7 +8,7 @@ import DeleteIcon from '@mui/icons-material/Delete'
 import { PieChart, Pie, Cell } from 'recharts'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { useUserData } from '../../services/userData.tsx'
+import { useUserProfile, useAuth } from '../../hooks/useFirebase'
 import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 
@@ -17,7 +17,8 @@ export function Profile() {
   
   const [achvOpen, setAchvOpen] = useState<boolean>(false)
   const [plansOpen, setPlansOpen] = useState<boolean>(true)
-  const { uid, data, loading } = useUserData()
+  const { user } = useAuth()
+  const { profile, loading } = useUserProfile()
   
   // Profile data from API
   const [profileData, setProfileData] = useState<any>(null)
@@ -68,7 +69,7 @@ export function Profile() {
         }
 
         // Skip backend call for placeholder username
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:3000' : '')
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
         if (!username || username === 'test_user_data' || !API_BASE) {
           setProfileData(defaults)
           return
@@ -109,11 +110,11 @@ export function Profile() {
   // Fetch user plans
   useEffect(() => {
     async function fetchPlans() {
-      if (!uid) return
+      if (!user?.uid) return
       try {
         const plansQuery = query(
           collection(db, 'user_plans'),
-          where('userId', '==', uid)
+          where('userId', '==', user?.uid)
         )
         const snapshot = await getDocs(plansQuery)
         const plansData = snapshot.docs.map(doc => ({
@@ -126,16 +127,16 @@ export function Profile() {
       }
     }
     fetchPlans()
-  }, [uid])
+  }, [user?.uid])
 
   // Fetch activity logs
   useEffect(() => {
     async function fetchActivities() {
-      if (!uid) return
+      if (!user?.uid) return
       try {
         const activitiesQuery = query(
           collection(db, 'activity_logs'),
-          where('userId', '==', uid)
+          where('userId', '==', user?.uid)
         )
         const snapshot = await getDocs(activitiesQuery)
         const activitiesData = snapshot.docs.map(doc => ({
@@ -151,7 +152,7 @@ export function Profile() {
       }
     }
     fetchActivities()
-  }, [uid])
+  }, [user?.uid])
 
   // Use profile data from API
   const badges = profileData?.badges || []
@@ -235,7 +236,7 @@ export function Profile() {
                   fontWeight: 900,
                   background: 'linear-gradient(135deg, #10b981, #14b8a6)'
                 }}>
-                  {(data?.fullName || 'T').charAt(0).toUpperCase()}
+                  {(profile?.fullName || user?.displayName || 'T').charAt(0).toUpperCase()}
                 </Avatar>
                 <Box sx={{
                   position: 'absolute',
@@ -266,7 +267,7 @@ export function Profile() {
                   color: '#FFFFFF',
                   lineHeight: 1.2
                 }}>
-                  {loading ? 'Đang tải…' : (data?.fullName || 'Người dùng T-Zone')}
+                  {loading ? 'Đang tải…' : (profile?.username || profile?.fullName || user?.displayName || (user?.email?.split('@')[0]) || 'Người dùng T-Zone')}
                 </Typography>
                 
                 {/* Rank and Activity in a balanced row */}
@@ -1163,7 +1164,7 @@ export function Profile() {
                 } else {
                   const newPlan = {
                     ...planFormData,
-                    userId: uid || 'demo-user-001',
+                    userId: user?.uid || 'demo-user-001',
                     currentProgress: 0,
                     completedSessions: 0,
                     totalSessions: 0,

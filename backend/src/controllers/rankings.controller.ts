@@ -36,9 +36,18 @@ export const getRankings = async (req: Request, res: Response) => {
       [startDate]
     );
 
+    // Filter out admin users (check by username pattern or specific usernames)
+    const filteredRows = rankingRows.filter(row => {
+      const username = row.username?.toLowerCase() || '';
+      // Exclude common admin usernames
+      return !username.includes('admin') && 
+             !username.includes('administrator') && 
+             username !== 'admin';
+    });
+
     // Get additional user data from Firestore
     const rankings = await Promise.all(
-      rankingRows.map(async (row, index) => {
+      filteredRows.map(async (row, index) => {
         try {
           const userDoc = await admin.firestore().collection('users').doc(row.username).get();
           const userData = userDoc.exists ? userDoc.data() : {};

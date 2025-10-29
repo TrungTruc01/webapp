@@ -1,5 +1,5 @@
 import { AppBar, Avatar, BottomNavigation, BottomNavigationAction, Box, Container, IconButton, Stack, Typography } from '@mui/material'
-import { useUserData } from '../../services/userData.tsx'
+import { useUserProfile, useAuth } from '../../hooks/useFirebase'
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import SearchIcon from '@mui/icons-material/Search'
@@ -33,7 +33,8 @@ export function Home() {
   const [showSearch, setShowSearch] = useState(false)
   const navigate = useNavigate()
   const location = useLocation()
-  const { data } = useUserData()
+  const { user } = useAuth()
+  const { profile } = useUserProfile()
   const isExplore = location.pathname.startsWith('/explore')
   const isChallenges = location.pathname.startsWith('/challenges')
   const isRanking = location.pathname.startsWith('/ranking')
@@ -92,7 +93,9 @@ export function Home() {
                     borderColor: 'rgba(16, 185, 129, 0.5)',
                     boxShadow: '0 0 15px rgba(16, 185, 129, 0.3)'
                   }}>
-                    {(data?.fullName || 'T').charAt(0).toUpperCase()}
+                    {(
+                      (profile?.username || (profile as any)?.name || profile?.fullName || user?.displayName || (user?.email?.[0]) || 'T')
+                    ).toString().charAt(0).toUpperCase()}
                   </Avatar>
                   <Box sx={{
                     position: 'absolute',
@@ -111,7 +114,7 @@ export function Home() {
                     Xin chào 👋
                   </Typography>
                   <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '14px', lineHeight: 1.2, mt: 0.3 }}>
-                    {data?.fullName || 'T-Zone User'}
+                    {profile?.username || (profile as any)?.name || profile?.fullName || user?.displayName || (user?.email?.split('@')[0]) || 'T-Zone User'}
                   </Typography>
                 </Box>
               </Stack>

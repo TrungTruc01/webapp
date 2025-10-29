@@ -33,7 +33,7 @@ export function DashboardHome() {
         const currentUser = localStorage.getItem('currentUser') || 'test_user_data'
         
         // Fetch user data from API
-        const response = await fetch(`http://localhost:3000/api/user-data/${currentUser}`)
+        const response = await fetch(`http://localhost:5175/api/user-data/${currentUser}`)
         if (response.ok) {
           const data = await response.json()
           setUserData({

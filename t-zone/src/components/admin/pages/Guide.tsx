@@ -58,7 +58,7 @@ export default function Guide() {
       // Try backend API first (MySQL primary for guides)
       try {
         console.log('Trying backend API...')
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/guides', {
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/guides', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
@@ -148,8 +148,8 @@ export default function Guide() {
 
       // Use backend API for create/update (no Firebase)
       const url = editingGuide 
-        ? `http://localhost:3000/api/admin-dashboard/guides/${editingGuide.id}`
-        : 'http://localhost:3000/api/admin-dashboard/guides'
+        ? `http://localhost:5175/api/admin-dashboard/guides/${editingGuide.id}`
+        : 'http://localhost:5175/api/admin-dashboard/guides'
       const method = editingGuide ? 'PUT' : 'POST'
       const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guideData) })
       if (!res.ok) throw new Error('Failed to save guide')
@@ -184,7 +184,7 @@ export default function Guide() {
     if (!confirm('Bạn có chắc muốn xóa hướng dẫn này?')) return
     
     try {
-      const res = await fetch(`http://localhost:3000/api/admin-dashboard/guides/${id}`, { method: 'DELETE' })
+      const res = await fetch(`http://localhost:5175/api/admin-dashboard/guides/${id}`, { method: 'DELETE' })
       if (!res.ok) throw new Error('Failed to delete guide')
       toast.success('✅ Đã xóa hướng dẫn')
       loadGuides()

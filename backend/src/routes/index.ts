@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import { getAdminApp, getAdminFirestore } from '../utils';
 import { diagnosticQuery } from '../config/db';
 import authRoutes from './auth.routes';
 import usersRoutes from './users.routes';
@@ -13,6 +14,10 @@ import healthDataRoutes from './healthData.routes';
 import profileRoutes from './profile.routes';
 import smartwatchRoutes from './smartwatch.routes';
 import adminDashboardRoutes from './adminDashboard.routes';
+import meditationRoutes from './meditation.routes';
+import meditationStatsRoutes from './meditationStats.routes';
+import surveyRoutes from './survey.routes';
+import aiRoutes from './ai.routes';
 
 const router = Router();
 
@@ -24,6 +29,20 @@ router.get('/db/diagnostics', async (_req: Request, res: Response) => {
   try {
     const info = await diagnosticQuery();
     res.json({ status: 'ok', info });
+  } catch (err) {
+    res.status(500).json({ status: 'error', error: String(err) });
+  }
+});
+
+// Firebase diagnostics: verify admin init and test write access
+router.get('/firebase/diagnostics', async (_req: Request, res: Response) => {
+  try {
+    const app = getAdminApp();
+    const db = getAdminFirestore();
+    await db.collection('diagnostics').doc('ping').set({
+      pingedAt: new Date().toISOString()
+    }, { merge: true });
+    res.json({ status: 'ok', projectId: (app.options as any)?.projectId || null });
   } catch (err) {
     res.status(500).json({ status: 'error', error: String(err) });
   }
@@ -42,6 +61,10 @@ router.use('/health', healthDataRoutes);
 router.use('/profile', profileRoutes);
 router.use('/smartwatch', smartwatchRoutes);
 router.use('/admin-dashboard', adminDashboardRoutes);
+router.use('/meditations', meditationRoutes);
+router.use('/meditation-stats', meditationStatsRoutes);
+router.use('/survey', surveyRoutes);
+router.use('/ai', aiRoutes);
 
 export default router;
 

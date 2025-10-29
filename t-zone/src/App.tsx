@@ -36,6 +36,7 @@ import AdminSupport from './components/admin/pages/Support'
 import AdminReports from './components/admin/pages/Reports'
 import AdminSettings from './components/admin/pages/Settings'
 import AdminLogin from './components/admin/pages/Login'
+import AdminExplore from './components/admin/pages/Explore'
 // Desktop uses dedicated pages; keep mobile-only components unimported here
 import { RunHistory } from './components/mobile/RunHistory'
 import { Login } from './components/auth/Login'
@@ -43,6 +44,11 @@ import { Register } from './components/auth/Register'
 import { ForgotPassword } from './components/auth/ForgotPassword'
 import { UserDataProvider } from './services/userData.tsx'
 import { useUserData } from './services/userData.tsx'
+import { MobileFirebaseProvider } from './components/MobileFirebaseIntegration'
+import GlobalAIChat from './components/GlobalAIChat'
+import SurveyDemo from './components/survey/SurveyDemo'
+import SurveyTestPage from './components/survey/SurveyTestPage'
+import SurveyIntegrationTest from './components/survey/SurveyIntegrationTest'
 
 function AppShell() {
   const theme = useTheme()
@@ -111,6 +117,7 @@ function AppShell() {
             <Route path="/admin/support" element={<AdminSupport />} />
             <Route path="/admin/reports" element={<AdminReports />} />
             <Route path="/admin/settings" element={<AdminSettings />} />
+            <Route path="/admin/explore" element={<AdminExplore />} />
           </Route>
 
           {isMobile ? (
@@ -154,21 +161,37 @@ function AppShell() {
                     </Container>
                   }
                 />
+                <Route
+                  path="/survey"
+                  element={<SurveyDemo />}
+                />
+                <Route
+                  path="/survey-test"
+                  element={<SurveyTestPage />}
+                />
+                <Route
+                  path="/survey-integration-test"
+                  element={<SurveyIntegrationTest />}
+                />
               </Route>
             </>
           )}
         </Routes>
       </main>
       {!isMobile && !isAuthRoute && !isAdminRoute && <Footer />}
+      {/* Floating AI chat across the app */}
+      {!isAdminRoute && !isAuthRoute ? <GlobalAIChat /> : null}
     </Box>
   )
 }
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter future={{ v7_relativeSplatPath: true }}>
       <UserDataProvider>
-        <AppShell />
+        <MobileFirebaseProvider>
+          <AppShell />
+        </MobileFirebaseProvider>
       </UserDataProvider>
     </BrowserRouter>
   )

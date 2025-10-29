@@ -37,7 +37,7 @@ export function Ranking() {
       setLoading(true)
       
       // Fetch rankings from API
-      const response = await fetch(`http://localhost:3000/api/rankings?scope=${scope}`)
+      const response = await fetch(`http://localhost:5175/api/rankings?scope=${scope}`)
       if (!response.ok) {
         throw new Error('Failed to fetch rankings')
       }
@@ -77,7 +77,7 @@ export function Ranking() {
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       {/* Header */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 3, px: 2 }}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 3, px: 0 }}>
         <IconButton color="inherit" onClick={() => {
           const fromHome = (location.state as any)?.from === 'home'
           if (fromHome) {

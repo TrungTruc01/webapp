@@ -47,7 +47,7 @@ export default function Users() {
       
       // Try backend API first (MySQL primary for users)
       try {
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/users')
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/users')
         if (response.ok) {
           const data = await response.json()
           setUsers(data.users || [])

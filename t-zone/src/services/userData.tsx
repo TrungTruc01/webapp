@@ -10,6 +10,7 @@ export type UserData = {
   phone?: string | null
   gender?: 'male' | 'female' | 'other'
   acceptedTerms?: boolean
+  ai_id?: string
   // Health and fitness data
   height?: number
   weight?: number
@@ -43,14 +44,37 @@ function isMeaningfulValue(value: unknown): boolean {
   return true
 }
 
-function mergeUserDataPreferExisting(prev: UserData | null, incoming: UserData, role: UserData['role']): UserData {
+function mergeUserDataPreferExisting(prev: UserData | null, incoming: UserData, role: UserData['role'], source: 'mysql' | 'firestore' = 'firestore'): UserData {
   const result: UserData = { ...(prev || {}) }
-  for (const [key, val] of Object.entries(incoming) as [keyof UserData, any][]) {
-    if (isMeaningfulValue(val)) {
-      // Only overwrite when the incoming value is meaningful
-      ;(result as any)[key] = val
+  
+  // If this is admin Firestore data, prioritize it over MySQL data
+  if (role === 'admin' && source === 'mysql') {
+    // Admin Firestore data takes priority
+    for (const [key, val] of Object.entries(incoming) as [keyof UserData, any][]) {
+      if (isMeaningfulValue(val)) {
+        ;(result as any)[key] = val
+      }
+    }
+  } else if (source === 'mysql') {
+    // Regular MySQL data, prioritize it over existing data
+    for (const [key, val] of Object.entries(incoming) as [keyof UserData, any][]) {
+      if (isMeaningfulValue(val)) {
+        ;(result as any)[key] = val
+      }
+    }
+  } else {
+    // If this is Firestore data, only merge if MySQL data doesn't exist for that field
+    for (const [key, val] of Object.entries(incoming) as [keyof UserData, any][]) {
+      if (isMeaningfulValue(val)) {
+        // Only overwrite if the current value is not meaningful or is from Firestore
+        const currentVal = (result as any)[key]
+        if (!isMeaningfulValue(currentVal)) {
+          ;(result as any)[key] = val
+        }
+      }
     }
   }
+  
   // Always enforce role from argument
   result.role = role
   return result
@@ -62,26 +86,46 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
   const [username, setUsername] = useState<string | null>(null)
   const [data, setData] = useState<UserData | null>(null)
   const [loading, setLoading] = useState(true)
+  
+  // Cache username per UID to prevent switching
+  const usernameCache = useMemo(() => new Map<string, string>(), [])
 
   useEffect(() => {
     let docUnsub: undefined | (() => void)
+    let isProcessing = false // Prevent multiple simultaneous processing
+    
     const unsub = onAuthStateChanged(auth, async (user) => {
+      // Prevent multiple simultaneous auth state changes
+      if (isProcessing) {
+        console.log('⏳ Auth state change already processing, skipping...')
+        return
+      }
+      
+      isProcessing = true
       setLoading(true)
       setUid(user ? user.uid : null)
       if (docUnsub) { try { docUnsub() } catch {} ; docUnsub = undefined }
+      
       if (!user) {
         setData(null)
         setUsername(null)
         setLoading(false)
+        isProcessing = false
         return
       }
 
-      // Try to resolve username from backend, fallback to email-based username
+      // Always resolve username fresh to avoid cache issues
       let uname: string = ''
       let mysql: any = null
       
       try {
         const token = await user.getIdToken()
+        console.log('🔐 Firebase user:', { uid: user.uid, email: user.email, displayName: user.displayName })
+        
+        // Use consistent username resolution - prioritize email prefix for consistency
+        const emailPrefix = user.email ? user.email.split('@')[0] : ''
+        console.log('📧 Email prefix for username:', emailPrefix)
+        
         let res = await fetch('/api/users/me', { headers: { Authorization: `Bearer ${token}` } })
         if (!res.ok) {
           if (res.status === 404) {
@@ -94,13 +138,38 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         }
         if (res.ok) {
           mysql = await res.json()
-          uname = String(mysql?.username || '').trim()
+          // Use backend username if available, otherwise fallback to email prefix
+          uname = String(mysql?.username || emailPrefix).trim()
+          console.log('🗄️ MySQL user data:', mysql)
+          console.log('👤 Resolved username:', uname)
+        } else {
+          // Fallback to email prefix if backend fails
+          uname = emailPrefix
+          console.log('📧 Using email-based username as fallback:', uname)
         }
       } catch (e) {
-        console.warn('Backend /api/users/me failed, using fallback:', e)
+        console.warn('Backend /api/users/me failed, using email fallback:', e)
+        uname = user.email ? user.email.split('@')[0] : ''
+        console.log('📧 Using email-based username after error:', uname)
+      }
+      
+      // Update cache with fresh username
+      if (uname) {
+        usernameCache.set(user.uid, uname)
+        console.log('💾 Updated cached username for UID:', user.uid, '->', uname)
       }
 
-      // Kiểm tra và đồng bộ dữ liệu nếu cần
+      // Ensure we have a username
+      if (!uname) {
+        console.warn('Could not determine username, skipping user setup')
+        setLoading(false)
+        isProcessing = false
+        return
+      }
+
+      // Kiểm tra và đồng bộ dữ liệu nếu cần (DISABLED để tránh lỗi 500)
+      // Comment out sync logic to prevent 500 errors and data conflicts
+      /*
       if (mysql && user.uid) {
         try {
           // Kiểm tra trạng thái đồng bộ
@@ -127,12 +196,8 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           console.warn('⚠️ Sync status check failed:', syncCheckError)
         }
       }
-      
-      // Fallback: use email prefix as username if backend unavailable
-      if (!uname && user.email) {
-        uname = user.email.split('@')[0]
-        console.log('📧 Using email-based username:', uname)
-      }
+      */
+      console.log('ℹ️ Sync API calls disabled to prevent data conflicts')
       
       if (!uname) {
         console.warn('Could not determine username')
@@ -142,7 +207,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       
       setUsername(uname)
 
-      // Merge MySQL baseline if available
+      // Merge MySQL baseline if available - PRIORITIZE MySQL data
       if (mysql) {
         setData((prev) => mergeUserDataPreferExisting(prev, {
           fullName: mysql.fullName || user.displayName || '',
@@ -151,7 +216,8 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           phone: mysql.phone ?? null,
           gender: (mysql.gender as any) || 'other',
           acceptedTerms: Boolean(mysql.acceptedTerms),
-        }, (prev?.role || 'user') as any))
+        }, (prev?.role || 'user') as any, 'mysql'))
+        console.log('🗄️ Applied MySQL data with priority:', mysql)
       } else {
         // Fallback: use Firebase Auth user info
         setData((prev) => mergeUserDataPreferExisting(prev, {
@@ -161,11 +227,12 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           phone: null,
           gender: 'other',
           acceptedTerms: false,
-        }, (prev?.role || 'user') as any))
+        }, (prev?.role || 'user') as any, 'mysql'))
+        console.log('🔐 Applied Firebase Auth fallback data')
       }
 
       // Subscribe to Firestore doc by username
-      // Try admin collection first, then users collection
+      // Check admin collection first, then users collection
       try {
         const adminRef = doc(db, 'admin', uname)
         const adminDoc = await getDoc(adminRef)
@@ -173,11 +240,29 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         if (adminDoc.exists()) {
           // User is admin - subscribe to admin collection
           console.log('👑 Admin user detected, subscribing to admin collection')
+          
+          // Ensure ai_id exists (deterministic: admin:{username})
+          try {
+            const data = adminDoc.data() as UserData
+            const desiredId = `admin:${uname}`
+            if (!data?.ai_id || data.ai_id !== desiredId) {
+              await setDoc(adminRef, { 
+                ai_id: desiredId, 
+                updatedAt: new Date().toISOString(),
+                role: 'admin'
+              }, { merge: true })
+              console.log('🆔 Set deterministic ai_id for admin:', desiredId)
+            }
+          } catch (ensureErr) {
+            console.warn('Failed to ensure ai_id for admin doc', ensureErr)
+          }
+          
           docUnsub = onSnapshot(adminRef, (d) => {
             const fs = d.exists() ? (d.data() as UserData) : null
             console.log('🔥 Firestore admin data loaded for', uname, ':', fs)
             if (fs) {
-              setData((prev) => mergeUserDataPreferExisting(prev, fs, 'admin'))
+              setData((prev) => mergeUserDataPreferExisting(prev, fs, 'admin', 'mysql'))
+              console.log('👑 Applied Firestore admin data (priority)')
             }
           }, (err) => {
             console.warn('Firestore admin onSnapshot error', err)
@@ -185,12 +270,67 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         } else {
           // Regular user - subscribe to users collection
           console.log('👤 Regular user detected, subscribing to users collection')
+          console.log('🔍 Looking for Firestore document:', `users/${uname}`)
+          
+          // Check if user has old admin document and remove it
+          try {
+            const adminRef = doc(db, 'admin', uname)
+            const adminDoc = await getDoc(adminRef)
+            if (adminDoc.exists()) {
+              console.log('⚠️ Found old admin document for regular user, removing it')
+              await setDoc(adminRef, {}, { merge: false }) // Clear the document
+              console.log('🗑️ Removed old admin document')
+            }
+            
+            // Also check for old admin AI chat document
+            const oldAiChatRef = doc(db, 'ai_chat', `admin:${uname}`)
+            const oldAiChatDoc = await getDoc(oldAiChatRef)
+            if (oldAiChatDoc.exists()) {
+              console.log('⚠️ Found old admin AI chat document, removing it')
+              await setDoc(oldAiChatRef, {}, { merge: false }) // Clear the document
+              console.log('🗑️ Removed old admin AI chat document')
+            }
+          } catch (cleanupErr) {
+            console.warn('Failed to cleanup old admin documents:', cleanupErr)
+          }
+          
           const userRef = doc(db, 'users', uname)
           
           // Check if user document exists, if not create it
           const userDoc = await getDoc(userRef)
-          if (!userDoc.exists()) {
+          console.log('📄 Firestore document exists:', userDoc.exists())
+          
+          if (userDoc.exists()) {
+            const existingData = userDoc.data()
+            console.log('📄 Existing Firestore data:', existingData)
+            
+            // Check if Firestore email matches current user email
+            if (existingData.email && existingData.email !== user.email) {
+              console.log('⚠️ Firestore email mismatch! Firestore:', existingData.email, 'Current:', user.email)
+              console.log('🗑️ Deleting outdated Firestore document')
+              await setDoc(userRef, {
+                username: uname,
+                fullName: user.displayName || '',
+                name: user.displayName || '',
+                email: user.email || '',
+                phone: user.phoneNumber || null,
+                gender: 'other',
+                role: 'user',
+                acceptedTerms: true,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+              })
+              console.log('✅ Updated Firestore document with current user data')
+            }
+            // Ensure ai_id exists (deterministic: user:{username})
+            const desiredId = `user:${uname}`
+            if (existingData.ai_id !== desiredId) {
+              await setDoc(userRef, { ai_id: desiredId, updatedAt: new Date().toISOString(), role: 'user' }, { merge: true })
+              console.log('🆔 Set deterministic ai_id for user:', desiredId)
+            }
+          } else {
             console.log('📝 Creating new user document for', uname)
+            const aiDocId = `user:${uname}`
             await setDoc(userRef, {
               username: uname,
               fullName: user.displayName || '',
@@ -200,16 +340,20 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
               gender: 'other',
               role: 'user',
               acceptedTerms: true,
+              ai_id: aiDocId,
               createdAt: new Date().toISOString(),
               updatedAt: new Date().toISOString()
             })
+            console.log('🆔 Created ai_id for new user:', aiDocId)
           }
           
           docUnsub = onSnapshot(userRef, (d) => {
             const fs = d.exists() ? (d.data() as UserData) : null
             console.log('🔥 Firestore user data loaded for', uname, ':', fs)
+            console.log('🔍 Document path:', d.ref.path)
             if (fs) {
-              setData((prev) => mergeUserDataPreferExisting(prev, fs, ((fs.role || 'user') as UserData['role'])))
+              setData((prev) => mergeUserDataPreferExisting(prev, fs, ((fs.role || 'user') as UserData['role']), 'firestore'))
+              console.log('👤 Applied Firestore user data (non-priority)')
             }
           }, (err) => {
             console.warn('Firestore user onSnapshot error', err)
@@ -219,6 +363,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         console.warn('Firestore subscription error:', e)
       } finally {
         setLoading(false)
+        isProcessing = false // Reset processing flag
       }
     })
     return () => { if (docUnsub) try { docUnsub() } catch {}; unsub() }

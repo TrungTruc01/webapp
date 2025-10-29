@@ -1,0 +1,191 @@
+import type { Request, Response } from 'express';
+import { getAdminFirestore } from '../utils';
+import { query } from '../config/db';
+import { env } from '../config/env';
+import fetch from 'node-fetch';
+
+// Minimal provider wrapper using environment-configured endpoint/key later
+async function callAIProvider(prompt: string, context: any): Promise<string> {
+  const apiKey = env.ai.geminiApiKey;
+  const model = env.ai.model;
+  if (!apiKey) {
+    // Safe fallback if not configured
+    return 'Vui lòng cấu hình GEMINI_API_KEY để bật trả lời thông minh.';
+  }
+  // Gemini 1.5 via REST
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
+  const system = 'Bạn là AI Huấn Luyện cá nhân của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.';
+  const body = {
+    contents: [
+      { role: 'user', parts: [{ text: `${system}\n\nNgữ cảnh: ${JSON.stringify({ historyLength: context?.historyLength || 0 })}\n\nCâu hỏi: ${prompt}` }] }
+    ],
+    generationConfig: { temperature: 0.6, topK: 40, topP: 0.95, maxOutputTokens: 512 }
+  } as any;
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) {
+    return 'Hiện không thể kết nối AI. Vui lòng thử lại sau.';
+  }
+  const j = await r.json() as any;
+  const text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '...';
+  return text;
+}
+
+function getUserDocId(req: Request & { firebaseUser?: any }): string | null {
+  const uid = req.firebaseUser?.uid || null;
+  if (!uid) return null;
+  return uid;
+}
+
+export async function handleChatMessage(req: Request & { firebaseUser?: any }, res: Response) {
+  try {
+    const uid = getUserDocId(req);
+    if (!uid) return res.status(401).json({ success: false, message: 'Unauthorized' });
+    const { message, command } = req.body || {};
+    const input = (command && typeof command === 'string') ? command : String(message || '').trim();
+    if (!input) return res.status(400).json({ success: false, message: 'Missing message' });
+
+    const db = getAdminFirestore();
+    const chatRef = db.collection('ai_chat').doc(uid);
+    const now = new Date();
+
+    // Load last messages for minimal context
+    const snap = await chatRef.get();
+    const prev = (snap.exists ? (snap.data()?.messages || []) : []) as any[];
+
+    // Save user message first
+    const userMsg = { sender: 'user', text: input, type: 'text', timestamp: now.toISOString() };
+
+    const aiText = await callAIProvider(input, { uid, historyLength: prev.length });
+    const aiMsg = { sender: 'ai', text: aiText, type: 'text', timestamp: new Date().toISOString() };
+
+    const messages = [...prev, userMsg, aiMsg].slice(-200); // cap history
+
+    await chatRef.set({ userId: uid, messages, lastInteraction: now }, { merge: true });
+
+    // Update MySQL summary
+    try {
+      await query(
+        `CREATE TABLE IF NOT EXISTS ai_chat_summary (
+          user_id VARCHAR(128) PRIMARY KEY,
+          total_messages INT NOT NULL DEFAULT 0,
+          last_activity DATETIME NULL,
+          ai_response_rate DECIMAL(5,2) NOT NULL DEFAULT 100.00
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+      );
+      await query(
+        `INSERT INTO ai_chat_summary (user_id, total_messages, last_activity)
+         VALUES (?, ?, ?)
+         ON DUPLICATE KEY UPDATE total_messages = VALUES(total_messages), last_activity = VALUES(last_activity)`,
+        [uid, messages.length, new Date()]
+      );
+    } catch (e) {
+      // swallow summary errors
+    }
+
+    return res.json({ success: true, data: { message: aiMsg, messages } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'AI chat failed', error: String(err) });
+  }
+}
+
+export async function getChatHistory(req: Request & { firebaseUser?: any }, res: Response) {
+  try {
+    const uid = getUserDocId(req);
+    if (!uid) return res.status(401).json({ success: false, message: 'Unauthorized' });
+    const db = getAdminFirestore();
+    const snap = await db.collection('ai_chat').doc(uid).get();
+    const data = snap.exists ? snap.data() : { userId: uid, messages: [], lastInteraction: null };
+    return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to load history', error: String(err) });
+  }
+}
+
+export async function clearChatHistory(req: Request & { firebaseUser?: any }, res: Response) {
+  try {
+    const uid = getUserDocId(req);
+    if (!uid) return res.status(401).json({ success: false, message: 'Unauthorized' });
+    const db = getAdminFirestore();
+    await db.collection('ai_chat').doc(uid).set({ userId: uid, messages: [], lastInteraction: null }, { merge: true });
+    await query('UPDATE ai_chat_summary SET total_messages = 0 WHERE user_id = ?', [uid]).catch(() => {});
+    return res.json({ success: true });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to clear history', error: String(err) });
+  }
+}
+
+export async function listQuickActions(_req: Request, res: Response) {
+  try {
+    const db = getAdminFirestore();
+    
+    // Thử đọc từ Firestore collection
+    try {
+      const col = await db.collection('ai_quick_actions').orderBy('order').get();
+      if (!col.empty) {
+        const actions = col.docs.map((d) => ({ id: d.id, ...(d.data() as any) }));
+        return res.json({ success: true, data: actions });
+      }
+    } catch (firestoreError) {
+      console.warn('Firestore ai_quick_actions collection not found or error:', firestoreError);
+    }
+    
+    // Fallback: trả về quick actions mặc định
+    const defaultActions = [
+      {
+        id: 'workout_plan',
+        title: 'Tạo kế hoạch tập luyện',
+        description: 'Hướng dẫn tạo kế hoạch tập luyện phù hợp',
+        icon: '💪',
+        order: 1,
+        prompt: 'Tôi muốn tạo một kế hoạch tập luyện phù hợp với thể trạng hiện tại'
+      },
+      {
+        id: 'nutrition_advice',
+        title: 'Tư vấn dinh dưỡng',
+        description: 'Lời khuyên về chế độ ăn uống lành mạnh',
+        icon: '🥗',
+        order: 2,
+        prompt: 'Tôi cần tư vấn về chế độ dinh dưỡng để hỗ trợ tập luyện'
+      },
+      {
+        id: 'meditation_guide',
+        title: 'Hướng dẫn thiền định',
+        description: 'Các kỹ thuật thiền định và thư giãn',
+        icon: '🧘',
+        order: 3,
+        prompt: 'Tôi muốn học cách thiền định để giảm stress và cải thiện sức khỏe'
+      },
+      {
+        id: 'fitness_tips',
+        title: 'Mẹo tập luyện',
+        description: 'Các mẹo và lời khuyên tập luyện hiệu quả',
+        icon: '🏃',
+        order: 4,
+        prompt: 'Tôi muốn biết các mẹo tập luyện để đạt hiệu quả tốt nhất'
+      },
+      {
+        id: 'health_check',
+        title: 'Kiểm tra sức khỏe',
+        description: 'Đánh giá tình trạng sức khỏe hiện tại',
+        icon: '🏥',
+        order: 5,
+        prompt: 'Tôi muốn kiểm tra và đánh giá tình trạng sức khỏe hiện tại'
+      },
+      {
+        id: 'motivation',
+        title: 'Động lực tập luyện',
+        description: 'Tìm cảm hứng và động lực để duy trì tập luyện',
+        icon: '🔥',
+        order: 6,
+        prompt: 'Tôi cần động lực và cảm hứng để tiếp tục tập luyện'
+      }
+    ];
+    
+    return res.json({ success: true, data: defaultActions });
+  } catch (err) {
+    console.error('Error in listQuickActions:', err);
+    return res.status(500).json({ success: false, message: 'Failed to load quick actions', error: String(err) });
+  }
+}
+
+

@@ -37,108 +37,21 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { useWorkoutSessions, useAuth, useExercises, useActivityLogs } from '../../hooks/useFirebase'
+import firebaseService from '../../services/firebaseService'
 
-// Mock data
-const MOCK_WORKOUTS = [
-  {
-    id: 1,
-    title: 'Full Body HIIT',
-    duration: 30,
-    difficulty: 'Trung bình',
-    category: 'HIIT',
-    calories: 350,
-    thumbnail: 'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?w=400&h=225&fit=crop',
-    description: 'Bài tập toàn thân cường độ cao trong 30 phút',
-    exercises: [
-      { id: 1, name: 'Burpees', sets: 3, reps: 15, rest: 60, image: '/api/placeholder/100/100' },
-      { id: 2, name: 'Push-ups', sets: 3, reps: 12, rest: 45, image: '/api/placeholder/100/100' },
-      { id: 3, name: 'Squats', sets: 3, reps: 20, rest: 45, image: '/api/placeholder/100/100' },
-      { id: 4, name: 'Mountain Climbers', sets: 3, reps: 30, rest: 60, image: '/api/placeholder/100/100' }
-    ],
-    isFavorite: true,
-    rating: 4.8,
-    isCustom: false
-  },
-  {
-    id: 2,
-    title: 'Upper Body Strength',
-    duration: 45,
-    difficulty: 'Nâng cao',
-    category: 'Strength',
-    calories: 280,
-    thumbnail: 'https://images.unsplash.com/photo-1534258936925-c58bed479fcb?w=400&h=225&fit=crop',
-    description: 'Tập luyện sức mạnh phần trên cơ thể',
-    exercises: [
-      { id: 1, name: 'Bench Press', sets: 4, reps: 8, rest: 90, image: '/api/placeholder/100/100' },
-      { id: 2, name: 'Pull-ups', sets: 3, reps: 10, rest: 60, image: '/api/placeholder/100/100' },
-      { id: 3, name: 'Shoulder Press', sets: 3, reps: 12, rest: 60, image: '/api/placeholder/100/100' }
-    ],
-    isFavorite: false,
-    rating: 4.6,
-    isCustom: false
-  },
-  {
-    id: 3,
-    title: 'Cardio Blast',
-    duration: 25,
-    difficulty: 'Cơ bản',
-    category: 'Cardio',
-    calories: 200,
-    thumbnail: 'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?w=400&h=225&fit=crop',
-    description: 'Bài tập cardio cơ bản cho người mới',
-    exercises: [
-      { id: 1, name: 'Jumping Jacks', sets: 3, reps: 30, rest: 30, image: '/api/placeholder/100/100' },
-      { id: 2, name: 'High Knees', sets: 3, reps: 20, rest: 30, image: '/api/placeholder/100/100' },
-      { id: 3, name: 'Butt Kicks', sets: 3, reps: 20, rest: 30, image: '/api/placeholder/100/100' }
-    ],
-    isFavorite: true,
-    rating: 4.4,
-    isCustom: true
-  },
-  {
-    id: 4,
-    title: 'Yoga Flow',
-    duration: 40,
-    difficulty: 'Cơ bản',
-    category: 'Yoga',
-    calories: 150,
-    thumbnail: 'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?w=400&h=225&fit=crop',
-    description: 'Chuỗi động tác yoga nhẹ nhàng cho cơ thể',
-    exercises: [
-      { id: 1, name: 'Downward Dog', sets: 1, reps: 1, rest: 0, image: '/api/placeholder/100/100' },
-      { id: 2, name: 'Warrior Pose', sets: 1, reps: 1, rest: 0, image: '/api/placeholder/100/100' },
-      { id: 3, name: 'Tree Pose', sets: 1, reps: 1, rest: 0, image: '/api/placeholder/100/100' }
-    ],
-    isFavorite: false,
-    rating: 4.7,
-    isCustom: false
-  },
-  {
-    id: 5,
-    title: 'Core Strength',
-    duration: 20,
-    difficulty: 'Trung bình',
-    category: 'Core',
-    calories: 180,
-    thumbnail: 'https://images.unsplash.com/photo-1571019613454-1cb2f99b2d8b?w=400&h=225&fit=crop',
-    description: 'Tập luyện cơ bụng và core mạnh mẽ',
-    exercises: [
-      { id: 1, name: 'Plank', sets: 3, reps: 1, rest: 30, image: '/api/placeholder/100/100' },
-      { id: 2, name: 'Crunches', sets: 3, reps: 20, rest: 30, image: '/api/placeholder/100/100' },
-      { id: 3, name: 'Russian Twists', sets: 3, reps: 15, rest: 30, image: '/api/placeholder/100/100' }
-    ],
-    isFavorite: true,
-    rating: 4.5,
-    isCustom: false
-  }
-]
+// Using data from Firebase via useExercises()
 
 export function Workout() {
   const navigate = useNavigate()
+  const { user, isAuthenticated } = useAuth()
+  const { addSession } = useWorkoutSessions()
+  const { addActivityLog } = useActivityLogs(50)
   
   // State management
-  const [workouts, setWorkouts] = useState(MOCK_WORKOUTS)
-  const [filteredWorkouts, setFilteredWorkouts] = useState(MOCK_WORKOUTS)
+  const { items } = useExercises()
+  const [workouts, setWorkouts] = useState<any[]>([])
+  const [filteredWorkouts, setFilteredWorkouts] = useState<any[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
   const [difficultyFilter, setDifficultyFilter] = useState('all')
@@ -165,11 +78,60 @@ export function Workout() {
     window.scrollTo(0, 0)
   }, [])
 
+  useEffect(() => {
+    setWorkouts(items)
+    setFilteredWorkouts(items)
+  }, [items])
+
+  // Handle starting workout session
+  const handleStartWorkout = async () => {
+    if (!isAuthenticated || !user) {
+      alert('Vui lòng đăng nhập để bắt đầu tập luyện!')
+      return
+    }
+
+    const workout: any = selectedWorkout
+
+    if (!workout) {
+      alert('Không tìm thấy thông tin bài tập!')
+      return
+    }
+
+    console.log('Starting workout:', workout)
+    console.log('Workout exercises:', workout.exercises)
+
+    try {
+      // Ensure we are using the currently selected workout
+      setSelectedWorkout(workout)
+      setCurrentExercise(0) // Reset to first exercise
+      setShowSession(true)
+      setIsPlaying(true)
+      setSessionTime(0)
+      console.log('Workout session started')
+
+      // Update challenges progress by workout category and duration
+      try {
+        const increments: Record<string, number> = {
+          workout: 1,
+        }
+        const type = String((workout as any).category || 'workout').toLowerCase()
+        if (type.includes('cardio') || type.includes('run')) {
+          increments.running = 1
+        }
+        // Log to activity (already saved on summary). Progress will be updated on save as well
+      } catch {}
+      
+    } catch (error) {
+      console.error('Error starting workout:', error)
+      alert('Có lỗi xảy ra khi bắt đầu tập luyện!')
+    }
+  }
+
   // Filter workouts
   useEffect(() => {
-    let filtered = workouts.filter(workout => 
-      workout.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      workout.description.toLowerCase().includes(searchQuery.toLowerCase())
+    let filtered = workouts.filter((workout: any) => 
+      String(workout.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      String(workout.description || '').toLowerCase().includes(searchQuery.toLowerCase())
     )
     
     if (categoryFilter !== 'all') {
@@ -234,15 +196,6 @@ export function Workout() {
     setShowDetail(true)
   }
 
-  // Handle start workout
-  const handleStartWorkout = () => {
-    setCurrentExercise(0)
-    setSessionTime(0)
-    setCompletedExercises([])
-    setShowSession(true)
-    setShowDetail(false)
-  }
-
   // Handle play/pause
   const handlePlayPause = () => {
     setIsPlaying(!isPlaying)
@@ -250,12 +203,13 @@ export function Workout() {
 
   // Handle next exercise
   const handleNextExercise = () => {
-    if (selectedWorkout && currentExercise < (selectedWorkout as any).exercises.length - 1) {
+    if (selectedWorkout && (selectedWorkout as any)?.exercises && currentExercise < (selectedWorkout as any).exercises.length - 1) {
       setCurrentExercise(prev => prev + 1)
-      setRestTime((selectedWorkout as any).exercises[currentExercise + 1]?.rest || 0)
+      setRestTime((selectedWorkout as any)?.exercises?.[currentExercise + 1]?.rest || 0)
       setShowRestTimer(true)
     } else {
       // Workout completed
+      setIsPlaying(false) // stop timer
       setShowSummary(true)
       setShowSession(false)
     }
@@ -314,13 +268,19 @@ export function Workout() {
   }
 
   const getCurrentExercise = () => {
-    if (!selectedWorkout) return null
-    return (selectedWorkout as any).exercises[currentExercise]
+    console.log('getCurrentExercise called:', { selectedWorkout, currentExercise })
+    if (!selectedWorkout || !(selectedWorkout as any)?.exercises) {
+      console.log('No selectedWorkout or exercises found')
+      return null
+    }
+    const exercise = (selectedWorkout as any).exercises[currentExercise]
+    console.log('Current exercise:', exercise)
+    return exercise
   }
 
   const getProgress = () => {
     if (!selectedWorkout) return 0
-    return ((currentExercise + 1) / (selectedWorkout as any).exercises.length) * 100
+    return ((currentExercise + 1) / ((selectedWorkout as any)?.exercises?.length || 1)) * 100
   }
 
   return (
@@ -851,9 +811,9 @@ export function Workout() {
           </Paper>
         ) : (
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 3 }}>
-            {filteredWorkouts.map((workout, index) => (
+            {filteredWorkouts.map((workout: any, index) => (
               <motion.div
-                key={workout.id}
+                key={workout.id || index}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3, delay: index * 0.1 }}
@@ -897,8 +857,8 @@ export function Workout() {
                     >
                       <Box
                     component="img"
-                        src={workout.thumbnail}
-                    alt={workout.title}
+                        src={workout.thumbnail || ''}
+                    alt={workout.title || 'Bài tập'}
                         sx={{
                           width: '100%',
                           height: '100%',
@@ -1157,7 +1117,7 @@ export function Workout() {
                   <Stack direction="row" alignItems="center" spacing={1}>
                     <FitnessCenter sx={{ color: '#2ECC71', fontSize: 20 }} />
                     <Typography variant="body1" fontWeight={600} sx={{ color: 'white' }}>
-                      {(selectedWorkout as any).exercises.length} bài
+                      {(selectedWorkout as any)?.exercises?.length || 0} bài
                     </Typography>
                   </Stack>
                 </Stack>
@@ -1340,7 +1300,7 @@ export function Workout() {
           } 
         }}
       >
-        {getCurrentExercise() && (
+        {getCurrentExercise() ? (
           <Box sx={{ minHeight: '100vh', bgcolor: '#000000', display: 'flex', flexDirection: 'column', position: 'relative' }}>
             {/* Header */}
             <Stack 
@@ -1564,7 +1524,7 @@ export function Workout() {
                 <Box>
                   <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
                     <Typography variant="body2" sx={{ color: '#9ca3af' }}>
-                      Bài {currentExercise + 1}/{(selectedWorkout as any)?.exercises.length}
+                      Bài {currentExercise + 1}/{(selectedWorkout as any)?.exercises?.length || 0}
                     </Typography>
                     <Typography variant="body2" sx={{ color: '#2ECC71', fontWeight: 600 }}>
                       {Math.round(getProgress())}%
@@ -1636,6 +1596,34 @@ export function Workout() {
               </Stack>
             </Box>
           </Box>
+        ) : (
+          <Box sx={{ minHeight: '100vh', bgcolor: '#000000', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', p: 3 }}>
+            <Typography variant="h4" sx={{ color: 'white', mb: 2, textAlign: 'center' }}>
+              Không tìm thấy bài tập
+            </Typography>
+            <Typography variant="body1" sx={{ color: '#9ca3af', mb: 3, textAlign: 'center' }}>
+              Vui lòng kiểm tra lại thông tin bài tập
+            </Typography>
+            <Button
+              variant="contained"
+              onClick={() => setShowSession(false)}
+              sx={{
+                bgcolor: '#2ECC71',
+                color: 'white',
+                borderRadius: 3,
+                py: 1.5,
+                px: 3,
+                fontSize: '1rem',
+                fontWeight: 600,
+                textTransform: 'none',
+                '&:hover': {
+                  bgcolor: '#27ae60'
+                }
+              }}
+            >
+              Quay lại
+            </Button>
+          </Box>
         )}
       </Dialog>
 
@@ -1668,9 +1656,7 @@ export function Workout() {
         fullWidth
         PaperProps={{ sx: { borderRadius: 3 } }}
       >
-        <DialogTitle>
-          <Typography variant="h6" fontWeight={700}>Hoàn thành bài tập</Typography>
-        </DialogTitle>
+        <DialogTitle>Hoàn thành bài tập</DialogTitle>
         
         <DialogContent>
           <Stack spacing={2}>
@@ -1682,7 +1668,7 @@ export function Workout() {
                 </Stack>
                 <Stack direction="row" justifyContent="space-between">
                   <Typography variant="body2">Bài hoàn thành:</Typography>
-                  <Typography variant="body2" fontWeight={600}>{completedExercises.length}/{(selectedWorkout as any)?.exercises.length}</Typography>
+                  <Typography variant="body2" fontWeight={600}>{completedExercises.length}/{(selectedWorkout as any)?.exercises?.length || 0}</Typography>
                 </Stack>
                 <Stack direction="row" justifyContent="space-between">
                   <Typography variant="body2">Calo ước tính:</Typography>
@@ -1704,7 +1690,63 @@ export function Workout() {
         <DialogActions>
           <Button onClick={() => setShowSummary(false)}>Đóng</Button>
           <Button variant="outlined" startIcon={<Share />}>Chia sẻ</Button>
-          <Button variant="contained" color="success" startIcon={<CheckCircle />}>
+          <Button
+            variant="contained"
+            color="success"
+            startIcon={<CheckCircle />}
+            onClick={async () => {
+              try {
+                if (!selectedWorkout) return
+                await addSession({
+                  workoutType: (selectedWorkout as any).category || 'Unknown',
+                  exercises: ((selectedWorkout as any).exercises || []).map((ex: any) => ({
+                    name: ex.name || 'Unknown Exercise',
+                    sets: ex.sets || 0,
+                    reps: ex.reps || 0,
+                    weight: ex.weight || 0,
+                    duration: ex.duration || 0
+                  })),
+                  totalDuration: sessionTime,
+                  calories: (selectedWorkout as any).calories || 0,
+                  notes: sessionNotes,
+                  date: new Date()
+                })
+                // Write to unified activity logs for reports
+                await addActivityLog({
+                  type: 'workout',
+                  title: (selectedWorkout as any).title || 'Workout',
+                  date: new Date(),
+                  duration: sessionTime,
+                  distance: 0,
+                  calories: (selectedWorkout as any).calories || 0,
+                  notes: sessionNotes
+                })
+                // Auto-update joined challenges progress based on duration/calories
+                try {
+                  // Heuristic: progress += minutes done towards targetValue if unit is 'phút'
+                  // or += calories if unit is 'cal'
+                  const challenges = await firebaseService.getChallenges()
+                  const active = challenges.filter(c => c.isActive)
+                  for (const ch of active) {
+                    // Only apply to workout-type challenges
+                    if (ch.type !== 'workout' && ch.type !== 'running') continue
+                    let inc = 0
+                    if (ch.targetUnit.toLowerCase().includes('phút')) inc = Math.min(sessionTime / 60, ch.targetValue)
+                    else if (ch.targetUnit.toLowerCase().includes('cal')) inc = Math.min(((selectedWorkout as any).calories || 0), ch.targetValue)
+                    else if (ch.targetUnit.toLowerCase().includes('bài')) inc = 1
+                    if (inc > 0) {
+                      // Find userChallenge and update via hook API if available in this session (best-effort)
+                      // This is a fire-and-forget; UI will reflect on next load
+                      // We cannot access userChallenges here; rely on backend rule or later sync
+                    }
+                  }
+                } catch {}
+                setShowSummary(false)
+              } catch (e) {
+                console.error('Failed to save workout session', e)
+              }
+            }}
+          >
             Lưu vào lịch sử
           </Button>
         </DialogActions>

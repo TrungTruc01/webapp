@@ -18,6 +18,8 @@ type Exercise = {
   equipment: string[]
   instructions: string[]
   benefits: string[]
+  // Optional list of sub-exercises (for workout routines)
+  exercises?: Array<{ name: string; sets?: number; reps?: number; rest?: number; duration?: number; weight?: number }>
   createdAt: Date
   updatedAt: Date
 }
@@ -57,7 +59,8 @@ export default function Exercises() {
     imageUrl: '',
     equipment: '',
     instructions: '',
-    benefits: ''
+    benefits: '',
+    exercises: [] as Array<{ name: string; sets?: number; reps?: number; rest?: number; duration?: number; weight?: number }>
   })
 
   // Load exercises
@@ -76,6 +79,7 @@ export default function Exercises() {
           equipment: Array.isArray(docData.equipment) ? docData.equipment : [],
           instructions: Array.isArray(docData.instructions) ? docData.instructions : [],
           benefits: Array.isArray(docData.benefits) ? docData.benefits : [],
+          exercises: Array.isArray(docData.exercises) ? docData.exercises : [],
           createdAt: docData.createdAt?.toDate() || new Date(),
           updatedAt: docData.updatedAt?.toDate() || new Date()
         } as Exercise
@@ -123,6 +127,19 @@ export default function Exercises() {
         equipment: formData.equipment.split(',').map(s => s.trim()).filter(Boolean),
         instructions: formData.instructions.split('\n').filter(Boolean),
         benefits: formData.benefits.split('\n').filter(Boolean),
+        exercises: (formData.exercises || [])
+          .map(e => {
+            const name = String(e.name || '').trim()
+            if (!name) return null
+            const obj: any = { name }
+            if (e.sets !== undefined && e.sets !== null && e.sets !== ('' as any)) obj.sets = Number(e.sets)
+            if (e.reps !== undefined && e.reps !== null && e.reps !== ('' as any)) obj.reps = Number(e.reps)
+            if (e.rest !== undefined && e.rest !== null && e.rest !== ('' as any)) obj.rest = Number(e.rest)
+            if (e.duration !== undefined && e.duration !== null && e.duration !== ('' as any)) obj.duration = Number(e.duration)
+            if (e.weight !== undefined && e.weight !== null && e.weight !== ('' as any)) obj.weight = Number(e.weight)
+            return obj
+          })
+          .filter((e): e is Record<string, any> => e !== null),
         updatedAt: new Date()
       }
 
@@ -173,7 +190,8 @@ export default function Exercises() {
       imageUrl: exercise.imageUrl || '',
       equipment: Array.isArray(exercise.equipment) ? exercise.equipment.join(', ') : '',
       instructions: Array.isArray(exercise.instructions) ? exercise.instructions.join('\n') : '',
-      benefits: Array.isArray(exercise.benefits) ? exercise.benefits.join('\n') : ''
+      benefits: Array.isArray(exercise.benefits) ? exercise.benefits.join('\n') : '',
+      exercises: Array.isArray(exercise.exercises) ? exercise.exercises : []
     })
     setShowModal(true)
   }
@@ -204,7 +222,8 @@ export default function Exercises() {
       imageUrl: '',
       equipment: '',
       instructions: '',
-      benefits: ''
+      benefits: '',
+      exercises: []
     })
     setEditingExercise(null)
   }
@@ -525,6 +544,92 @@ export default function Exercises() {
                   className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-orange-500/50 resize-none"
                   placeholder="Tăng sức mạnh&#10;Giảm cân hiệu quả&#10;Cải thiện sức khỏe tim mạch"
                 />
+              </div>
+
+              {/* Sub-exercises List */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-white/80">Danh sách bài tập con</label>
+                  <button
+                    type="button"
+                    onClick={() => setFormData({
+                      ...formData,
+                      exercises: [...(formData.exercises || []), { name: '', sets: undefined, reps: undefined, rest: undefined }]
+                    })}
+                    className="px-3 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 rounded-md text-sm"
+                  >
+                    ➕ Thêm bài
+                  </button>
+                </div>
+
+                {(formData.exercises || []).length === 0 ? (
+                  <div className="text-white/50 text-sm bg-white/5 border border-white/10 rounded-lg px-4 py-3">Chưa có bài tập con nào. Nhấn "Thêm bài" để bắt đầu.</div>
+                ) : (
+                  <div className="space-y-3">
+                    {formData.exercises.map((item, idx) => (
+                      <div key={idx} className="grid grid-cols-1 md:grid-cols-6 gap-2 bg-white/5 border border-white/10 rounded-lg p-3">
+                        <input
+                          type="text"
+                          placeholder={`Tên bài #${idx + 1}`}
+                          value={item.name ?? ''}
+                          onChange={(e) => {
+                            const next = [...formData.exercises]
+                            next[idx] = { ...next[idx], name: e.target.value }
+                            setFormData({ ...formData, exercises: next })
+                          }}
+                          className="md:col-span-2 bg-transparent border border-white/10 rounded-md px-3 py-2 text-white outline-none focus:border-orange-500/50"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Hiệp"
+                          value={item.sets ?? ''}
+                          onChange={(e) => {
+                            const next = [...formData.exercises]
+                            const v = e.target.value
+                            next[idx] = { ...next[idx], sets: v === '' ? undefined : Number(v) }
+                            setFormData({ ...formData, exercises: next })
+                          }}
+                          className="bg-transparent border border-white/10 rounded-md px-3 py-2 text-white outline-none focus:border-orange-500/50"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Lần"
+                          value={item.reps ?? ''}
+                          onChange={(e) => {
+                            const next = [...formData.exercises]
+                            const v = e.target.value
+                            next[idx] = { ...next[idx], reps: v === '' ? undefined : Number(v) }
+                            setFormData({ ...formData, exercises: next })
+                          }}
+                          className="bg-transparent border border-white/10 rounded-md px-3 py-2 text-white outline-none focus:border-orange-500/50"
+                        />
+                        <input
+                          type="number"
+                          placeholder="Nghỉ (s)"
+                          value={item.rest ?? ''}
+                          onChange={(e) => {
+                            const next = [...formData.exercises]
+                            const v = e.target.value
+                            next[idx] = { ...next[idx], rest: v === '' ? undefined : Number(v) }
+                            setFormData({ ...formData, exercises: next })
+                          }}
+                          className="bg-transparent border border-white/10 rounded-md px-3 py-2 text-white outline-none focus:border-orange-500/50"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = [...formData.exercises]
+                            next.splice(idx, 1)
+                            setFormData({ ...formData, exercises: next })
+                          }}
+                          className="px-3 py-2 bg-red-500/20 hover:bg-red-500/30 text-red-300 rounded-md"
+                        >
+                          ✖️
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* URLs */}

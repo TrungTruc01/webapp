@@ -26,7 +26,7 @@ async function verifyFirebaseAuth(req, res, next) {
                     const payloadJson = Buffer.from(parts[1], 'base64').toString('utf8');
                     const payload = JSON.parse(payloadJson);
                     const uid = payload.uid || payload.user_id;
-                    req.firebaseUser = { uid: uid || 'unknown', email: payload.email ?? null };
+                    req.firebaseUser = { uid: uid || 'unknown', email: payload.email ?? null, displayName: payload.name ?? null };
                     // eslint-disable-next-line no-console
                     console.warn('Dev fallback: using unverified Firebase token payload');
                     return next();
@@ -43,7 +43,7 @@ async function verifyFirebaseAuth(req, res, next) {
         if (!token)
             return res.status(401).json({ message: 'Thiếu token xác thực' });
         const decoded = await firebase_admin_1.default.auth().verifyIdToken(token);
-        req.firebaseUser = { uid: decoded.uid, email: decoded.email ?? null };
+        req.firebaseUser = { uid: decoded.uid, email: decoded.email ?? null, displayName: decoded.name ?? null };
         return next();
     }
     catch (err) {

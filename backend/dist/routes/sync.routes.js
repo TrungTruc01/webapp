@@ -41,15 +41,18 @@ const router = (0, express_1.Router)();
 // Đồng bộ user hiện tại
 router.post('/user/me', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
     try {
-        const { uid } = req.firebaseUser || {};
+        const { uid, email } = req.firebaseUser || {};
+        console.log('🔄 Sync /user/me - Firebase user:', { uid, email });
         if (!uid) {
             return res.status(400).json({ message: 'Không có UID từ token' });
         }
+        console.log('🔄 Starting full sync for user:', uid);
         await sync_service_1.syncService.fullSyncUser(uid);
+        console.log('✅ Full sync completed for user:', uid);
         res.json({ success: true, message: 'Đồng bộ thành công' });
     }
     catch (error) {
-        console.error('Sync user error:', error);
+        console.error('❌ Sync user error:', error);
         res.status(500).json({ message: 'Lỗi đồng bộ', error: String(error) });
     }
 });

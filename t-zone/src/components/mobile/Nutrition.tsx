@@ -38,6 +38,7 @@ import {
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
+import { useNutritionEntries, useAuth } from '../../hooks/useFirebase'
 
 // Mock data
 const MOCK_NUTRITION_DATA = {
@@ -101,6 +102,8 @@ const MOCK_RECIPES = [
 
 export function Nutrition() {
   const navigate = useNavigate()
+  const { } = useAuth()
+  const { } = useNutritionEntries()
   
   // State management
   const [nutritionData, setNutritionData] = useState(MOCK_NUTRITION_DATA)
@@ -125,6 +128,32 @@ export function Nutrition() {
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
+
+  // Handle adding nutrition entry to Firebase
+  // const _handleAddNutritionEntry = async (foodData: any, mealType: string) => {
+  //   if (!isAuthenticated) {
+  //     alert('Vui lòng đăng nhập để thêm món ăn!')
+  //     return
+  //   }
+  //
+  //   try {
+  //     await addEntry({
+  //       foodName: foodData.name,
+  //       calories: parseInt(foodData.calories) || 0,
+  //       protein: parseFloat(foodData.protein) || 0,
+  //       carbs: parseFloat(foodData.carbs) || 0,
+  //       fat: parseFloat(foodData.fat) || 0,
+  //       fiber: 0,
+  //       servingSize: `${foodData.quantity} phần`,
+  //       mealType: mealType as any,
+  //       date: new Date()
+  //     })
+  //     alert('Đã thêm món ăn thành công!')
+  //   } catch (error) {
+  //     console.error('Error adding nutrition entry:', error)
+  //     alert('Có lỗi xảy ra khi thêm món ăn!')
+  //   }
+  // }
 
 
   // Handle add meal

@@ -34,7 +34,7 @@ export default function Nutrition() {
       
       // Try backend API first (MySQL primary for nutrition)
       try {
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/nutrition')
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/nutrition')
         if (response.ok) {
           const data = await response.json()
           setFoods(data.foods || [])
@@ -92,8 +92,8 @@ export default function Nutrition() {
     try {
       // Try backend API first
       const url = editingFood 
-        ? `http://localhost:3000/api/admin-dashboard/nutrition/${editingFood.id}`
-        : 'http://localhost:3000/api/admin-dashboard/nutrition'
+        ? `http://localhost:5175/api/admin-dashboard/nutrition/${editingFood.id}`
+        : 'http://localhost:5175/api/admin-dashboard/nutrition'
       
       const method = editingFood ? 'PUT' : 'POST'
       
@@ -125,7 +125,7 @@ export default function Nutrition() {
     if (!confirm('Bạn có chắc muốn xóa thực phẩm này?')) return
     try {
       // Try backend API first
-      const response = await fetch(`http://localhost:3000/api/admin-dashboard/nutrition/${id}`, {
+      const response = await fetch(`http://localhost:5175/api/admin-dashboard/nutrition/${id}`, {
         method: 'DELETE'
       })
       

@@ -72,6 +72,18 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
     }
+
+    // Meditations catalog - users can read, only admins can write
+    match /meditations/{meditationId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Exercises catalog - users can read, only admins can write
+    match /exercises/{exerciseId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
     
     // Workouts - users can read all, only admins can write
     match /workouts/{workoutId} {
@@ -89,6 +101,13 @@ service cloud.firestore {
     match /challenges/{challengeId} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
+    }
+
+    // Workout sessions - users can create and manage their own
+    match /workout_sessions/{sessionId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
     }
     
     // User challenges - users can read/write their own challenge progress
@@ -117,19 +136,47 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
     }
-    
+
     // Media library - users can read all, admins can write
     match /media_library/{mediaId} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
     }
-    
+
     // Guides - users can read all, admins can write
     match /guides/{guideId} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
     }
-    
+
+    // Running sessions - users can read/write their own running data
+    match /running_sessions/{sessionId} {
+      allow read: if isAuthenticated();
+      // Require the created document's userId to match the authenticated user
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() &&
+                               (request.auth.uid == resource.data.userId || isAdmin());
+    }
+
+    // AI Chat - user can read/write only their own chat document
+    // Allow when:
+    // - document ID equals uid, or
+    // - on create/update, the payload contains userId equal to uid, or
+    // - on update/read, the existing document has userId equal to uid
+    match /ai_chat/{docId} {
+      allow read, write: if isAuthenticated() && (
+        request.auth.uid == docId ||
+        (request.resource != null && request.resource.data.userId == request.auth.uid) ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+    }
+
+    // AI Quick Actions - public read, only admins can write/manage
+    match /ai_quick_actions/{actionId} {
+      allow read: if true; // readable without auth for faster load
+      allow write: if isAdmin();
+    }
+
     // Any other collections - deny by default for security
     match /{document=**} {
       allow read, write: if false;

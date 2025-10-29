@@ -4,6 +4,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = require("express");
+const utils_1 = require("../utils");
 const db_1 = require("../config/db");
 const auth_routes_1 = __importDefault(require("./auth.routes"));
 const users_routes_1 = __importDefault(require("./users.routes"));
@@ -18,6 +19,11 @@ const healthData_routes_1 = __importDefault(require("./healthData.routes"));
 const profile_routes_1 = __importDefault(require("./profile.routes"));
 const smartwatch_routes_1 = __importDefault(require("./smartwatch.routes"));
 const adminDashboard_routes_1 = __importDefault(require("./adminDashboard.routes"));
+const meditation_routes_1 = __importDefault(require("./meditation.routes"));
+const meditationStats_routes_1 = __importDefault(require("./meditationStats.routes"));
+const survey_routes_1 = __importDefault(require("./survey.routes"));
+const ai_routes_1 = __importDefault(require("./ai.routes"));
+const test_routes_1 = __importDefault(require("./test.routes"));
 const router = (0, express_1.Router)();
 router.get('/', (_req, res) => {
     res.json({ message: 'Welcome to T-Zone API' });
@@ -26,6 +32,20 @@ router.get('/db/diagnostics', async (_req, res) => {
     try {
         const info = await (0, db_1.diagnosticQuery)();
         res.json({ status: 'ok', info });
+    }
+    catch (err) {
+        res.status(500).json({ status: 'error', error: String(err) });
+    }
+});
+// Firebase diagnostics: verify admin init and test write access
+router.get('/firebase/diagnostics', async (_req, res) => {
+    try {
+        const app = (0, utils_1.getAdminApp)();
+        const db = (0, utils_1.getAdminFirestore)();
+        await db.collection('diagnostics').doc('ping').set({
+            pingedAt: new Date().toISOString()
+        }, { merge: true });
+        res.json({ status: 'ok', projectId: app.options?.projectId || null });
     }
     catch (err) {
         res.status(500).json({ status: 'error', error: String(err) });
@@ -44,4 +64,9 @@ router.use('/health', healthData_routes_1.default);
 router.use('/profile', profile_routes_1.default);
 router.use('/smartwatch', smartwatch_routes_1.default);
 router.use('/admin-dashboard', adminDashboard_routes_1.default);
+router.use('/meditations', meditation_routes_1.default);
+router.use('/meditation-stats', meditationStats_routes_1.default);
+router.use('/survey', survey_routes_1.default);
+router.use('/ai', ai_routes_1.default);
+router.use('/test', test_routes_1.default);
 exports.default = router;

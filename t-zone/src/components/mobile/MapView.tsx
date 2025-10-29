@@ -1,0 +1,351 @@
+import { useEffect, useState, useRef, useCallback } from 'react'
+import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet'
+import { LatLngTuple } from 'leaflet'
+import 'leaflet/dist/leaflet.css'
+import { Box, Typography, Stack } from '@mui/material'
+import { Speed } from '@mui/icons-material'
+import L from 'leaflet'
+
+// Fix for default markers in react-leaflet
+delete (L.Icon.Default.prototype as any)._getIconUrl
+L.Icon.Default.mergeOptions({
+  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
+  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
+  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+})
+
+// Custom marker icons
+const startIcon = new L.Icon({
+  iconUrl: 'data:image/svg+xml;base64,' + btoa(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#00FF7F" width="32px" height="32px">
+      <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
+    </svg>
+  `),
+  iconSize: [32, 32],
+  iconAnchor: [16, 32],
+  popupAnchor: [0, -32],
+})
+
+const endIcon = new L.Icon({
+  iconUrl: 'data:image/svg+xml;base64,' + btoa(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#FF5555" width="32px" height="32px">
+      <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/>
+    </svg>
+  `),
+  iconSize: [32, 32],
+  iconAnchor: [16, 32],
+  popupAnchor: [0, -32],
+})
+
+const currentLocationIcon = new L.Icon({
+  iconUrl: 'data:image/svg+xml;base64,' + btoa(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="#00FFB2" width="24px" height="24px">
+      <path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 12 2c-5.52 0-10 4.48-10 10 0 5.52 4.48 10 10 10s10-4.48 10-10A8.994 8.994 0 0 0 20.94 11z"/>
+    </svg>
+  `),
+  iconSize: [24, 24],
+  iconAnchor: [12, 12],
+  popupAnchor: [0, -12],
+})
+
+interface MapViewProps {
+  isRunning: boolean
+  onLocationUpdate?: (location: GeolocationPosition) => void
+  onDistanceUpdate?: (distance: number) => void
+  onRouteUpdate?: (route: LatLngTuple[]) => void
+}
+
+// interface RoutePoint {
+//   lat: number
+//   lng: number
+// }
+
+interface LocationState {
+  latitude: number
+  longitude: number
+  accuracy: number
+  speed: number | null
+  timestamp: number
+}
+
+export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRouteUpdate }: MapViewProps) {
+  const [currentLocation, setCurrentLocation] = useState<LocationState | null>(null)
+  const [route, setRoute] = useState<LatLngTuple[]>([])
+  const [startLocation, setStartLocation] = useState<LatLngTuple | null>(null)
+  const [distance, setDistance] = useState(0)
+  const watchIdRef = useRef<number | null>(null)
+  const startLocationRef = useRef<LatLngTuple | null>(null)
+  const mapRef = useRef<any>(null)
+
+  // Calculate distance between two points using Haversine formula
+  const calculateDistance = useCallback((lat1: number, lon1: number, lat2: number, lon2: number): number => {
+    const R = 6371 // Radius of the Earth in kilometers
+    const dLat = (lat2 - lat1) * Math.PI / 180
+    const dLon = (lon2 - lon1) * Math.PI / 180
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLon / 2) * Math.sin(dLon / 2)
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    return R * c // Distance in kilometers
+  }, [])
+
+
+  // Watch position for continuous tracking
+  const watchPosition = useCallback(() => {
+    if (!navigator.geolocation) {
+      console.error('Geolocation is not supported')
+      return
+    }
+
+    const id = navigator.geolocation.watchPosition(
+      (position) => {
+        const { latitude, longitude, accuracy, speed } = position.coords
+        const location: LocationState = {
+          latitude,
+          longitude,
+          accuracy,
+          speed,
+          timestamp: position.timestamp
+        }
+
+        setCurrentLocation(location)
+        // Defer notifying parent to avoid render-phase updates
+        setTimeout(() => { onLocationUpdate?.(position) }, 0)
+
+        // Update route
+        const newPoint: LatLngTuple = [latitude, longitude]
+        setRoute(prev => {
+          const updatedRoute = [...prev, newPoint]
+          // Calculate distance increment
+          if (updatedRoute.length > 1) {
+            const lastPoint = updatedRoute[updatedRoute.length - 2]
+            const increment = calculateDistance(
+              lastPoint[0], lastPoint[1],
+              newPoint[0], newPoint[1]
+            )
+            setDistance(prevDistance => prevDistance + increment)
+          }
+          return updatedRoute
+        })
+
+        if (!startLocationRef.current) {
+          const first = [latitude, longitude] as LatLngTuple
+          startLocationRef.current = first
+          setStartLocation(first)
+        }
+      },
+      (error) => {
+        console.error('Error watching position:', error)
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 5000
+      }
+    )
+
+    watchIdRef.current = id
+  }, [onLocationUpdate, onDistanceUpdate, onRouteUpdate, calculateDistance])
+
+  // Clear watch
+  const clearWatch = useCallback(() => {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current)
+      watchIdRef.current = null
+    }
+  }, [])
+
+  // Get current location
+  const getCurrentLocation = useCallback(() => {
+    if (!navigator.geolocation) {
+      console.error('Geolocation is not supported by this browser')
+      return
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude, accuracy, speed } = position.coords
+        const location: LocationState = {
+          latitude,
+          longitude,
+          accuracy,
+          speed,
+          timestamp: position.timestamp
+        }
+        setCurrentLocation(location)
+
+        if (!startLocationRef.current && isRunning) {
+          const first = [latitude, longitude] as LatLngTuple
+          startLocationRef.current = first
+          setStartLocation(first)
+        }
+      },
+      (error) => {
+        console.error('Error getting location:', error)
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 30000
+      }
+    )
+  }, [isRunning])
+
+  useEffect(() => {
+    getCurrentLocation()
+  }, [getCurrentLocation])
+
+  useEffect(() => {
+    if (isRunning) {
+      watchPosition()
+    } else {
+      clearWatch()
+    }
+
+    return () => {
+      clearWatch()
+    }
+  }, [isRunning, watchPosition, clearWatch])
+
+  // Center map on current location
+  useEffect(() => {
+    if (currentLocation && mapRef.current) {
+      mapRef.current.setView([currentLocation.latitude, currentLocation.longitude], 16)
+    }
+  }, [currentLocation])
+
+  // Notify parent about route changes after render
+  useEffect(() => {
+    if (route.length > 0) {
+      onRouteUpdate?.(route)
+    }
+  }, [route, onRouteUpdate])
+
+  // Notify parent about distance changes after render
+  useEffect(() => {
+    onDistanceUpdate?.(distance)
+  }, [distance, onDistanceUpdate])
+
+  return (
+    <Box sx={{ height: '100%', width: '100%', position: 'relative' }}>
+      <MapContainer
+        center={currentLocation ? [currentLocation.latitude, currentLocation.longitude] : [10.762622, 106.660172]}
+        zoom={16}
+        style={{ height: '100%', width: '100%' }}
+        ref={mapRef}
+      >
+        <TileLayer
+          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        />
+
+        {/* Start marker */}
+        {startLocation && (
+          <Marker position={startLocation} icon={startIcon}>
+            <Popup>
+              <Typography variant="body2">Điểm bắt đầu</Typography>
+            </Popup>
+          </Marker>
+        )}
+
+        {/* Current location marker */}
+        {currentLocation && (
+          <Marker
+            position={[currentLocation.latitude, currentLocation.longitude]}
+            icon={currentLocationIcon}
+          >
+            <Popup>
+              <Stack spacing={1}>
+                <Typography variant="body2">Vị trí hiện tại</Typography>
+                {currentLocation.speed && (
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <Speed fontSize="small" />
+                    <Typography variant="caption">
+                      {Math.round(currentLocation.speed * 3.6)} km/h
+                    </Typography>
+                  </Stack>
+                )}
+                <Typography variant="caption" color="textSecondary">
+                  Độ chính xác: {Math.round(currentLocation.accuracy)}m
+                </Typography>
+              </Stack>
+            </Popup>
+          </Marker>
+        )}
+
+        {/* Route polyline */}
+        {route.length > 1 && (
+          <Polyline
+            positions={route}
+            color="#00FFB2"
+            weight={4}
+            opacity={0.8}
+          />
+        )}
+
+        {/* End marker (when not running) */}
+        {!isRunning && route.length > 0 && (
+          <Marker position={route[route.length - 1]} icon={endIcon}>
+            <Popup>
+              <Typography variant="body2">Điểm kết thúc</Typography>
+            </Popup>
+          </Marker>
+        )}
+      </MapContainer>
+
+      {/* GPS Status and Distance Info */}
+      <Box
+        sx={{
+          position: 'absolute',
+          top: 8,
+          left: 8,
+          background: 'rgba(13, 15, 20, 0.8)',
+          backdropFilter: 'blur(10px)',
+          borderRadius: '8px',
+          px: 1.5,
+          py: 0.5,
+          border: '1px solid rgba(0, 255, 178, 0.3)',
+          zIndex: 1000,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 1
+        }}
+      >
+        <Box sx={{
+          width: 6,
+          height: 6,
+          borderRadius: '50%',
+          background: currentLocation ? '#00FF7F' : '#FFA94D',
+          animation: currentLocation ? 'gpsPulse 2s ease-in-out infinite' : 'gpsSearching 1s ease-in-out infinite',
+          '@keyframes gpsPulse': {
+            '0%, 100%': { opacity: 1, transform: 'scale(1)' },
+            '50%': { opacity: 0.6, transform: 'scale(1.2)' }
+          },
+          '@keyframes gpsSearching': {
+            '0%, 100%': { opacity: 0.4 },
+            '50%': { opacity: 1 }
+          }
+        }} />
+        <Typography variant="caption" sx={{ color: '#F0F0F0', fontSize: '10px', fontWeight: 500 }}>
+          {currentLocation ? `${distance.toFixed(1)} km` : 'Đang tìm GPS...'}
+        </Typography>
+      </Box>
+    </Box>
+  )
+}
+
+// Component to handle map updates
+// function _MapController({ location }: { location: LocationState | null }) {
+//   const map = useMap()
+//
+//   useEffect(() => {
+//     if (location) {
+//       map.setView([location.latitude, location.longitude], 16)
+//     }
+//   }, [location, map])
+//
+//   return null
+// }
+
+export default MapView

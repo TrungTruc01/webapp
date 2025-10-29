@@ -35,8 +35,16 @@ const getRankings = async (req, res) => {
        GROUP BY u.id, u.username, u.full_name, u.avatar_url
        ORDER BY total_points DESC, activity_count DESC
        LIMIT 50`, [startDate]);
+        // Filter out admin users (check by username pattern or specific usernames)
+        const filteredRows = rankingRows.filter(row => {
+            const username = row.username?.toLowerCase() || '';
+            // Exclude common admin usernames
+            return !username.includes('admin') &&
+                !username.includes('administrator') &&
+                username !== 'admin';
+        });
         // Get additional user data from Firestore
-        const rankings = await Promise.all(rankingRows.map(async (row, index) => {
+        const rankings = await Promise.all(filteredRows.map(async (row, index) => {
             try {
                 const userDoc = await firebase_admin_1.default.firestore().collection('users').doc(row.username).get();
                 const userData = userDoc.exists ? userDoc.data() : {};

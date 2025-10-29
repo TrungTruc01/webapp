@@ -5,7 +5,6 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = __importDefault(require("express"));
 const cors_1 = __importDefault(require("cors"));
-const helmet_1 = __importDefault(require("helmet"));
 const morgan_1 = __importDefault(require("morgan"));
 const env_1 = require("./config/env");
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
@@ -15,11 +14,39 @@ const db_2 = require("./config/db");
 const routes_1 = __importDefault(require("./routes"));
 const errorHandler_1 = require("./middlewares/errorHandler");
 const app = (0, express_1.default)();
-app.use((0, helmet_1.default)());
+// Configure CORS first, before other middleware
+app.use((0, cors_1.default)({
+    origin: [
+        'http://localhost:5173',
+        'http://localhost:5175',
+        'http://localhost:5176', // Frontend port
+        'http://localhost:3000',
+        'https://tzone-0273.web.app',
+        'https://tzone-0273.firebaseapp.com'
+    ],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    credentials: true
+}));
+// Temporarily disable Helmet to test CORS
+// app.use(helmet({
+//   crossOriginEmbedderPolicy: false,
+//   contentSecurityPolicy: false
+// }));
 app.use(express_1.default.json({ limit: '1mb' }));
 app.use(express_1.default.urlencoded({ extended: true }));
-app.use((0, cors_1.default)({
-    origin: ['http://localhost:5173', 'http://localhost:5175', 'http://localhost:3000'],
+// Explicitly handle preflight
+app.options('*', (0, cors_1.default)({
+    origin: [
+        'http://localhost:5173',
+        'http://localhost:5175',
+        'http://localhost:5176', // Frontend port
+        'http://localhost:3000',
+        'https://tzone-0273.web.app',
+        'https://tzone-0273.firebaseapp.com'
+    ],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true
 }));
 app.use((0, morgan_1.default)(env_1.env.nodeEnv === 'production' ? 'combined' : 'dev'));

@@ -38,7 +38,7 @@ export default function Settings() {
     try {
       setLoading(true)
       // Backend first
-      const response = await fetch('http://localhost:3000/api/admin-dashboard/settings')
+      const response = await fetch('http://localhost:5175/api/admin-dashboard/settings')
       if (response.ok) {
         const data = await response.json()
         setSettings(prev => ({ ...prev, ...(data.settings || {}) }))
@@ -61,7 +61,7 @@ export default function Settings() {
   async function handleSave() {
     try {
       setSaving(true)
-      const res = await fetch('http://localhost:3000/api/admin-dashboard/settings', {
+      const res = await fetch('http://localhost:5175/api/admin-dashboard/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),

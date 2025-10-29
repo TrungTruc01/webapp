@@ -68,7 +68,7 @@ export default function Support() {
       setLoading(true)
       // Try backend API first (MySQL primary)
       try {
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/support-tickets')
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/support-tickets')
         if (response.ok) {
           const data = await response.json()
           const rows: SupportTicket[] = (data.tickets || []).map((t: any) => ({
@@ -145,7 +145,7 @@ export default function Support() {
 
     try {
       // Use backend API for responding to tickets
-      const response = await fetch(`http://localhost:3000/api/admin-dashboard/support-tickets/${selectedTicket.id}/respond`, {
+      const response = await fetch(`http://localhost:5175/api/admin-dashboard/support-tickets/${selectedTicket.id}/respond`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -171,7 +171,7 @@ export default function Support() {
   const handleUpdateStatus = async (ticketId: string, newStatus: SupportTicket['status']) => {
     try {
       // Use backend API for updating ticket status
-      const response = await fetch(`http://localhost:3000/api/admin-dashboard/support-tickets/${ticketId}/status`, {
+      const response = await fetch(`http://localhost:5175/api/admin-dashboard/support-tickets/${ticketId}/status`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: newStatus })
@@ -192,7 +192,7 @@ export default function Support() {
     
     try {
       // Use backend API for deleting tickets
-      const response = await fetch(`http://localhost:3000/api/admin-dashboard/support-tickets/${id}`, {
+      const response = await fetch(`http://localhost:5175/api/admin-dashboard/support-tickets/${id}`, {
         method: 'DELETE'
       })
       

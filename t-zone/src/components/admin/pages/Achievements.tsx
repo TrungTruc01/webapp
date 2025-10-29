@@ -35,7 +35,7 @@ export default function Achievements() {
       
       // Try backend API first (Firebase primary for achievements)
       try {
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/achievements')
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/achievements')
         if (response.ok) {
           const data = await response.json()
           setAchievements(data.achievements || [])

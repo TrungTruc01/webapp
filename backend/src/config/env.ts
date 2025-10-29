@@ -4,7 +4,7 @@ import { z } from 'zod';
 dotenv.config();
 
 const envSchema = z.object({
-  PORT: z.string().default('3000'),
+  PORT: z.string().default('5175'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   DB_HOST: z.string().default('127.0.0.1'),
   DB_PORT: z.string().default('3306'),
@@ -15,7 +15,9 @@ const envSchema = z.object({
   ADMIN_EMAIL: z.string().optional(),
   ADMIN_PASSWORD: z.string().optional(),
   ADMIN_FULL_NAME: z.string().optional(),
-  ADMIN_USERNAME: z.string().optional()
+  ADMIN_USERNAME: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  AI_MODEL: z.string().default('gemini-2.5-flash')
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -44,6 +46,10 @@ export const env = {
     password: parsed.data.ADMIN_PASSWORD || 'admin1',
     fullName: parsed.data.ADMIN_FULL_NAME || 'Administrator',
     username: parsed.data.ADMIN_USERNAME || 'admin'
+  },
+  ai: {
+    geminiApiKey: parsed.data.GEMINI_API_KEY || 'AIzaSyBestYdyavV97-e3ZKWJmPrHHQgVva0fK0',
+    model: parsed.data.AI_MODEL
   }
 };
 

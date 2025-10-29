@@ -54,7 +54,7 @@ export default function Notifications() {
       setLoading(true)
       // Try backend API first (MySQL primary for notifications)
       try {
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/notifications', {
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/notifications', {
           method: 'GET',
           headers: { 'Content-Type': 'application/json' },
         })
@@ -117,7 +117,7 @@ export default function Notifications() {
     }
 
     try {
-      const res = await fetch('http://localhost:3000/api/admin-dashboard/notifications', {
+      const res = await fetch('http://localhost:5175/api/admin-dashboard/notifications', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -145,7 +145,7 @@ export default function Notifications() {
     if (!confirm('Bạn có chắc muốn xóa thông báo này?')) return
     
     try {
-      const res = await fetch(`http://localhost:3000/api/admin-dashboard/notifications/${id}`, { method: 'DELETE' })
+      const res = await fetch(`http://localhost:5175/api/admin-dashboard/notifications/${id}`, { method: 'DELETE' })
       if (!res.ok) throw new Error('Failed to delete notification')
       toast.success('✅ Đã xóa thông báo')
       loadNotifications()

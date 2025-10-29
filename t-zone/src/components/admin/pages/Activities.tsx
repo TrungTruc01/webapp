@@ -45,7 +45,7 @@ export default function Activities() {
       // Try backend API first (MySQL primary for activities)
       try {
         console.log('Trying backend API...')
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/activities', {
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/activities', {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',

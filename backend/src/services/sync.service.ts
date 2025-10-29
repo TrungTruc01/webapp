@@ -81,7 +81,9 @@ export class SyncService {
   async syncUserToFirestore(uid: string, userData: any) {
     try {
       const db = getAdminFirestore();
-      const userRef = db.collection('users').doc(uid);
+      // Sử dụng username làm document ID thay vì UID để nhất quán
+      const username = userData.username || uid;
+      const userRef = db.collection('users').doc(username);
 
       // Lấy dữ liệu từ MySQL để đồng bộ
       const [mysqlUser] = await query<import('mysql2/promise').RowDataPacket[]>(
@@ -135,7 +137,7 @@ export class SyncService {
         };
 
         await userRef.set(firestoreData, { merge: true });
-        console.log(`✅ Synced user ${uid} to Firestore`);
+        console.log(`✅ Synced user ${uid} (${username}) to Firestore`);
       }
     } catch (error) {
       console.error('Error syncing user to Firestore:', error);
@@ -229,26 +231,41 @@ export class SyncService {
    */
   async fullSyncUser(uid: string) {
     try {
+      console.log(`🔄 Starting full sync for user ${uid}`);
+      
       // 1. Lấy dữ liệu từ Firebase Auth
       const userRecord = await admin.auth().getUser(uid);
+      console.log(`🔐 Firebase Auth user record:`, { 
+        uid: userRecord.uid, 
+        email: userRecord.email, 
+        displayName: userRecord.displayName 
+      });
+      
       const userData = {
         uid: userRecord.uid,
         email: userRecord.email,
         fullName: userRecord.displayName,
         phone: userRecord.phoneNumber,
-        // Có thể thêm các field khác từ custom claims
+        username: userRecord.email?.split('@')[0] || 'user', // Đảm bảo có username
+        gender: 'other',
+        role: 'user'
       };
+      console.log(`📝 Prepared user data:`, userData);
 
       // 2. Đồng bộ từ Firebase → MySQL
+      console.log(`🔄 Syncing to MySQL...`);
       await this.syncUserToMySQL(uid, userData);
+      console.log(`✅ MySQL sync completed`);
 
       // 3. Đồng bộ từ MySQL → Firestore
+      console.log(`🔄 Syncing to Firestore...`);
       await this.syncUserToFirestore(uid, userData);
+      console.log(`✅ Firestore sync completed`);
 
       console.log(`✅ Full sync completed for user ${uid}`);
       return { success: true };
     } catch (error) {
-      console.error('Error in full sync:', error);
+      console.error('❌ Error in full sync:', error);
       throw error;
     }
   }
@@ -266,7 +283,15 @@ export class SyncService {
 
       // Kiểm tra user có trong Firestore không
       const db = getAdminFirestore();
-      const firestoreUser = await db.collection('users').doc(uid).get();
+      // Tìm user trong Firestore bằng UID hoặc username
+      let firestoreUser;
+      if (mysqlUser.length > 0) {
+        // Nếu có trong MySQL, tìm bằng username
+        firestoreUser = await db.collection('users').doc(mysqlUser[0].username).get();
+      } else {
+        // Nếu không có trong MySQL, tìm bằng UID
+        firestoreUser = await db.collection('users').doc(uid).get();
+      }
 
       if (mysqlUser.length === 0) {
         console.log(`⚠️ User ${uid} missing in MySQL, creating...`);
@@ -285,7 +310,15 @@ export class SyncService {
       if (!firestoreUser.exists) {
         console.log(`⚠️ User ${uid} missing in Firestore, creating...`);
         // Tạo user trong Firestore từ MySQL
-        await this.syncUserToFirestore(uid, {});
+        const userRecord = await admin.auth().getUser(uid);
+        await this.syncUserToFirestore(uid, {
+          username: userRecord.email?.split('@')[0] || 'user',
+          email: userRecord.email,
+          fullName: userRecord.displayName,
+          phone: userRecord.phoneNumber,
+          gender: 'other',
+          role: 'user'
+        });
       }
 
       console.log(`✅ Fixed missing data for user ${uid}`);

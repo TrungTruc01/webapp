@@ -11,6 +11,8 @@ type Challenge = {
   difficulty: 'easy' | 'medium' | 'hard'
   duration: number // days
   rewardPoints: number
+  targetValue?: number
+  targetUnit?: string // e.g., km, phút, kcal, bài
   requirements: string[]
   isActive: boolean
   startDate: Date
@@ -28,6 +30,28 @@ export default function Challenges() {
   const [formData, setFormData] = useState<Partial<Challenge>>({})
   const [searchTerm, setSearchTerm] = useState('')
   const [filterCategory, setFilterCategory] = useState<string>('all')
+  const [selectedTemplate, setSelectedTemplate] = useState<string>('')
+
+  // Predefined templates per category to speed up creation
+  const challengeTemplates: Record<string, Array<Partial<Challenge> & { id: string }>> = {
+    running: [
+      { id: 'run-5k-7d', title: 'Chạy 5km mỗi ngày', description: 'Duy trì chạy 5km mỗi ngày trong 7 ngày', duration: 7, difficulty: 'medium', targetValue: 5, targetUnit: 'km', rewardPoints: 200 },
+      { id: 'run-20k-week', title: 'Tổng 20km/tuần', description: 'Tích lũy 20km trong 1 tuần', duration: 7, difficulty: 'easy', targetValue: 20, targetUnit: 'km', rewardPoints: 250 }
+    ],
+    meditation: [
+      { id: 'med-10min-7d', title: 'Thiền 10 phút', description: 'Thiền 10 phút mỗi ngày trong 7 ngày', duration: 7, difficulty: 'easy', targetValue: 10, targetUnit: 'phút', rewardPoints: 150 },
+      { id: 'med-15min-14d', title: 'Thiền 15 phút', description: 'Thiền 15 phút mỗi ngày trong 14 ngày', duration: 14, difficulty: 'medium', targetValue: 15, targetUnit: 'phút', rewardPoints: 300 }
+    ],
+    nutrition: [
+      { id: 'nutri-500kcal', title: 'Giảm 500 kcal/ngày', description: 'Kiểm soát lượng calo nạp vào mỗi ngày', duration: 7, difficulty: 'medium', targetValue: 500, targetUnit: 'kcal', rewardPoints: 200 }
+    ],
+    strength: [
+      { id: 'strength-3workouts', title: '3 buổi/tuần', description: 'Hoàn thành 3 buổi tập sức mạnh/tuần', duration: 7, difficulty: 'medium', targetValue: 3, targetUnit: 'bài', rewardPoints: 220 }
+    ],
+    cardio: [
+      { id: 'cardio-150min', title: '150 phút Cardio', description: 'Tích lũy 150 phút cardio trong 7 ngày', duration: 7, difficulty: 'medium', targetValue: 150, targetUnit: 'phút', rewardPoints: 260 }
+    ]
+  }
 
   const loadChallenges = useCallback(async () => {
     if (!uid) return
@@ -37,7 +61,7 @@ export default function Challenges() {
       
       // Try backend API first (Firebase primary for challenges)
       try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:3000' : '')
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
         if (API_BASE) {
           const response = await fetch(`${API_BASE}/api/admin-dashboard/challenges`)
           if (response.ok) {
@@ -49,6 +73,8 @@ export default function Challenges() {
               endDate: challenge.endDate ? new Date(challenge.endDate) : new Date(),
               duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
               rewardPoints: typeof challenge.rewardPoints === 'number' ? challenge.rewardPoints : 100,
+        targetValue: typeof challenge.targetValue === 'number' ? challenge.targetValue : undefined,
+        targetUnit: typeof challenge.targetUnit === 'string' ? challenge.targetUnit : undefined,
               participants: typeof challenge.participants === 'number' ? challenge.participants : 0,
               completionRate: typeof challenge.completionRate === 'number' ? challenge.completionRate : 0
             }))
@@ -66,7 +92,9 @@ export default function Challenges() {
         id: doc.id,
         ...doc.data(),
         startDate: doc.data().startDate?.toDate() || new Date(),
-        endDate: doc.data().endDate?.toDate() || new Date()
+        endDate: doc.data().endDate?.toDate() || new Date(),
+        targetValue: doc.data().targetValue,
+        targetUnit: doc.data().targetUnit
       } as Challenge))
       setChallenges(data)
     } catch (error) {
@@ -96,6 +124,8 @@ export default function Challenges() {
       difficulty: 'easy',
       duration: 7,
       rewardPoints: 100,
+      targetValue: undefined,
+      targetUnit: undefined,
       requirements: [],
       isActive: true,
       startDate: new Date(),
@@ -103,6 +133,7 @@ export default function Challenges() {
       participants: 0,
       completionRate: 0
     })
+    setSelectedTemplate('')
     setShowModal(true)
   }
 
@@ -330,6 +361,47 @@ export default function Challenges() {
                 </div>
               </div>
 
+            {/* Templates by category */}
+            <div>
+              <label className="block text-sm mb-1">Mẫu thử thách theo danh mục</label>
+              <div className="flex gap-2 items-center">
+                <select
+                  value={selectedTemplate}
+                  onChange={(e) => {
+                    const id = e.target.value
+                    setSelectedTemplate(id)
+                    const list = challengeTemplates[(formData.category as string) || 'running'] || []
+                    const tpl = list.find(t => t.id === id)
+                    if (tpl) {
+                      setFormData({
+                        ...formData,
+                        title: tpl.title || formData.title,
+                        description: tpl.description || formData.description,
+                        duration: tpl.duration ?? formData.duration,
+                        difficulty: (tpl.difficulty as any) || formData.difficulty,
+                        rewardPoints: tpl.rewardPoints ?? formData.rewardPoints,
+                        targetValue: tpl.targetValue ?? formData.targetValue,
+                        targetUnit: tpl.targetUnit ?? formData.targetUnit,
+                      })
+                    }
+                  }}
+                  className="flex-1 bg-white/5 rounded-lg px-3 py-2 outline-none"
+                >
+                  <option value="">-- Chọn mẫu nhanh --</option>
+                  {(challengeTemplates[(formData.category as string) || 'running'] || []).map(t => (
+                    <option key={t.id} value={t.id}>{t.title}</option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => setSelectedTemplate('')}
+                  className="px-3 py-2 rounded-lg bg-white/10 hover:bg-white/20"
+                >
+                  Xóa mẫu
+                </button>
+              </div>
+              <p className="text-xs text-white/40 mt-1">Chọn mẫu để tự động điền nhanh các trường.</p>
+            </div>
+
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm mb-1">Thời gian (ngày)</label>
@@ -350,6 +422,34 @@ export default function Challenges() {
                   />
                 </div>
               </div>
+
+            {/* Target section */}
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm mb-1">Mức mục tiêu</label>
+                <input
+                  type="number"
+                  value={formData.targetValue ?? ''}
+                  onChange={(e) => setFormData({ ...formData, targetValue: e.target.value === '' ? undefined : parseFloat(e.target.value) })}
+                  className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
+                  placeholder="vd: 5"
+                />
+              </div>
+              <div>
+                <label className="block text-sm mb-1">Đơn vị mục tiêu</label>
+                <select
+                  value={formData.targetUnit || ''}
+                  onChange={(e) => setFormData({ ...formData, targetUnit: e.target.value || undefined })}
+                  className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
+                >
+                  <option value="">-- Chọn đơn vị --</option>
+                  <option value="km">km</option>
+                  <option value="phút">phút</option>
+                  <option value="kcal">kcal</option>
+                  <option value="bài">bài</option>
+                </select>
+              </div>
+            </div>
 
               <div>
                 <label className="block text-sm mb-1 text-white/70">Yêu cầu (mỗi yêu cầu một dòng)</label>

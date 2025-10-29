@@ -12,32 +12,39 @@ import {
   DialogActions,
   Chip,
   useMediaQuery,
-  useTheme
+  useTheme,
+  Alert,
+  Snackbar
 } from '@mui/material'
-import { 
-  ArrowBackIosNew, 
-  Share, 
+import {
+  ArrowBackIosNew,
+  Share,
   History,
   PlayArrow,
   LocationOn,
   Speed,
   TrendingUp,
   LocalFireDepartment,
-  Save,
   Close
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
+import { MapView } from './MapView'
+import { runningService } from '../../services/runningService'
+import { LatLngTuple } from 'leaflet'
+import { MapContainer, TileLayer, Polyline } from 'react-leaflet'
+import { flushSync } from 'react-dom'
+import { auth } from '../../lib/firebase'
 
-// Mock data
-const MOCK_RUN_DATA = {
-  pace: '5:30',
-  time: '00:15:42',
-  distance: '2.8 km',
-  heartRate: '145 bpm',
-  cadence: '165 spm',
-  elevation: '+45m',
-  calories: '285 kcal'
+// Mock data - giờ sử dụng dữ liệu thực từ GPS và tính toán
+const INITIAL_RUN_DATA = {
+  pace: '--:--',
+  time: '00:00:00',
+  distance: '0.00 km',
+  heartRate: '-- bpm',
+  cadence: '-- spm',
+  elevation: '-- m',
+  calories: '-- kcal'
 }
 
 
@@ -50,25 +57,222 @@ export function RunActivity() {
   const [isRunning, setIsRunning] = useState(false)
   const [isPaused, setIsPaused] = useState(false)
   const [showSummary, setShowSummary] = useState(false)
-  const [runData, setRunData] = useState(MOCK_RUN_DATA)
+  const [runData, setRunData] = useState(INITIAL_RUN_DATA)
+  const [currentLocation, setCurrentLocation] = useState<LatLngTuple | null>(null)
+  const [currentDistance, setCurrentDistance] = useState(0)
+  const [route, setRoute] = useState<LatLngTuple[]>([])
+  
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  
+  const [snackbar, setSnackbar] = useState<{
+    open: boolean
+    message: string
+    severity: 'success' | 'error' | 'info' | 'warning'
+  }>({ open: false, message: '', severity: 'info' })
 
-  // Mock GPS connection
-  const [gpsConnected] = useState(false)
+  // Refs
+  const intervalRef = useRef<number | null>(null)
+  const startTimeRef = useRef<number | null>(null)
+  const lastAltitudeRef = useRef<number | null>(null)
 
   // Handle start/stop/pause
-  const handleStart = () => {
-    setIsRunning(true)
-    setIsPaused(false)
+  const handleStart = async () => {
+    try {
+      // Kiểm tra authentication trước
+      const user = auth.currentUser
+      if (!user) {
+        setSnackbar({
+          open: true,
+          message: 'Vui lòng đăng nhập trước khi bắt đầu chạy bộ.',
+          severity: 'warning'
+        })
+        return
+      }
+
+      console.log('Starting run for user:', user.uid)
+
+      // Kiểm tra hỗ trợ Geolocation API
+      if (!navigator.geolocation) {
+        setSnackbar({
+          open: true,
+          message: 'Trình duyệt không hỗ trợ GPS. Vui lòng sử dụng thiết bị khác.',
+          severity: 'error'
+        })
+        return
+      }
+
+      // Nếu chưa có vị trí, thử lấy vị trí hiện tại trước
+      if (!currentLocation) {
+        setSnackbar({
+          open: true,
+          message: 'Đang định vị GPS... Vui lòng đợi một chút.',
+          severity: 'info'
+        })
+
+        // Thử lấy vị trí hiện tại
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            const { latitude, longitude } = position.coords
+            const newLocation: LatLngTuple = [latitude, longitude]
+            setCurrentLocation(newLocation)
+
+            // Sau khi có vị trí, bắt đầu chạy
+            startRunningWithLocation(newLocation)
+          },
+          (error) => {
+            console.error('Error getting current position:', error)
+            let errorMessage = 'Không thể định vị GPS. '
+
+            switch (error.code) {
+              case error.PERMISSION_DENIED:
+                errorMessage += 'Vui lòng cấp quyền truy cập vị trí cho ứng dụng.'
+                break
+              case error.POSITION_UNAVAILABLE:
+                errorMessage += 'Vị trí không khả dụng. Vui lòng thử lại ngoài trời.'
+                break
+              case error.TIMEOUT:
+                errorMessage += 'Định vị GPS quá thời gian. Vui lòng thử lại.'
+                break
+              default:
+                errorMessage += 'Lỗi không xác định. Vui lòng thử lại.'
+            }
+
+            setSnackbar({
+              open: true,
+              message: errorMessage,
+              severity: 'error'
+            })
+          },
+          {
+            enableHighAccuracy: true,
+            timeout: 15000,
+            maximumAge: 30000
+          }
+        )
+        return
+      }
+
+      // Nếu đã có vị trí, bắt đầu chạy luôn
+      startRunningWithLocation(currentLocation)
+    } catch (error) {
+      console.error('Error starting run:', error)
+      setSnackbar({
+        open: true,
+        message: 'Không thể bắt đầu buổi chạy. Vui lòng thử lại.',
+        severity: 'error'
+      })
+    }
+  }
+
+  const startRunningWithLocation = async (location: LatLngTuple) => {
+    try {
+      // Sử dụng flushSync để đồng bộ hóa các setState calls
+      flushSync(() => {
+        setIsRunning(true)
+        setIsPaused(false)
+        const now = Date.now()
+        startTimeRef.current = now
+      })
+
+      // Khởi tạo session trong Firebase
+      const newSessionId = await runningService.startSession(location)
+      setSessionId(newSessionId)
+
+      // Bắt đầu đếm thời gian
+      startTimer()
+
+      setSnackbar({
+        open: true,
+        message: 'Bắt đầu chạy bộ! Chúc bạn có buổi chạy tuyệt vời! 🏃‍♂️',
+        severity: 'success'
+      })
+    } catch (error) {
+      console.error('Error starting run with location:', error)
+      setSnackbar({
+        open: true,
+        message: 'Không thể bắt đầu buổi chạy. Vui lòng thử lại.',
+        severity: 'error'
+      })
+    }
   }
 
   const handlePause = () => {
     setIsPaused(!isPaused)
+    if (isPaused) {
+      startTimer() // Tiếp tục đếm thời gian
+    } else {
+      stopTimer() // Tạm dừng đếm thời gian
+    }
   }
 
-  const handleStop = () => {
+  const handleStop = async () => {
+    try {
     setIsRunning(false)
     setIsPaused(false)
+      stopTimer()
+      // Lưu luôn session vào Firestore khi kết thúc
+      if (sessionId) {
+        const endLoc: [number, number] | null = currentLocation
+          ? [currentLocation[0], currentLocation[1]]
+          : route.length > 0
+            ? [route[route.length - 1][0], route[route.length - 1][1]]
+            : null
+        const routePoints = route.map(([lat, lng]) => ({ lat, lng }))
+        try {
+          await runningService.completeSession(sessionId, endLoc ?? [10.762622, 106.660172], {
+            distance: currentDistance,
+            route: routePoints,
+            calories: Math.round(currentDistance * 60),
+          })
+          // Sau khi lưu, fetch lại từ Firestore để hiển thị tóm tắt chính xác
+          const saved = await runningService.getSession(sessionId)
+          setRunData(prev => ({
+            ...prev,
+            time: saved.duration ? formatTime(saved.duration * 1000) : prev.time,
+            distance: `${(saved.distance || 0).toFixed(2)} km`,
+            calories: saved.calories ? `${saved.calories} kcal` : prev.calories,
+          }))
+          if (Array.isArray(saved.route)) {
+            const savedRoute: [number, number][] = saved.route.map(p => [p.lat, p.lng])
+            setRoute(savedRoute)
+          }
+          // Đã lưu xong
+        } finally {
+        }
+      }
+
+      setShowSummary(true)
+    } catch (error) {
+      console.error('Error stopping run:', error)
+      setSnackbar({
+        open: true,
+        message: 'Không thể lưu buổi chạy. Vui lòng thử lại.',
+        severity: 'error'
+      })
     setShowSummary(true)
+    }
+  }
+
+  // Timer functions
+  const startTimer = () => {
+    if (intervalRef.current !== null) return
+    intervalRef.current = setInterval(() => {
+      const startedAt = startTimeRef.current
+      if (startedAt) {
+        const elapsed = Date.now() - startedAt
+        setRunData(prev => ({
+          ...prev,
+          time: formatTime(elapsed)
+        }))
+      }
+    }, 1000)
+  }
+
+  const stopTimer = () => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current)
+      intervalRef.current = null
+    }
   }
 
   // Scroll to top when component mounts
@@ -76,20 +280,101 @@ export function RunActivity() {
     window.scrollTo(0, 0)
   }, [])
 
-  // Mock live data updates
+  // Cleanup on unmount
   useEffect(() => {
-    if (isRunning && !isPaused) {
-      const interval = setInterval(() => {
+    return () => {
+      stopTimer()
+    }
+  }, [])
+
+  // Handle location updates from MapView
+  const handleLocationUpdate = useCallback((location: GeolocationPosition) => {
+    const { latitude, longitude, speed, altitude } = location.coords
+    const newLocation: LatLngTuple = [latitude, longitude]
+
+    setCurrentLocation(newLocation)
+
+    // Tính toán pace dựa trên tốc độ hiện tại (nếu có)
+    if (speed && speed > 0) {
+      const paceMinutes = (1000 / speed) / 60 // Convert m/s to min/km
         setRunData(prev => ({
           ...prev,
-          time: formatTime(Date.now() - Date.now() + 15 * 60 * 1000), // Mock time increment
-          distance: `${(2.8 + Math.random() * 0.1).toFixed(1)} km`,
-          heartRate: `${145 + Math.floor(Math.random() * 10)} bpm`
-        }))
-      }, 2000)
-      return () => clearInterval(interval)
+        pace: formatPace(paceMinutes)
+      }))
+
+      // Ước tính cadence từ tốc độ (m/s) và bước chân ~0.78m
+      const assumedStepLengthMeters = 0.78
+      const cadenceSpm = Math.round((speed / assumedStepLengthMeters) * 60)
+      setRunData(prev => ({
+        ...prev,
+        cadence: `${cadenceSpm} spm`
+      }))
     }
-  }, [isRunning, isPaused])
+
+    // Cập nhật độ cao nếu có từ GPS
+    if (typeof altitude === 'number') {
+      const roundedAlt = Math.round(altitude)
+      // Tính tổng độ cao tăng (đơn giản)
+      if (lastAltitudeRef.current !== null) {
+        const delta = roundedAlt - lastAltitudeRef.current
+        if (delta > 0) {
+          // hiển thị độ cao hiện tại (m) – có thể đổi sang gain nếu cần
+          setRunData(prev => ({ ...prev, elevation: `${roundedAlt} m` }))
+        } else {
+          setRunData(prev => ({ ...prev, elevation: `${roundedAlt} m` }))
+        }
+      } else {
+        setRunData(prev => ({ ...prev, elevation: `${roundedAlt} m` }))
+      }
+      lastAltitudeRef.current = roundedAlt
+    }
+  }, [])
+
+  // Format pace from minutes per km to MM:SS/km
+  const formatPace = (paceMinutes: number): string => {
+    if (!paceMinutes || paceMinutes <= 0) return '--:--'
+
+    const minutes = Math.floor(paceMinutes)
+    const seconds = Math.floor((paceMinutes - minutes) * 60)
+
+    return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`
+  }
+
+  // Handle distance updates from MapView
+  const handleDistanceUpdate = useCallback((distance: number) => {
+    setCurrentDistance(distance)
+    setRunData(prev => ({
+      ...prev,
+      distance: `${distance.toFixed(2)} km`
+    }))
+  }, [])
+
+  // Handle route updates from MapView
+  const handleRouteUpdate = useCallback((newRoute: LatLngTuple[]) => {
+    setRoute(newRoute)
+  }, [])
+
+  // Calculate calories based on distance and estimated MET value for running
+  useEffect(() => {
+    if (currentDistance > 0) {
+      const estimatedCalories = Math.round(currentDistance * 60) // Rough estimate: 60 cal per km
+      setRunData(prev => ({
+        ...prev,
+        calories: `${estimatedCalories} kcal`
+      }))
+    }
+  }, [currentDistance])
+
+  // Reset data when starting new run (đừng reset khi đang hiển thị tóm tắt)
+  useEffect(() => {
+    if (!isRunning && !isPaused && !showSummary) {
+      setRunData(INITIAL_RUN_DATA)
+      setCurrentDistance(0)
+      setRoute([])
+      startTimeRef.current = null
+      setSessionId(null)
+    }
+  }, [isRunning, isPaused, showSummary])
 
   const formatTime = (ms: number) => {
     const seconds = Math.floor(ms / 1000)
@@ -405,16 +690,15 @@ export function RunActivity() {
           </Stack>
         </Paper>
 
-        {/* GPS Tracking Card */}
+        {/* MapView Component - chiếm toàn bộ không gian */}
         <Paper 
           elevation={0}
           sx={{ 
-            height: isMobile ? '35vh' : '280px', 
+            height: isMobile ? '45vh' : '380px',
             borderRadius: '28px', 
             mb: 3, 
             position: 'relative',
             overflow: 'hidden',
-            cursor: 'pointer',
             background: 'rgba(13, 15, 20, 0.6)',
             backdropFilter: 'blur(30px)',
             border: '1px solid rgba(0, 255, 178, 0.2)',
@@ -424,183 +708,149 @@ export function RunActivity() {
               boxShadow: '0 8px 32px rgba(0, 255, 178, 0.15)'
             }
           }}
-          onClick={() => {/* TODO: Implement fullscreen map */}}
         >
-          <Stack 
-            alignItems="center" 
-            justifyContent="center" 
-            sx={{ height: '100%', position: 'relative' }}
+          <MapView
+            isRunning={isRunning}
+            onLocationUpdate={handleLocationUpdate}
+            onDistanceUpdate={handleDistanceUpdate}
+            onRouteUpdate={handleRouteUpdate}
+          />
+
+          {/* Firebase Test Button - moved to top left */}
+          <IconButton
+            sx={{
+              position: 'absolute',
+              top: 8,
+              left: 8,
+              background: 'rgba(13, 15, 20, 0.8)',
+              backdropFilter: 'blur(20px)',
+              border: '1px solid rgba(255, 85, 85, 0.5)',
+              color: '#FF5555',
+              width: 32,
+              height: 32,
+              '&:hover': {
+                background: 'rgba(255, 85, 85, 0.1)',
+                boxShadow: '0 0 12px rgba(255, 85, 85, 0.3)'
+              },
+              zIndex: 1000
+            }}
+            size="small"
+            onClick={async () => {
+              try {
+                const user = auth.currentUser
+                if (!user) {
+                  setSnackbar({
+                    open: true,
+                    message: 'Vui lòng đăng nhập trước khi test Firebase.',
+                    severity: 'warning'
+                  })
+                  return
+                }
+
+                setSnackbar({
+                  open: true,
+                  message: 'Đang test Firebase permissions...',
+                  severity: 'info'
+                })
+
+                await runningService.startSession([10.762622, 106.660172])
+
+                setSnackbar({
+                  open: true,
+                  message: '✅ Firebase hoạt động bình thường! Bạn có thể bắt đầu chạy bộ.',
+                  severity: 'success'
+                })
+              } catch (error) {
+                console.error('Firebase test error:', error)
+                const errorMessage = error instanceof Error ? error.message : String(error)
+                setSnackbar({
+                  open: true,
+                  message: `❌ Firebase lỗi: ${errorMessage}. Kiểm tra console để xem chi tiết.`,
+                  severity: 'error'
+                })
+              }
+            }}
+            title="Test Firebase Connection"
           >
-            {gpsConnected ? (
-              <>
-                <Box sx={{
-                  position: 'relative',
+            <span style={{ fontSize: '16px', fontWeight: 'bold' }}>🔥</span>
+          </IconButton>
+
+          {/* Enhanced GPS Status - moved to top center */}
+          <Box
+                  sx={{
+              position: 'absolute',
+              top: 8,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              background: 'rgba(13, 15, 20, 0.8)',
+              backdropFilter: 'blur(10px)',
+              borderRadius: '8px',
+              px: 1.5,
+              py: 0.5,
+              border: '1px solid rgba(0, 255, 178, 0.3)',
+              zIndex: 1000,
                   display: 'flex',
                   alignItems: 'center',
-                  justifyContent: 'center'
-                }}>
-                  <LocationOn sx={{ 
-                    fontSize: 64, 
-                    color: '#00FFB2', 
-                    opacity: 0.8,
-                    filter: 'drop-shadow(0 0 20px rgba(0, 255, 178, 0.4))'
-                  }} />
-                  <Box sx={{
-                    position: 'absolute',
-                    width: 80,
-                    height: 80,
-                    border: '2px solid rgba(0, 255, 178, 0.3)',
-                    borderRadius: '50%',
-                    animation: 'pulse 2s ease-in-out infinite',
-                    '@keyframes pulse': {
-                      '0%': { transform: 'scale(1)', opacity: 0.7 },
-                      '50%': { transform: 'scale(1.2)', opacity: 0.3 },
-                      '100%': { transform: 'scale(1.4)', opacity: 0 }
-                    }
-                  }} />
-                </Box>
-                <Typography 
-                  variant="h6" 
-                  sx={{ 
-                    mt: 2,
-                    color: '#F0F0F0',
-                    fontFamily: 'Poppins, Inter, sans-serif',
-                    fontWeight: 600,
-                    textAlign: 'center'
-                  }}
-                >
-                  🗺️ Bản đồ GPS
-                </Typography>
-                <Typography 
-                  variant="body2" 
-                  sx={{ 
-                    mt: 1,
-                    color: 'rgba(240, 240, 240, 0.7)',
-                    fontFamily: 'Poppins, Inter, sans-serif',
-                    textAlign: 'center'
-                  }}
-                >
-                  Đã kết nối GPS - Sẵn sàng theo dõi lộ trình
-                </Typography>
-              </>
-            ) : (
-              <>
+              gap: 1
+            }}
+          >
                 <Box sx={{ 
-                  position: 'relative',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}>
-                  <LocationOn sx={{ 
-                    fontSize: 64, 
-                    color: '#00FFB2', 
-                    opacity: 0.6,
-                    animation: 'gpsSpin 2s linear infinite',
-                    '@keyframes gpsSpin': {
-                      '0%': { transform: 'rotate(0deg)' },
-                      '100%': { transform: 'rotate(360deg)' }
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              background: currentLocation ? '#00FF7F' : '#FFA94D',
+              animation: currentLocation ? 'gpsPulse 2s ease-in-out infinite' : 'gpsSearching 1s ease-in-out infinite',
+              '@keyframes gpsPulse': {
+                '0%, 100%': { opacity: 1, transform: 'scale(1)' },
+                '50%': { opacity: 0.6, transform: 'scale(1.2)' }
+              },
+              '@keyframes gpsSearching': {
+                '0%, 100%': { opacity: 0.4 },
+                '50%': { opacity: 1 }
                     }
                   }} />
-                  <Box sx={{
-                    position: 'absolute',
-                    width: 80,
-                    height: 80,
-                    border: '3px solid rgba(0, 255, 178, 0.2)',
-                    borderRadius: '50%',
-                    borderTop: '3px solid #00FFB2',
-                    animation: 'spin 1s linear infinite',
-                    '@keyframes spin': {
-                      '0%': { transform: 'rotate(0deg)' },
-                      '100%': { transform: 'rotate(360deg)' }
-                    }
-                  }} />
-                </Box>
-                <Typography 
-                  variant="h6" 
-                  sx={{ 
-                    mt: 2,
-                    color: '#F0F0F0',
-                    fontFamily: 'Poppins, Inter, sans-serif',
-                    fontWeight: 600,
-                    textAlign: 'center'
-                  }}
-                >
-                  📡 Đang kết nối GPS...
-                </Typography>
-                <Box sx={{ 
-                  width: '70%', 
-                  mt: 2,
-                  height: 4,
-                  borderRadius: '2px',
-                  background: 'rgba(0, 255, 178, 0.1)',
-                  overflow: 'hidden'
-                }}>
-                  <Box sx={{
-                    height: '100%',
-                    background: 'linear-gradient(90deg, #00FF7F, #00FFB2, #00FFC6)',
-                    borderRadius: '2px',
-                    animation: 'loadingBar 2s ease-in-out infinite',
-                    '@keyframes loadingBar': {
-                      '0%': { width: '0%', transform: 'translateX(-100%)' },
-                      '50%': { width: '70%', transform: 'translateX(0%)' },
-                      '100%': { width: '100%', transform: 'translateX(100%)' }
-                    }
-                  }} />
-                </Box>
-                <Typography 
-                  variant="body2" 
-                  sx={{ 
-                    mt: 1,
-                    color: 'rgba(240, 240, 240, 0.7)',
-                    fontFamily: 'Poppins, Inter, sans-serif',
-                    textAlign: 'center'
-                  }}
-                >
-                  Mất tín hiệu, đang thử lại...
-                </Typography>
-              </>
-            )}
-          </Stack>
-          
-          {/* Start/End Markers */}
-          {isRunning && (
-            <>
-              <Box sx={{ 
-                position: 'absolute', 
-                top: 20, 
-                left: 20, 
-                background: 'linear-gradient(135deg, #00FF7F, #00FFB2)',
-                color: 'white', 
-                borderRadius: '50%', 
-                p: 1,
-                boxShadow: '0 4px 16px rgba(0, 255, 127, 0.4)',
-                animation: 'markerPulse 2s ease-in-out infinite',
-                '@keyframes markerPulse': {
-                  '0%, 100%': { transform: 'scale(1)' },
-                  '50%': { transform: 'scale(1.1)' }
-                }
-              }}>
-                <LocationOn fontSize="small" />
-              </Box>
-              <Box sx={{ 
-                position: 'absolute', 
-                bottom: 20, 
-                right: 20, 
-                background: 'linear-gradient(135deg, #FF5555, #FF7777)',
-                color: 'white', 
-                borderRadius: '50%', 
-                p: 1,
-                boxShadow: '0 4px 16px rgba(255, 85, 85, 0.4)',
-                animation: 'markerPulse 2s ease-in-out infinite',
-                '@keyframes markerPulse': {
-                  '0%, 100%': { transform: 'scale(1)' },
-                  '50%': { transform: 'scale(1.1)' }
-                }
-              }}>
-                <LocationOn fontSize="small" />
-              </Box>
-            </>
-          )}
+            <Typography variant="caption" sx={{ color: '#F0F0F0', fontSize: '10px', fontWeight: 500 }}>
+              {currentLocation ? 'GPS hoạt động' : 'Đang kết nối GPS...'}
+            </Typography>
+          </Box>
+
+          {/* User Status Indicator */}
+          <Box
+            sx={{
+              position: 'absolute',
+              bottom: 8,
+              right: 8,
+              background: 'rgba(13, 15, 20, 0.8)',
+              backdropFilter: 'blur(10px)',
+              borderRadius: '8px',
+              px: 1.5,
+              py: 0.5,
+              border: '1px solid rgba(0, 255, 178, 0.3)',
+              zIndex: 1000,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 1
+            }}
+          >
+            <Box sx={{
+              width: 6,
+              height: 6,
+              borderRadius: '50%',
+              background: auth.currentUser ? '#00FF7F' : '#FFA94D',
+              animation: auth.currentUser ? 'authPulse 2s ease-in-out infinite' : 'authSearching 1s ease-in-out infinite',
+              '@keyframes authPulse': {
+                '0%, 100%': { opacity: 1, transform: 'scale(1)' },
+                '50%': { opacity: 0.6, transform: 'scale(1.2)' }
+              },
+              '@keyframes authSearching': {
+                '0%, 100%': { opacity: 0.4 },
+                '50%': { opacity: 1 }
+              }
+            }} />
+            <Typography variant="caption" sx={{ color: '#F0F0F0', fontSize: '10px', fontWeight: 500 }}>
+              {auth.currentUser ? `👤 ${auth.currentUser.email?.split('@')[0] || 'User'}` : 'Chưa đăng nhập'}
+            </Typography>
+          </Box>
         </Paper>
 
         {/* Center Control Button */}
@@ -967,7 +1217,7 @@ export function RunActivity() {
                     textShadow: '0 0 15px rgba(0, 255, 198, 0.4)'
                   }}
                 >
-                  {runData.distance}
+                  {currentDistance > 0 ? `${currentDistance.toFixed(2)} km` : runData.distance}
                 </Typography>
               </Stack>
             </Stack>
@@ -1007,7 +1257,7 @@ export function RunActivity() {
                     mb: 1
                   }}
                 >
-                  ❤️ Nhịp tim
+                  🔥 Calo
                 </Typography>
                 <Typography 
                   variant="h5" 
@@ -1018,7 +1268,7 @@ export function RunActivity() {
                     textShadow: '0 0 15px rgba(255, 85, 85, 0.4)'
                   }}
                 >
-                  {runData.heartRate}
+                  {runData.calories}
                 </Typography>
               </Stack>
             </Stack>
@@ -1079,7 +1329,7 @@ export function RunActivity() {
               </Stack>
             </Paper>
             
-            {/* Map placeholder */}
+            {/* Route Map */}
             <Paper 
               elevation={0}
               sx={{ 
@@ -1088,9 +1338,42 @@ export function RunActivity() {
                 background: 'rgba(13, 15, 20, 0.6)',
                 backdropFilter: 'blur(20px)',
                 border: '1px solid rgba(0, 255, 178, 0.2)',
-                textAlign: 'center' 
+                textAlign: 'center',
+                minHeight: '200px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
               }}
             >
+              {route.length > 0 ? (
+                <Box sx={{ width: '100%', height: '150px' }}>
+                  <MapContainer
+                    center={route[0] || [10.762622, 106.660172]}
+                    zoom={15}
+                    style={{ height: '100%', width: '100%', borderRadius: '12px' }}
+                    zoomControl={false}
+                    scrollWheelZoom={false}
+                    doubleClickZoom={false}
+                    dragging={false}
+                  >
+                    <TileLayer
+                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+                    />
+                    {route.length >= 1 && (
+                      <Polyline
+                        positions={route}
+                        pathOptions={{
+                          color: "#00FFB2",
+                          weight: 3,
+                          opacity: 0.8
+                        }}
+                      />
+                    )}
+                  </MapContainer>
+                </Box>
+              ) : (
+                <>
               <LocationOn sx={{ 
                 fontSize: 48, 
                 color: '#00FFB2', 
@@ -1106,36 +1389,27 @@ export function RunActivity() {
                   fontWeight: 500
                 }}
               >
-                🗺️ Bản đồ tuyến đường
+                    🗺️ Tuyến đường chạy bộ
               </Typography>
+                  <Typography
+                    variant="body2"
+                    sx={{
+                      color: 'rgba(240, 240, 240, 0.5)',
+                      fontFamily: 'Poppins, Inter, sans-serif',
+                      mt: 1
+                    }}
+                  >
+                    {route.length > 0 ? `${route.length} điểm được ghi lại` : 'Không có dữ liệu tuyến đường'}
+                  </Typography>
+                </>
+              )}
             </Paper>
           </Stack>
         </DialogContent>
         <DialogActions sx={{ p: 3, gap: 2 }}>
           <Button 
+            variant="contained"
             onClick={() => setShowSummary(false)}
-            sx={{
-              py: 1.5,
-              px: 3,
-              borderRadius: '16px',
-              background: 'rgba(240, 240, 240, 0.1)',
-              color: '#F0F0F0',
-              fontWeight: 600,
-              fontSize: '14px',
-              textTransform: 'none',
-              fontFamily: 'Poppins, Inter, sans-serif',
-              border: '1px solid rgba(240, 240, 240, 0.2)',
-              '&:hover': {
-                background: 'rgba(240, 240, 240, 0.15)',
-                border: '1px solid rgba(240, 240, 240, 0.3)'
-              }
-            }}
-          >
-            Hủy
-          </Button>
-          <Button 
-            variant="contained" 
-            startIcon={<Save />}
             sx={{
               py: 1.5,
               px: 3,
@@ -1154,10 +1428,42 @@ export function RunActivity() {
               transition: 'all 0.3s ease'
             }}
           >
-            Lưu
+            Đồng ý
           </Button>
         </DialogActions>
       </Dialog>
+
+      {/* Snackbar for notifications */}
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={4000}
+        onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}
+          severity={snackbar.severity}
+          variant="filled"
+          sx={{
+            background: snackbar.severity === 'success'
+              ? 'linear-gradient(135deg, #00FF7F, #00DFA2)'
+              : snackbar.severity === 'error'
+                ? 'linear-gradient(135deg, #FF5555, #FF7777)'
+                : snackbar.severity === 'warning'
+                  ? 'linear-gradient(135deg, #FFA94D, #FFB366)'
+                  : 'linear-gradient(135deg, #00BFFF, #0099CC)',
+            color: 'white',
+            fontWeight: 600,
+            borderRadius: '12px',
+            boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)',
+            '& .MuiAlert-icon': {
+              color: 'white'
+            }
+          }}
+        >
+          {snackbar.message}
+        </Alert>
+      </Snackbar>
     </Box>
   )
 }

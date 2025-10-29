@@ -31,89 +31,24 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-
-// Mock data
-const MOCK_MEDITATIONS = [
-  {
-    id: 1,
-    title: 'Thiền cơ bản cho người mới',
-    duration: '10 phút',
-    level: 'Cơ bản',
-    rating: 4.8,
-    reviews: 1250,
-    description: 'Bài thiền nhập môn giúp bạn làm quen với thiền định, thư giãn tâm trí và cơ thể.',
-    tags: ['Giảm stress', 'Tập trung', 'Người mới'],
-    thumbnail: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=300&h=200&fit=crop',
-    category: 'Cơ bản',
-    instructor: 'Thầy Minh',
-    audioUrl: '/meditation-1.mp3'
-  },
-  {
-    id: 2,
-    title: 'Thiền ngủ sâu',
-    duration: '20 phút',
-    level: 'Trung bình',
-    rating: 4.9,
-    reviews: 2100,
-    description: 'Giúp bạn thư giãn hoàn toàn và có giấc ngủ sâu, ngon giấc.',
-    tags: ['Ngủ ngon', 'Thư giãn', 'Giảm lo âu'],
-    thumbnail: 'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?w=300&h=200&fit=crop',
-    category: 'Ngủ',
-    instructor: 'Cô Lan',
-    audioUrl: '/meditation-2.mp3'
-  },
-  {
-    id: 3,
-    title: 'Thiền năng lượng buổi sáng',
-    duration: '15 phút',
-    level: 'Cơ bản',
-    rating: 4.7,
-    reviews: 980,
-    description: 'Khởi động ngày mới với năng lượng tích cực và tinh thần minh mẫn.',
-    tags: ['Năng lượng', 'Buổi sáng', 'Tích cực'],
-    thumbnail: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=300&h=200&fit=crop',
-    category: 'Năng lượng',
-    instructor: 'Thầy Hùng',
-    audioUrl: '/meditation-3.mp3'
-  },
-  {
-    id: 4,
-    title: 'Thiền giảm lo âu',
-    duration: '25 phút',
-    level: 'Nâng cao',
-    rating: 4.9,
-    reviews: 3200,
-    description: 'Kỹ thuật thiền chuyên sâu giúp giảm lo âu, căng thẳng và tìm lại sự bình yên.',
-    tags: ['Giảm lo âu', 'Bình yên', 'Chuyên sâu'],
-    thumbnail: 'https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?w=300&h=200&fit=crop',
-    category: 'Tâm lý',
-    instructor: 'Cô Mai',
-    audioUrl: '/meditation-4.mp3'
-  },
-  {
-    id: 5,
-    title: 'Thiền chánh niệm',
-    duration: '30 phút',
-    level: 'Trung bình',
-    rating: 4.8,
-    reviews: 1800,
-    description: 'Thực hành chánh niệm để sống trong hiện tại và tăng cường nhận thức.',
-    tags: ['Chánh niệm', 'Hiện tại', 'Nhận thức'],
-    thumbnail: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=300&h=200&fit=crop',
-    category: 'Chánh niệm',
-    instructor: 'Thầy Đức',
-    audioUrl: '/meditation-5.mp3'
-  }
-]
+import { useMeditationSessions, useAuth, useMeditations, useActivityLogs, useUserChallenges } from '../../hooks/useFirebase'
+import firebaseService from '../../services/firebaseService'
 
 
 export function Meditation() {
   const navigate = useNavigate()
+  const { isAuthenticated } = useAuth()
+  const { addSession } = useMeditationSessions()
+  const { items, loading } = useMeditations()
+  const { addActivityLog } = useActivityLogs(50)
+  const { updateProgress, userChallenges } = useUserChallenges()
   
   // State management
   const [searchTerm, setSearchTerm] = useState('')
   const [showDetail, setShowDetail] = useState(false)
   const [selectedMeditation, setSelectedMeditation] = useState<any>(null)
+  const [isPlaying, setIsPlaying] = useState(false)
+  
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -125,10 +60,66 @@ export function Meditation() {
     setShowDetail(true)
   }
 
+  // Handle starting meditation session
+  const handleStartMeditation = async (meditation: any) => {
+    if (!isAuthenticated) {
+      alert('Vui lòng đăng nhập để bắt đầu thiền!')
+      return
+    }
+
+    try {
+      setIsPlaying(true)
+      // Add meditation session to Firebase
+      await addSession({
+        meditationId: String(meditation.id),
+        title: String(meditation.title || 'Bài thiền'),
+        duration: typeof meditation.duration === 'number' ? meditation.duration : parseInt(String(meditation.duration || '0')), 
+        completedDuration: 0,
+        rating: null as any,
+        notes: '',
+        date: new Date() as any
+      })
+      await addActivityLog({
+        type: 'meditation',
+        title: String(meditation.title || 'Bài thiền'),
+        date: new Date() as any,
+        duration: typeof meditation.duration === 'number' ? meditation.duration : parseInt(String(meditation.duration || '0')),
+        calories: 0,
+        notes: ''
+      })
+      // Update meditation challenges progress heuristically by duration
+      try {
+        const challenges = await firebaseService.getChallenges()
+        const active = challenges.filter(c => c.isActive && c.type === 'meditation')
+        for (const ch of active) {
+          const uc = userChallenges.find(uc => uc.challengeId === ch.id)
+          if (!uc) continue
+          const inc = typeof meditation.duration === 'number' ? meditation.duration : parseInt(String(meditation.duration || '0'))
+          const current = Math.min((uc.currentValue || 0) + inc, ch.targetValue)
+          const progress = Math.min(Math.round((current / ch.targetValue) * 100), 100)
+          await updateProgress(uc.id!, progress, current)
+        }
+      } catch {}
+      
+      // Simulate meditation session
+      setTimeout(() => {
+        setIsPlaying(false)
+        alert(`Hoàn thành bài thiền: ${meditation.title}`)
+      }, 2000) // Simulate 2 seconds for demo
+      
+    } catch (error) {
+      console.error('Error starting meditation:', error)
+      setIsPlaying(false)
+      alert('Có lỗi xảy ra khi bắt đầu thiền!')
+    }
+  }
+
   // Filter meditations
-  const filteredMeditations = MOCK_MEDITATIONS.filter(meditation => {
-    const matchesSearch = meditation.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         meditation.description.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredMeditations = (loading ? [] : items).filter((meditation: any) => {
+    const title = String(meditation?.title || '')
+    const desc = String(meditation?.description || '')
+    const q = searchTerm.toLowerCase()
+    const matchesSearch = title.toLowerCase().includes(q) || desc.toLowerCase().includes(q)
     
     return matchesSearch
   })
@@ -374,9 +365,18 @@ export function Meditation() {
           transition={{ duration: 0.5, delay: 0.2 }}
         >
           <Stack spacing={3}>
-            {filteredMeditations.map((meditation, index) => (
+            {filteredMeditations.map((meditation: any, index) => {
+              const title = String(meditation?.title || meditation?.name || 'Bài thiền')
+              const durationLabel = typeof meditation?.duration === 'number' ? `${meditation.duration} phút` : (meditation?.duration || '15 phút')
+              const level = String(meditation?.level || 'Cơ bản')
+              const rating = meditation?.rating || 4.8
+              const tags: string[] = Array.isArray(meditation?.tags) ? meditation.tags : []
+              const thumbnail = meditation?.thumbnail || meditation?.imageUrl || ''
+              const category = meditation?.category || ''
+              const instructor = meditation?.instructor || ''
+              return (
               <motion.div
-                key={meditation.id}
+                key={meditation.id || index}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.3, delay: index * 0.1 }}
@@ -403,7 +403,7 @@ export function Meditation() {
                       transform: 'translateY(-4px)'
                     }
                   }}
-                  onClick={() => handleMeditationSelect(meditation)}
+                  onClick={() => handleMeditationSelect({ ...meditation, title, duration: durationLabel, level, rating, tags, thumbnail, category, instructor })}
                 >
                   {/* Thumbnail - Full width with overlay */}
                   <Box sx={{ 
@@ -418,16 +418,20 @@ export function Meditation() {
                       transition={{ duration: 0.3 }}
                       style={{ width: '100%', height: '100%' }}
                     >
-                      <Box
-                        component="img"
-                        src={meditation.thumbnail}
-                        alt={meditation.title}
-                        sx={{
-                          width: '100%',
-                          height: '100%',
-                          objectFit: 'cover'
-                        }}
-                      />
+                      {thumbnail ? (
+                        <Box
+                          component="img"
+                          src={thumbnail}
+                          alt={title}
+                          sx={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover'
+                          }}
+                        />
+                      ) : (
+                        <Box sx={{ width: '100%', height: '100%', background: 'linear-gradient(135deg, rgba(0,255,198,0.08), rgba(0,0,0,0.2))' }} />
+                      )}
                     </motion.div>
                     {/* Gradient Overlay */}
                     <Box
@@ -466,7 +470,7 @@ export function Meditation() {
                         }}
                       >
                         <Timer sx={{ fontSize: 14, mr: 0.5, color: '#00FFC6' }} />
-                        {meditation.duration}
+                        {durationLabel}
                       </Typography>
                     </Box>
                   </Box>
@@ -495,17 +499,17 @@ export function Meditation() {
                           WebkitBoxOrient: 'vertical'
                         }}
                       >
-                        {meditation.title}
+                        {title}
                       </Typography>
 
                       <Stack direction="row" alignItems="center" spacing={2}>
                         <Chip
-                          label={meditation.level}
+                          label={level}
                           size="small"
                           sx={{
-                            background: getLevelColor(meditation.level) === '#10b981' 
+                            background: getLevelColor(level) === '#10b981' 
                               ? 'linear-gradient(135deg, #00FFC6, #00B894)'
-                              : getLevelColor(meditation.level) === '#f59e0b'
+                              : getLevelColor(level) === '#f59e0b'
                               ? 'linear-gradient(135deg, #FFD85E, #FFA726)'
                               : 'linear-gradient(135deg, #FF6B6B, #FF5252)',
                             color: 'white',
@@ -526,14 +530,14 @@ export function Meditation() {
                               fontWeight: 600
                             }}
                           >
-                            {meditation.rating}
+                            {rating}
                           </Typography>
                         </Stack>
                       </Stack>
 
                       {/* Tags */}
                       <Stack direction="row" spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5, overflow: 'hidden' }}>
-                        {meditation.tags.slice(0, 3).map((tag: string, tagIndex: number) => (
+                        {tags.slice(0, 3).map((tag: string, tagIndex: number) => (
                           <Chip
                             key={tagIndex}
                             label={tag}
@@ -554,9 +558,9 @@ export function Meditation() {
                             }}
                           />
                         ))}
-                        {meditation.tags.length > 3 && (
+                        {tags.length > 3 && (
                           <Chip
-                            label={`+${meditation.tags.length - 3}`}
+                            label={`+${tags.length - 3}`}
                             size="small"
                             sx={{
                               background: 'rgba(42, 42, 42, 0.6)',
@@ -573,7 +577,7 @@ export function Meditation() {
                   </Stack>
                 </Paper>
               </motion.div>
-            ))}
+            )})}
           </Stack>
         </motion.div>
 
@@ -685,7 +689,7 @@ export function Meditation() {
                 </Typography>
 
                 <Stack direction="row" spacing={1} sx={{ flexWrap: 'wrap', gap: 1 }}>
-                  {selectedMeditation.tags.map((tag: string, index: number) => (
+                  {(selectedMeditation.tags || []).map((tag: string, index: number) => (
                     <Chip
                       key={index}
                       label={tag}
@@ -707,7 +711,7 @@ export function Meditation() {
                       Hướng dẫn bởi
                     </Typography>
                     <Typography variant="body2" fontWeight={600} sx={{ color: 'white' }}>
-                      {selectedMeditation.instructor}
+                      {selectedMeditation.instructor || 'Tác giả'}
                     </Typography>
                   </Stack>
                 </Stack>
@@ -738,8 +742,12 @@ export function Meditation() {
           <Button 
             variant="contained" 
             startIcon={<PlayArrow />}
+            onClick={() => handleStartMeditation(selectedMeditation)}
+            disabled={isPlaying}
             sx={{
-              background: 'linear-gradient(135deg, #00FF7F, #00DFA2)',
+              background: isPlaying 
+                ? 'linear-gradient(135deg, #6b7280, #4b5563)' 
+                : 'linear-gradient(135deg, #00FF7F, #00DFA2)',
               color: 'white',
               borderRadius: '25px',
               textTransform: 'none',
@@ -747,15 +755,21 @@ export function Meditation() {
               fontFamily: 'Inter, sans-serif',
               px: 3,
               py: 1.5,
-              boxShadow: '0 4px 20px rgba(0, 255, 127, 0.3)',
+              boxShadow: isPlaying 
+                ? '0 4px 20px rgba(107, 114, 128, 0.3)' 
+                : '0 4px 20px rgba(0, 255, 127, 0.3)',
               '&:hover': { 
-                background: 'linear-gradient(135deg, #00E66B, #00C88A)',
-                transform: 'translateY(-2px)',
-                boxShadow: '0 8px 30px rgba(0, 255, 127, 0.4)'
+                background: isPlaying 
+                  ? 'linear-gradient(135deg, #6b7280, #4b5563)' 
+                  : 'linear-gradient(135deg, #00E66B, #00C88A)',
+                transform: isPlaying ? 'none' : 'translateY(-2px)',
+                boxShadow: isPlaying 
+                  ? '0 4px 20px rgba(107, 114, 128, 0.3)' 
+                  : '0 8px 30px rgba(0, 255, 127, 0.4)'
               }
             }}
           >
-            Phát ngay
+            {isPlaying ? 'Đang thiền...' : 'Phát ngay'}
           </Button>
         </DialogActions>
       </Dialog>

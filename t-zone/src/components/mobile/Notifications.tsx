@@ -1,51 +1,12 @@
-import { useState, useRef } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Box, Typography, IconButton, Paper, Stack, Badge, ClickAwayListener } from '@mui/material'
 import { motion, AnimatePresence } from 'framer-motion'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import CheckIcon from '@mui/icons-material/Check'
 import VisibilityIcon from '@mui/icons-material/Visibility'
+import { useNotifications } from '../../hooks/useFirebase'
 
-// Mock data cho thông báo
-const MOCK_NOTIFICATIONS = [
-  {
-    id: '1',
-    type: 'challenge',
-    icon: '🏃‍♂️',
-    title: 'Hoàn thành thử thách',
-    description: 'Chúc mừng! Bạn đã hoàn thành thử thách "Chạy 5km mỗi ngày"',
-    time: '2 giờ trước',
-    isRead: false
-  },
-  {
-    id: '2',
-    type: 'workout',
-    icon: '💪',
-    title: 'Bài tập mới',
-    description: 'Có 3 bài tập mới được thêm vào chương trình của bạn',
-    time: '4 giờ trước',
-    isRead: false
-  },
-  {
-    id: '3',
-    type: 'progress',
-    icon: '🎯',
-    title: 'Mục tiêu calo',
-    description: 'Bạn đã đạt 80% mục tiêu calo hôm nay. Tiếp tục phấn đấu!',
-    time: '6 giờ trước',
-    isRead: true
-  },
-  {
-    id: '4',
-    type: 'health',
-    icon: '🔔',
-    title: 'Mẹo sức khỏe',
-    description: 'Uống đủ nước giúp tăng cường hiệu suất tập luyện',
-    time: '1 ngày trước',
-    isRead: true
-  }
-]
-
-interface NotificationItem {
+type UiNotification = {
   id: string
   type: string
   icon: string
@@ -57,30 +18,54 @@ interface NotificationItem {
 
 export function Notifications() {
   const [isOpen, setIsOpen] = useState(false)
-  const [notifications, setNotifications] = useState<NotificationItem[]>(MOCK_NOTIFICATIONS)
+  const { notifications: fbNotifications, loading, markAsRead } = useNotifications(20)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
-  const unreadCount = notifications.filter(n => !n.isRead).length
+  const uiNotifications: UiNotification[] = useMemo(() => {
+    const iconForType = (type?: string) => {
+      switch ((type || '').toLowerCase()) {
+        case 'challenge': return '🏆'
+        case 'workout': return '💪'
+        case 'running': return '🏃'
+        case 'meditation': return '🧘'
+        case 'nutrition': return '🥗'
+        case 'progress': return '🎯'
+        case 'health': return '🔔'
+        default: return '🔔'
+      }
+    }
+    const timeAgo = (d?: Date) => {
+      if (!d) return ''
+      const diff = Math.floor((Date.now() - d.getTime()) / 1000)
+      if (diff < 60) return `${diff}s trước`
+      const m = Math.floor(diff / 60)
+      if (m < 60) return `${m} phút trước`
+      const h = Math.floor(m / 60)
+      if (h < 24) return `${h} giờ trước`
+      const day = Math.floor(h / 24)
+      return `${day} ngày trước`
+    }
+    return (fbNotifications || []).map((n: any) => ({
+      id: n.id,
+      type: n.type || 'general',
+      icon: iconForType(n.type),
+      title: n.title || 'Thông báo',
+      description: n.message || n.description || '',
+      time: timeAgo(n.createdAt),
+      isRead: !!n.read || !!n.isRead
+    }))
+  }, [fbNotifications])
 
-  const markAsRead = (id: string) => {
-    setNotifications(prev => 
-      prev.map(notification => 
-        notification.id === id 
-          ? { ...notification, isRead: true }
-          : notification
-      )
-    )
+  const unreadCount = uiNotifications.filter(n => !n.isRead).length
+
+  const markAllAsRead = async () => {
+    const unread = (fbNotifications || []).filter((n: any) => !n.read && !n.isRead)
+    await Promise.all(unread.map((n: any) => markAsRead(n.id)))
   }
 
-  const markAllAsRead = () => {
-    setNotifications(prev => 
-      prev.map(notification => ({ ...notification, isRead: true }))
-    )
-  }
-
-  const handleNotificationClick = (notification: NotificationItem) => {
+  const handleNotificationClick = async (notification: UiNotification) => {
     if (!notification.isRead) {
-      markAsRead(notification.id)
+      await markAsRead(notification.id)
     }
     // Có thể thêm logic mở chi tiết thông báo ở đây
     setIsOpen(false)
@@ -207,7 +192,11 @@ export function Notifications() {
 
                 {/* Notifications List */}
                 <Box sx={{ maxHeight: 300, overflowY: 'auto' }}>
-                  {notifications.length === 0 ? (
+                  {loading ? (
+                    <Box sx={{ p: 4, textAlign: 'center', color: '#888' }}>
+                      <Typography variant="body2">Đang tải...</Typography>
+                    </Box>
+                  ) : uiNotifications.length === 0 ? (
                     <Box
                       sx={{
                         p: 4,
@@ -222,14 +211,14 @@ export function Notifications() {
                     </Box>
                   ) : (
                     <Stack spacing={0}>
-                      {notifications.map((notification, index) => (
+                      {uiNotifications.map((notification, index) => (
                         <Box
                           key={notification.id}
                           onClick={() => handleNotificationClick(notification)}
                           sx={{
                             p: 2,
                             cursor: 'pointer',
-                            borderBottom: index < notifications.length - 1 ? '1px solid #2d2d2d' : 'none',
+                            borderBottom: index < uiNotifications.length - 1 ? '1px solid #2d2d2d' : 'none',
                             backgroundColor: notification.isRead ? 'transparent' : 'rgba(34, 197, 94, 0.1)',
                             transition: 'all 0.2s ease',
                             position: 'relative',
@@ -324,7 +313,7 @@ export function Notifications() {
                 </Box>
 
                 {/* Footer */}
-                {notifications.length > 0 && (
+                {uiNotifications.length > 0 && (
                   <Box
                     sx={{
                       p: 2,

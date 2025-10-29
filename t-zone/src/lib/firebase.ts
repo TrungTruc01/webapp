@@ -1,6 +1,6 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app'
 import { getAuth, type Auth } from 'firebase/auth'
-import { getFirestore, type Firestore } from 'firebase/firestore'
+import { getFirestore, type Firestore, initializeFirestore, memoryLocalCache } from 'firebase/firestore'
 import { getAnalytics, type Analytics, isSupported } from 'firebase/analytics'
 
 let app: FirebaseApp
@@ -27,11 +27,20 @@ export function getFirebase() {
     // Set auth language for SMS/Email flows
     auth.languageCode = 'vi'
     // Optional test mode (ONLY if explicitly enabled)
-    const testPhoneFlag = (import.meta?.env?.VITE_FIREBASE_TEST_PHONE || '').toString().toLowerCase()
+    const testPhoneFlag = (typeof window !== 'undefined' && (window as any).import?.meta?.env?.VITE_FIREBASE_TEST_PHONE || '').toString().toLowerCase()
     if (testPhoneFlag === 'true') {
       try { (auth as any).settings.appVerificationDisabledForTesting = true } catch {}
     }
-    db = getFirestore(app)
+    // Use in-memory cache in dev to avoid IndexedDB/watch internal assertions
+    try {
+      db = initializeFirestore(app, {
+        localCache: memoryLocalCache(),
+        // Auto-detect long polling to avoid WebChannel issues on localhost/proxies
+        experimentalAutoDetectLongPolling: true,
+      }) as unknown as Firestore
+    } catch {
+      db = getFirestore(app)
+    }
     // Analytics only works on web with supported environment (https, not SSR)
     void isSupported().then((ok) => {
       if (ok) analytics = getAnalytics(app)

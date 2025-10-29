@@ -30,7 +30,7 @@ export default function Reports() {
       
       // Try backend API first
       try {
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/reports-stats')
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/reports-stats')
         if (response.ok) {
           const data = await response.json()
           setStats({

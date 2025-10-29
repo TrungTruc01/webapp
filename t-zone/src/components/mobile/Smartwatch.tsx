@@ -115,7 +115,7 @@ export function Smartwatch() {
         const currentUser = localStorage.getItem('currentUser') || 'test_user_data'
         
         // Fetch smartwatch data
-        const smartwatchResponse = await fetch(`http://localhost:3000/api/smartwatch/${currentUser}`)
+        const smartwatchResponse = await fetch(`http://localhost:5175/api/smartwatch/${currentUser}`)
         if (smartwatchResponse.ok) {
           const smartwatchData = await smartwatchResponse.json()
           setDevices(smartwatchData.devices || [])

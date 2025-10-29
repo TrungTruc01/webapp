@@ -1,0 +1,318 @@
+import { useEffect, useState } from 'react'
+import { Box, IconButton, InputBase, CircularProgress, Typography } from '@mui/material'
+import SendIcon from '@mui/icons-material/Send'
+import MicNoneIcon from '@mui/icons-material/MicNone'
+import { sendAIMessage, type AIMessage } from '../../services/aiChat'
+import { useUserData } from '../../services/userData'
+import { getFirebase } from '../../lib/firebase'
+import { doc, getDoc, setDoc, deleteDoc, collection, getDocs, query, where } from 'firebase/firestore'
+import { onAuthStateChanged, signInAnonymously } from 'firebase/auth'
+
+type AIChatProps = {
+  onAIReply?: (text: string) => void
+}
+
+export default function AIChat({ onAIReply }: AIChatProps) {
+  const { auth, db } = getFirebase()
+  const { data: userData, username } = useUserData()
+  const [messages, setMessages] = useState<AIMessage[]>([])
+  const [input, setInput] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const [uid, setUid] = useState<string | null>(auth.currentUser?.uid || null)
+
+  // Track auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setUid(user?.uid ?? null)
+    })
+    return () => unsub()
+  }, [auth])
+
+  // Ensure we are authenticated: auto anonymous sign-in if no user
+  useEffect(() => {
+    if (!uid) {
+      void signInAnonymously(auth).catch(() => {})
+    }
+  }, [uid, auth])
+
+  // Load chat history: prefer ai_{username} as the single chat document
+  useEffect(() => {
+    // Wait until we have username to avoid creating duplicate streams
+    if (!uid || !username) return
+    const chatId = `ai_${username}`
+    
+    console.log('🔍 Loading AI chat for ID:', chatId)
+    
+    // Use try-catch to handle permission errors gracefully
+    const loadChatHistory = async () => {
+      try {
+        const ref = doc(db, 'ai_chat', chatId)
+        const snap = await getDoc(ref)
+        console.log('📄 AI chat document exists:', snap.exists())
+        
+        if (snap.exists()) {
+          const data = snap.data() as any
+          console.log('📄 AI chat data:', data)
+          setMessages((data.messages || []) as AIMessage[])
+          console.log('✅ AIChat history loaded successfully, messages:', data.messages?.length || 0)
+          // Cleanup any other docs for this uid
+          try {
+            const q = query(collection(db, 'ai_chat'), where('userId', '==', uid))
+            const res = await getDocs(q)
+            const deletions: Promise<void>[] = []
+            res.forEach((d) => {
+              if (d.id !== chatId) {
+                deletions.push(deleteDoc(doc(db, 'ai_chat', d.id)))
+              }
+            })
+            await Promise.allSettled(deletions)
+          } catch {}
+        } else {
+          // Try migrate from legacy documents: full uid or u_{last8}
+          const legacyIds = [uid!, `u_${uid!.slice(-8)}`]
+          for (const oldId of legacyIds) {
+            const legacyRef = doc(db, 'ai_chat', oldId)
+            const legacySnap = await getDoc(legacyRef)
+            if (legacySnap.exists()) {
+              const data = legacySnap.data() as any
+              await setDoc(ref, { ...data, userId: uid, migratedFrom: oldId, updatedAt: new Date().toISOString() }, { merge: true })
+              // Ensure we can delete legacy after migration
+              try { await deleteDoc(legacyRef) } catch {}
+              setMessages((data.messages || []) as AIMessage[])
+              console.log('✅ Migrated AI chat from legacy doc to ai_{username}')
+              return
+            }
+          }
+
+          console.log('📝 AI chat document does not exist, creating new one')
+          // Create new AI chat document with welcome message
+          const welcomeMessage: AIMessage = {
+            sender: 'ai',
+            text: 'Xin chào 👋! Tôi là AI Coach của bạn. Hôm nay bạn muốn tôi giúp gì nào?',
+            type: 'text',
+            timestamp: new Date().toISOString()
+          }
+          
+          await setDoc(ref, {
+            messages: [welcomeMessage],
+            userId: uid,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          })
+          // Best-effort cleanup of other docs for this uid
+          try {
+            const q = query(collection(db, 'ai_chat'), where('userId', '==', uid))
+            const res = await getDocs(q)
+            const deletions: Promise<void>[] = []
+            res.forEach((d) => {
+              if (d.id !== chatId) {
+                deletions.push(deleteDoc(doc(db, 'ai_chat', d.id)))
+              }
+            })
+            await Promise.allSettled(deletions)
+          } catch {}
+          
+          setMessages([welcomeMessage])
+          console.log('✅ Created new AI chat document with welcome message')
+        }
+      } catch (err: any) {
+        console.warn('AIChat load error', err)
+        
+        // If it's a permission error, just start with empty messages
+        if (err.code === 'permission-denied' || err.message?.includes('permissions')) {
+          console.log('ℹ️ AIChat: Permission denied, starting with empty chat')
+          setMessages([])
+        } else {
+          console.error('AIChat: Unexpected error', err)
+          // Still start with empty messages to allow chat functionality
+          setMessages([])
+        }
+      }
+    }
+    
+    loadChatHistory()
+  }, [uid, username, db])
+
+  // Show welcome message if no history (fallback only)
+  useEffect(() => {
+    if (messages.length === 0 && userData?.ai_id) {
+      console.log('⚠️ No messages loaded, showing fallback welcome message')
+      setMessages([
+        { sender: 'ai', text: 'Xin chào 👋! Tôi là AI Coach của bạn. Hôm nay bạn muốn tôi giúp gì nào?', type: 'text', timestamp: new Date().toISOString() }
+      ])
+    }
+  }, [messages.length, userData?.ai_id])
+
+  async function handleSend(text?: string) {
+    const value = (text ?? input).trim()
+    if (!value || loading) return
+    if (!uid || !username) {
+      console.warn('AIChat: No authenticated user; skipping save until auth is ready')
+      return
+    }
+    setInput('')
+    setTyping(true)
+    setLoading(true)
+    
+    const chatId = `ai_${username}`
+    
+    try {
+      const userMsg: AIMessage = { sender: 'user', text: value, type: 'text', timestamp: new Date().toISOString() }
+      setMessages((prev) => [...prev, userMsg])
+      
+      const res = await sendAIMessage(value)
+      setMessages(res.messages)
+      
+      // Save messages to Firestore
+      if (chatId && res.messages.length > 0) {
+        try {
+          const ref = doc(db, 'ai_chat', chatId)
+          await setDoc(ref, {
+            messages: res.messages,
+            userId: uid,
+            updatedAt: new Date().toISOString()
+          }, { merge: true })
+          console.log('💾 Saved AI chat messages to Firestore:', res.messages.length)
+        } catch (saveErr) {
+          console.warn('Failed to save AI chat messages:', saveErr)
+        }
+      }
+      
+      const last = res.messages[res.messages.length - 1]
+      if (last && last.sender === 'ai' && last.text) {
+        onAIReply?.(last.text)
+      }
+    } catch (e) {
+      console.error('Send message error:', e)
+    } finally {
+      setTyping(false)
+      setLoading(false)
+    }
+  }
+
+  return (
+    <Box sx={{
+      display: 'flex', flexDirection: 'column', alignItems: 'stretch',
+      height: '100%', width: '100%', m: 0,
+      color: 'white', boxSizing: 'border-box', overflowX: 'hidden',
+      background: 'linear-gradient(160deg, #0f0f0f, #121212)'
+    }}>
+      {/* Messages */}
+      <Box sx={{ 
+        flex: 1, 
+        overflowY: 'auto', 
+        overflowX: 'hidden', 
+        py: 2, 
+        px: 2,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 1.5
+      }}>
+        {messages.map((m, idx) => (
+          <Box key={idx} sx={{ 
+            display: 'flex', 
+            justifyContent: m.sender === 'user' ? 'flex-end' : 'flex-start',
+            alignItems: 'flex-start'
+          }}>
+            <Box sx={{
+              maxWidth: '85%',
+              p: 1.5,
+              borderRadius: 3,
+              bgcolor: m.sender === 'user' 
+                ? 'rgba(0,255,200,0.15)' 
+                : 'rgba(255,255,255,0.08)',
+              border: m.sender === 'user' 
+                ? '1px solid rgba(0,255,200,0.3)' 
+                : '1px solid rgba(255,255,255,0.1)',
+              backdropFilter: 'blur(8px)',
+              boxShadow: m.sender === 'user' 
+                ? '0 0 12px rgba(0,255,200,0.2)' 
+                : '0 0 8px rgba(0,0,0,0.1)'
+            }}>
+              <Typography variant="body2" sx={{ 
+                whiteSpace: 'pre-wrap', 
+                wordBreak: 'break-word',
+                lineHeight: 1.4
+              }}>
+                {m.text}
+              </Typography>
+            </Box>
+          </Box>
+        ))}
+        
+        {typing && (
+          <Box sx={{ display: 'flex', justifyContent: 'flex-start' }}>
+            <Box sx={{ 
+              p: 1.5, 
+              borderRadius: 3, 
+              bgcolor: 'rgba(255,255,255,0.08)', 
+              border: '1px solid rgba(255,255,255,0.1)',
+              display: 'flex', 
+              alignItems: 'center', 
+              gap: 0.5 
+            }}>
+              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'white', opacity: 0.6, animation: 'blink 1.2s infinite 0ms' }} />
+              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'white', opacity: 0.6, animation: 'blink 1.2s infinite 150ms' }} />
+              <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: 'white', opacity: 0.6, animation: 'blink 1.2s infinite 300ms' }} />
+              <Box sx={{ display: 'none', '@keyframes blink': { '0%': { opacity: 0.2 }, '50%': { opacity: 1 }, '100%': { opacity: 0.2 } } }} />
+            </Box>
+          </Box>
+        )}
+      </Box>
+
+      {/* Input */}
+      <Box sx={{ 
+        width: '100%', 
+        position: 'sticky', 
+        bottom: 0, 
+        backdropFilter: 'blur(8px)', 
+        borderTop: '1px solid rgba(255,255,255,0.08)',
+        p: 1.5
+      }}>
+        <Box sx={{ 
+          width: '100%', 
+          display: 'flex', 
+          alignItems: 'center', 
+          gap: 1
+        }}>
+          <Box sx={{ 
+            flex: 1, 
+            display: 'flex', 
+            alignItems: 'center', 
+            bgcolor: 'rgba(255,255,255,0.06)', 
+            border: '1px solid rgba(255,255,255,0.12)', 
+            borderRadius: 999, 
+            px: 1.5,
+            py: 0.5
+          }}>
+            <InputBase
+              placeholder="Nhập tin nhắn..."
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleSend() }}
+              sx={{ color: 'white', flex: 1 }}
+            />
+            <IconButton size="small" sx={{ color: 'white' }} aria-label="voice">
+              <MicNoneIcon fontSize="small" />
+            </IconButton>
+          </Box>
+          <IconButton 
+            onClick={() => handleSend()} 
+            disabled={loading} 
+            sx={{ 
+              background: 'linear-gradient(135deg, #00ffc8, #8a2be2)', 
+              '&:hover': { background: 'linear-gradient(135deg, #00e6b4, #7a24d8)' },
+              '&:disabled': { background: 'rgba(255,255,255,0.1)' }
+            }} 
+            aria-label="send"
+          >
+            {loading ? <CircularProgress size={18} sx={{ color: '#121212' }} /> : <SendIcon sx={{ color: '#121212' }} />}
+          </IconButton>
+        </Box>
+      </Box>
+    </Box>
+  )
+}
+
+

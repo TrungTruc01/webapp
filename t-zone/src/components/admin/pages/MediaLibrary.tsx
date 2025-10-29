@@ -34,7 +34,7 @@ export default function MediaLibrary() {
       
       // Try backend API first (MySQL primary for media)
       try {
-        const response = await fetch('http://localhost:3000/api/admin-dashboard/media')
+        const response = await fetch('http://localhost:5175/api/admin-dashboard/media')
         if (response.ok) {
           const data = await response.json()
           setMedia(data.media || [])
@@ -101,8 +101,8 @@ export default function MediaLibrary() {
     try {
       // Try backend API first
       const url = editingMedia 
-        ? `http://localhost:3000/api/admin-dashboard/media/${editingMedia.id}`
-        : 'http://localhost:3000/api/admin-dashboard/media'
+        ? `http://localhost:5175/api/admin-dashboard/media/${editingMedia.id}`
+        : 'http://localhost:5175/api/admin-dashboard/media'
       
       const method = editingMedia ? 'PUT' : 'POST'
       
@@ -138,7 +138,7 @@ export default function MediaLibrary() {
     if (!confirm('Bạn có chắc muốn xóa media này?')) return
     try {
       // Try backend API first
-      const response = await fetch(`http://localhost:3000/api/admin-dashboard/media/${id}`, {
+      const response = await fetch(`http://localhost:5175/api/admin-dashboard/media/${id}`, {
         method: 'DELETE'
       })
       

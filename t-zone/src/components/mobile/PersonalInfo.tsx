@@ -122,7 +122,7 @@ export function PersonalInfo() {
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       {/* Header */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, px: 2 }}>
+      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2, px: 0 }}>
         <IconButton color="inherit" onClick={() => navigate(-1)}>
           <ArrowBackIosNewIcon fontSize="small" />
         </IconButton>

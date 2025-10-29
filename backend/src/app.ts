@@ -12,13 +12,12 @@ import { errorHandler } from './middlewares/errorHandler';
 
 const app = express();
 
-app.use(helmet());
-app.use(express.json({ limit: '1mb' }));
-app.use(express.urlencoded({ extended: true }));
+// Configure CORS first, before other middleware
 app.use(cors({ 
   origin: [
     'http://localhost:5173',
     'http://localhost:5175',
+    'http://localhost:5176', // Frontend port
     'http://localhost:3000',
     'https://tzone-0273.web.app',
     'https://tzone-0273.firebaseapp.com'
@@ -27,11 +26,20 @@ app.use(cors({
   allowedHeaders: ['Content-Type','Authorization'],
   credentials: true
 }));
+
+// Temporarily disable Helmet to test CORS
+// app.use(helmet({
+//   crossOriginEmbedderPolicy: false,
+//   contentSecurityPolicy: false
+// }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true }));
 // Explicitly handle preflight
 app.options('*', cors({
   origin: [
     'http://localhost:5173',
     'http://localhost:5175',
+    'http://localhost:5176', // Frontend port
     'http://localhost:3000',
     'https://tzone-0273.web.app',
     'https://tzone-0273.firebaseapp.com'
