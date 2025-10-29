@@ -12,7 +12,7 @@ import TimelineIcon from '@mui/icons-material/Timeline'
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import PersonIcon from '@mui/icons-material/Person'
 import { Dash } from './Dash'
-import { Explore } from './Explore'
+// Removed Explore UI; use Workout as training interface
 import { Challenges } from './Challenges'
 import { Ranking } from './Ranking'
 import { Reports } from './Reports'
@@ -142,7 +142,7 @@ export function Home() {
 
       <Container maxWidth={false} sx={{ px: 2, py: 2, pb: 12 }}>
         {isExplore ? (
-          <Explore />
+          <Workout />
         ) : isChallenges ? (
           <Challenges />
         ) : isRanking ? (
@@ -305,7 +305,7 @@ export function Home() {
             }}
           >
             <BottomNavigationAction label="Trang chủ" icon={<HomeIcon />} />
-            <BottomNavigationAction label="Khám phá" icon={<ExploreIcon />} />
+            <BottomNavigationAction label="Luyện tập" icon={<ExploreIcon />} />
             <BottomNavigationAction label="Thử thách" icon={<EmojiEventsIcon />} />
             <BottomNavigationAction label="Báo cáo" icon={<TimelineIcon />} />
             <BottomNavigationAction label="Cá nhân" icon={<PersonIcon />} />

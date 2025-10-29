@@ -1,6 +1,6 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app'
 import { getAuth, type Auth } from 'firebase/auth'
-import { getFirestore, type Firestore, initializeFirestore, memoryLocalCache } from 'firebase/firestore'
+import { getFirestore, type Firestore, initializeFirestore, memoryLocalCache, setLogLevel } from 'firebase/firestore'
 import { getAnalytics, type Analytics, isSupported } from 'firebase/analytics'
 
 let app: FirebaseApp
@@ -41,6 +41,8 @@ export function getFirebase() {
     } catch {
       db = getFirestore(app)
     }
+    // Reduce noisy SDK logs (e.g., WRITE channel TYPE=terminate 400) in dev
+    try { setLogLevel('error') } catch {}
     // Analytics only works on web with supported environment (https, not SSR)
     void isSupported().then((ok) => {
       if (ok) analytics = getAnalytics(app)

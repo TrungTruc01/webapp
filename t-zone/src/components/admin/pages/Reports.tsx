@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { collection, getDocs } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
+import { getFirebase } from '../../../lib/firebase'
 import { LineArea, BarStack } from '../components/Chart'
 import { StatCard } from '../components/StatCard'
 import { exportToCSV, exportToExcel, exportToPDF } from '../../../utils/exportUtils'
@@ -30,8 +31,17 @@ export default function Reports() {
       
       // Try backend API first
       try {
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/reports-stats')
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/reports-stats`, {
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+        }
+        if (response && response.ok) {
           const data = await response.json()
           setStats({
             totalUsers: data.totalUsers || 0,
@@ -51,22 +61,33 @@ export default function Reports() {
       }
       
       // Fallback to Firebase if backend fails
-      const usersSnap = await getDocs(collection(db, 'users'))
-      const activitiesSnap = await getDocs(collection(db, 'run_activities'))
-      const meditationsSnap = await getDocs(collection(db, 'meditation_sessions'))
-      
-      // Calculate total calories from activities
-      const totalCalories = activitiesSnap.docs.reduce((sum, doc) => {
-        const data = doc.data()
-        return sum + (data.calories || 0)
-      }, 0)
-      
-      setStats({
-        totalUsers: usersSnap.size,
-        totalActivities: activitiesSnap.size,
-        totalCalories,
-        totalMeditations: meditationsSnap.size
-      })
+      try {
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
+          setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
+          return
+        }
+        const usersSnap = await getDocs(collection(db, 'users'))
+        const activitiesSnap = await getDocs(collection(db, 'run_activities'))
+        const meditationsSnap = await getDocs(collection(db, 'meditation_sessions'))
+
+        // Calculate total calories from activities
+        const totalCalories = activitiesSnap.docs.reduce((sum, doc) => {
+          const data = doc.data()
+          return sum + (data.calories || 0)
+        }, 0)
+
+        setStats({
+          totalUsers: usersSnap.size,
+          totalActivities: activitiesSnap.size,
+          totalCalories,
+          totalMeditations: meditationsSnap.size
+        })
+      } catch (firebaseError) {
+        setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
+        setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
+      }
     } catch (error) {
       console.error('Error loading stats:', error)
       // Set default values if both API and Firebase fail

@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
+import { getFirebase } from '../../../lib/firebase'
 
 type Notification = {
   id: string
@@ -54,11 +55,21 @@ export default function Notifications() {
       setLoading(true)
       // Try backend API first (MySQL primary for notifications)
       try {
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/notifications', {
-          method: 'GET',
-          headers: { 'Content-Type': 'application/json' },
-        })
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/notifications`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+          })
+        }
+        if (response && response.ok) {
           const data = await response.json()
           const formatted: Notification[] = (data.notifications || []).map((n: any) => ({
             id: String((n.id ?? '')),

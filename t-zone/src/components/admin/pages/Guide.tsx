@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 // Firebase removed from Guide admin write paths; using backend API + mock fallback
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
+import { getFirebase } from '../../../lib/firebase'
 
 type Guide = {
   id: string
@@ -58,14 +59,24 @@ export default function Guide() {
       // Try backend API first (MySQL primary for guides)
       try {
         console.log('Trying backend API...')
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/guides', {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        })
-        console.log('Backend API response status:', response.status)
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/guides`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+          })
+        }
+        if (response) {
+          console.log('Backend API response status:', response.status)
+        }
+        if (response && response.ok) {
           const data = await response.json()
           console.log('Backend API data received:', data.guides?.length || 0, 'guides')
           // Ensure dates are properly formatted
@@ -79,7 +90,7 @@ export default function Guide() {
           }))
           setGuides(formattedGuides.sort((a: Guide, b: Guide) => a.order - b.order))
           return
-        } else {
+        } else if (response) {
           console.log(`Backend API returned ${response.status}, falling back to mock data`)
           const errorText = await response.text()
           console.log('Backend API error response:', errorText)
@@ -147,11 +158,14 @@ export default function Guide() {
       }
 
       // Use backend API for create/update (no Firebase)
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
       const url = editingGuide 
-        ? `http://localhost:5175/api/admin-dashboard/guides/${editingGuide.id}`
-        : 'http://localhost:5175/api/admin-dashboard/guides'
+        ? `${API_BASE}/api/admin-dashboard/guides/${editingGuide.id}`
+        : `${API_BASE}/api/admin-dashboard/guides`
       const method = editingGuide ? 'PUT' : 'POST'
-      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(guideData) })
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(guideData) })
       if (!res.ok) throw new Error('Failed to save guide')
       toast.success(editingGuide ? '✅ Đã cập nhật hướng dẫn' : '✅ Đã thêm hướng dẫn mới')
 
@@ -184,7 +198,10 @@ export default function Guide() {
     if (!confirm('Bạn có chắc muốn xóa hướng dẫn này?')) return
     
     try {
-      const res = await fetch(`http://localhost:5175/api/admin-dashboard/guides/${id}`, { method: 'DELETE' })
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+      const res = await fetch(`${API_BASE}/api/admin-dashboard/guides/${id}`, { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : undefined })
       if (!res.ok) throw new Error('Failed to delete guide')
       toast.success('✅ Đã xóa hướng dẫn')
       loadGuides()

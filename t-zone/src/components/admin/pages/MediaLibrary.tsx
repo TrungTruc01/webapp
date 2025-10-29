@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 // Firebase removed for write paths; using backend API + mock fallback
 import { useUserData } from '../../../services/userData'
+import { getFirebase } from '../../../lib/firebase'
 
 type MediaItem = {
   id: string
@@ -34,8 +35,17 @@ export default function MediaLibrary() {
       
       // Try backend API first (MySQL primary for media)
       try {
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/media')
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/media`, {
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+        }
+        if (response && response.ok) {
           const data = await response.json()
           setMedia(data.media || [])
           return
@@ -138,11 +148,19 @@ export default function MediaLibrary() {
     if (!confirm('Bạn có chắc muốn xóa media này?')) return
     try {
       // Try backend API first
-      const response = await fetch(`http://localhost:5175/api/admin-dashboard/media/${id}`, {
-        method: 'DELETE'
-      })
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let response: Response | undefined
+      if (API_BASE) {
+        const { auth } = getFirebase()
+        const token = await auth.currentUser?.getIdToken()
+        response = await fetch(`${API_BASE}/api/admin-dashboard/media/${id}`, {
+          method: 'DELETE',
+          mode: 'cors',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        })
+      }
       
-      if (response.ok) {
+      if (response && response.ok) {
         alert('✅ Đã xóa')
         loadMedia()
         return

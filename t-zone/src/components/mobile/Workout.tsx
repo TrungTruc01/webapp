@@ -37,7 +37,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { useWorkoutSessions, useAuth, useExercises, useActivityLogs } from '../../hooks/useFirebase'
+import { useWorkoutSessions, useAuth, useExercises, useActivityLogs, useUserChallenges, useChallenges } from '../../hooks/useFirebase'
 import firebaseService from '../../services/firebaseService'
 
 // Using data from Firebase via useExercises()
@@ -50,7 +50,10 @@ export function Workout() {
   
   // State management
   const { items } = useExercises()
+  const { challenges } = useChallenges()
+  const { userChallenges } = useUserChallenges()
   const [workouts, setWorkouts] = useState<any[]>([])
+  const [challengeWorkoutsOnly, setChallengeWorkoutsOnly] = useState<any[]>([])
   const [filteredWorkouts, setFilteredWorkouts] = useState<any[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('all')
@@ -78,10 +81,95 @@ export function Workout() {
     window.scrollTo(0, 0)
   }, [])
 
+  // Convert joined challenges to workout exercises and merge with regular workouts
   useEffect(() => {
-    setWorkouts(items)
-    setFilteredWorkouts(items)
-  }, [items])
+    console.log('🔄 Workout useEffect - Challenges:', challenges?.length, 'UserChallenges:', userChallenges?.length, 'Items:', items?.length)
+    
+    // Initialize with items if available
+    const regularWorkouts = Array.isArray(items) ? items : []
+    
+    // Process challenges if available
+    let challengeWorkouts: any[] = []
+    if (Array.isArray(challenges) && Array.isArray(userChallenges) && userChallenges.length > 0) {
+      const joinedChallengeIds = new Set(userChallenges.map(uc => uc.challengeId))
+      console.log('✅ Joined challenge IDs:', Array.from(joinedChallengeIds))
+      
+      challengeWorkouts = challenges
+        .filter(ch => {
+          const isJoined = joinedChallengeIds.has(ch.id)
+          const isValidType = ch.type === 'workout' || ch.type === 'running' || ch.type === 'general'
+          console.log(`🔍 Challenge ${ch.id}: joined=${isJoined}, type=${ch.type}, validType=${isValidType}`)
+          return isJoined && isValidType
+        })
+        .map(ch => {
+          const userChallenge = userChallenges.find(uc => uc.challengeId === ch.id)
+          const progress = userChallenge?.progress || 0
+          const chWithTasks = ch as any // Type assertion for tasks property
+          
+          console.log(`📝 Converting challenge to workout: ${ch.title} (${ch.type})`)
+          
+          // Convert challenge to workout format
+          const workout: any = {
+            id: `challenge-${ch.id}`,
+            title: ch.title,
+            description: ch.description || `Thử thách: ${ch.targetValue} ${ch.targetUnit}`,
+            category: ch.type === 'running' ? 'Cardio' : 'Strength',
+            difficulty: ch.difficulty === 'easy' ? 'Cơ bản' : ch.difficulty === 'medium' ? 'Trung bình' : 'Nâng cao',
+            duration: ch.duration || 30,
+            calories: Math.round(ch.targetValue * 0.1), // Estimate
+            rating: 4.5,
+            thumbnail: '',
+            isChallenge: true,
+            challengeId: ch.id,
+            challengeProgress: progress,
+            challengeTarget: ch.targetValue,
+            challengeUnit: ch.targetUnit,
+            exercises: Array.isArray(chWithTasks.tasks) && chWithTasks.tasks.length > 0
+              ? chWithTasks.tasks.map((task: any, idx: number) => ({
+                  name: task.title || `Bài tập ${idx + 1}`,
+                  sets: Math.ceil((task.targetValue || ch.targetValue) / 10) || 3,
+                  reps: task.targetValue || ch.targetValue || 10,
+                  rest: 30,
+                  duration: ch.duration || 30
+                }))
+              : [
+                  {
+                    name: ch.title,
+                    sets: 3,
+                    reps: Math.ceil(ch.targetValue / 3) || 10,
+                    rest: 30,
+                    duration: ch.duration || 30
+                  }
+                ]
+          }
+          return workout
+        })
+      
+      console.log(`✅ Converted ${challengeWorkouts.length} challenges to workouts`)
+    }
+    
+    // Merge challenge workouts with regular workouts (challenges first)
+    const allWorkouts = [...challengeWorkouts, ...regularWorkouts]
+    console.log(`📊 Total workouts: ${allWorkouts.length} (${challengeWorkouts.length} challenges + ${regularWorkouts.length} regular)`)
+    setWorkouts(allWorkouts)
+    setFilteredWorkouts(allWorkouts)
+    setChallengeWorkoutsOnly(challengeWorkouts)
+  }, [challenges, userChallenges, items])
+
+  // Auto-select first workout for a smoother start (only once)
+  useEffect(() => {
+    if (!selectedWorkout && workouts && workouts.length > 0) {
+      const first: any = { ...workouts[0] }
+      if (!Array.isArray(first.exercises) || first.exercises.length === 0) {
+        first.exercises = [
+          { name: 'Khởi động toàn thân', sets: 1, reps: 20, rest: 20 },
+          { name: 'Squat', sets: 3, reps: 12, rest: 30 },
+          { name: 'Chống đẩy', sets: 3, reps: 10, rest: 30 }
+        ]
+      }
+      setSelectedWorkout(first)
+    }
+  }, [workouts, selectedWorkout])
 
   // Handle starting workout session
   const handleStartWorkout = async () => {
@@ -90,11 +178,27 @@ export function Workout() {
       return
     }
 
-    const workout: any = selectedWorkout
+    let workout: any = selectedWorkout
 
     if (!workout) {
-      alert('Không tìm thấy thông tin bài tập!')
+      // Try to fallback to first available item
+      if (items && items.length > 0) workout = items[0]
+    }
+    if (!workout) {
+      alert('Không có bài tập để bắt đầu!')
       return
+    }
+
+    if (!Array.isArray(workout.exercises) || workout.exercises.length === 0) {
+      // Generate a minimal default routine so session can run
+      workout = {
+        ...workout,
+        exercises: [
+          { name: 'Khởi động', sets: 1, reps: 20, rest: 20 },
+          { name: 'Bài chính', sets: 3, reps: 12, rest: 30 },
+          { name: 'Hạ nhiệt', sets: 1, reps: 15, rest: 0 }
+        ]
+      }
     }
 
     console.log('Starting workout:', workout)
@@ -755,6 +859,36 @@ export function Workout() {
           </Stack>
         </Stack>
 
+        {/* Joined Challenges Section */}
+        {challengeWorkoutsOnly.length > 0 && (
+          <Paper 
+            elevation={0}
+            sx={{ 
+              p: 2, 
+              borderRadius: '16px', 
+              mb: 3, 
+              background: 'rgba(255, 255, 255, 0.06)',
+              border: '1px solid rgba(0, 255, 178, 0.2)'
+            }}
+          >
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
+              <Typography variant="subtitle1" sx={{ fontWeight: 800 }}>Thử thách đã tham gia</Typography>
+              <Chip label={`${challengeWorkoutsOnly.length}`} size="small" sx={{ bgcolor: 'rgba(0,255,178,0.15)', color: '#00FFB2', border: '1px solid rgba(0,255,178,0.3)' }} />
+            </Stack>
+            <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 1 }}>
+              {challengeWorkoutsOnly.map((workout: any, index) => (
+                <Paper key={workout.id || index} sx={{ minWidth: 240, borderRadius: 3, p: 2, background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(0,255,178,0.2)', cursor: 'pointer' }} onClick={() => handleSelectWorkout(workout)}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 1 }}>{workout.title}</Typography>
+                  <Stack direction="row" spacing={1}>
+                    <Chip label="Thử thách" size="small" sx={{ background: 'linear-gradient(135deg, #FFD85E, #FFA500)', color: 'white', fontWeight: 700 }} />
+                    <Chip label={workout.difficulty} size="small" sx={{ bgcolor: 'rgba(255,255,255,0.1)', color: 'white' }} />
+                  </Stack>
+                </Paper>
+              ))}
+            </Box>
+          </Paper>
+        )}
+
         {/* Workouts Grid */}
         {filteredWorkouts.length === 0 ? (
           <Paper 
@@ -952,6 +1086,22 @@ export function Workout() {
                             {workout.duration}p
                           </Typography>
                         </Stack>
+                        {workout.isChallenge && (
+                          <Chip
+                            label="Thử thách"
+                            size="small"
+                            sx={{
+                              background: 'linear-gradient(135deg, #FFD85E, #FFA500)',
+                              color: 'white',
+                              fontWeight: 700,
+                              fontSize: '0.7rem',
+                              height: 24,
+                              borderRadius: '12px',
+                              boxShadow: '0 2px 8px rgba(255, 216, 94, 0.5)',
+                              border: '1px solid rgba(255, 255, 255, 0.3)'
+                            }}
+                          />
+                        )}
                         <Chip
                           label={workout.difficulty}
                           size="small"
@@ -1135,7 +1285,19 @@ export function Workout() {
                 p: 3
               }}>
                 <Stack spacing={2}>
-                  <Stack direction="row" alignItems="center" spacing={2}>
+                  <Stack direction="row" alignItems="center" spacing={2} flexWrap="wrap" sx={{ gap: 1 }}>
+                    {(selectedWorkout as any).isChallenge && (
+                      <Chip 
+                        label="Thử thách" 
+                        sx={{ 
+                          background: 'linear-gradient(135deg, #FFD85E, #FFA500)',
+                          color: 'white',
+                          fontWeight: 700,
+                          boxShadow: '0 2px 8px rgba(255, 216, 94, 0.5)',
+                          border: '1px solid rgba(255, 255, 255, 0.3)'
+                        }} 
+                      />
+                    )}
                     <Chip 
                       label={(selectedWorkout as any).difficulty} 
                       sx={{ 

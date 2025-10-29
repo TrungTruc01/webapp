@@ -47,8 +47,17 @@ export default function Users() {
       
       // Try backend API first (MySQL primary for users)
       try {
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/users')
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/users`, {
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+        }
+        if (response && response.ok) {
           const data = await response.json()
           setUsers(data.users || [])
           return

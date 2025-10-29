@@ -6,14 +6,11 @@ import KeyboardArrowLeftIcon from '@mui/icons-material/KeyboardArrowLeft'
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight'
 import { useMemo, useState, useEffect } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
+import { useActivityLogs } from '../../hooks/useFirebase'
 
 type Workout = { title: string; durationMin: number; kcal: number; percent: number }
 
-const MOCK_BY_DAY: Record<string, Workout[]> = {
-  '2025-01-03': [{ title: 'Chạy 3km nhẹ', durationMin: 24, kcal: 220, percent: 35 }],
-  '2025-01-05': [{ title: 'Yoga 20p', durationMin: 20, kcal: 120, percent: 20 }, { title: 'Thiền 15p', durationMin: 15, kcal: 60, percent: 10 }],
-  '2025-01-08': [{ title: 'HIIT 12p', durationMin: 12, kcal: 180, percent: 25 }],
-}
+// Firebase data will be aggregated per day; fallback mock removed
 
 function formatDate(d: Date) {
   const y = d.getFullYear(); const m = String(d.getMonth()+1).padStart(2,'0'); const dd = String(d.getDate()).padStart(2,'0')
@@ -25,6 +22,7 @@ export function ReportsCalendar() {
   const location = useLocation()
   const [selectedDate, setSelectedDate] = useState<Date>(new Date())
   const [cursorDate, setCursorDate] = useState<Date>(new Date())
+  const { logs: activityLogs } = useActivityLogs(200)
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -45,7 +43,24 @@ export function ReportsCalendar() {
   }, [cursorDate])
 
   const weekdays = ['CN','T2','T3','T4','T5','T6','T7']
-  const list = MOCK_BY_DAY[formatDate(selectedDate)] || []
+
+  // Build map date -> workouts from Firebase logs
+  const workoutsByDay = useMemo(() => {
+    const map: Record<string, Workout[]> = {}
+    activityLogs.forEach((log: any) => {
+      const key = formatDate(new Date(log.date))
+      const durationMin = Math.round(Number(log.duration || log.totalDuration || 0))
+      const kcal = Math.round(Number(log.calories || 0))
+      const title = String(log.title || log.type || 'Hoạt động')
+      const percent = Math.min(100, Math.round((durationMin / 60) * 100))
+      const item: Workout = { title, durationMin, kcal, percent }
+      if (!map[key]) map[key] = []
+      map[key].push(item)
+    })
+    return map
+  }, [activityLogs])
+
+  const list = workoutsByDay[formatDate(selectedDate)] || []
 
   const isToday = (date: Date) => {
     const today = new Date()
@@ -226,7 +241,7 @@ export function ReportsCalendar() {
         <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 1 }}>
           {days.map((d,i)=>{
             const key = d ? formatDate(d) : `empty-${i}`
-            const hasWorkout = d ? Boolean(MOCK_BY_DAY[formatDate(d)]) : false
+            const hasWorkout = d ? Boolean(workoutsByDay[formatDate(d)]) : false
             const isSelected = d ? formatDate(d) === formatDate(selectedDate) : false
             const isTodayDate = d ? isToday(d) : false
             

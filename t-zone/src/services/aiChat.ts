@@ -16,6 +16,15 @@ export interface QuickAction {
 }
 
 export async function sendAIMessage(input: string): Promise<{ message: AIMessage; messages: AIMessage[] }> {
+  const trimmed = (input || '').trim()
+  if (!trimmed) {
+    // Avoid hitting backend with empty text; return no-op response
+    const now = new Date().toISOString()
+    return {
+      message: { sender: 'user', text: '', type: 'text', timestamp: now },
+      messages: [],
+    }
+  }
   const { auth } = getFirebase()
   const token = await auth.currentUser?.getIdToken()
   const res = await fetch('/api/ai/chat', {
@@ -24,7 +33,7 @@ export async function sendAIMessage(input: string): Promise<{ message: AIMessage
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
-    body: JSON.stringify({ message: input }),
+    body: JSON.stringify({ message: trimmed }),
   })
   if (!res.ok) throw new Error('AI chat failed')
   const json = await res.json()

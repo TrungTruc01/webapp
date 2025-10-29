@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
+import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
 
 type Challenge = {
@@ -63,7 +64,12 @@ export default function Challenges() {
       try {
         const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
         if (API_BASE) {
-          const response = await fetch(`${API_BASE}/api/admin-dashboard/challenges`)
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/challenges`, {
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
           if (response.ok) {
             const data = await response.json()
             // Ensure dates are properly formatted
@@ -87,6 +93,13 @@ export default function Challenges() {
       }
       
       // Fallback to Firebase
+      try {
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          setChallenges([])
+          return
+        }
+      } catch {}
       const snapshot = await getDocs(collection(db, 'challenges'))
       const data = snapshot.docs.map(doc => ({
         id: doc.id,

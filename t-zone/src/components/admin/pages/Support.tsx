@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 // Firebase removed from Support admin; using backend API + mock fallback
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
+import { getFirebase } from '../../../lib/firebase'
 
 type SupportTicket = {
   id: string
@@ -68,8 +69,17 @@ export default function Support() {
       setLoading(true)
       // Try backend API first (MySQL primary)
       try {
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/support-tickets')
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets`, {
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+        }
+        if (response && response.ok) {
           const data = await response.json()
           const rows: SupportTicket[] = (data.tickets || []).map((t: any) => ({
             id: String(t.id || ''),

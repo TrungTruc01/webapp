@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore'
+import { collection, getDocs, updateDoc, deleteDoc, doc, setDoc } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
+import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
 
 type Achievement = {
@@ -35,8 +36,17 @@ export default function Achievements() {
       
       // Try backend API first (Firebase primary for achievements)
       try {
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/achievements')
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/achievements`, {
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+        }
+        if (response && response.ok) {
           const data = await response.json()
           setAchievements(data.achievements || [])
           return
@@ -46,6 +56,13 @@ export default function Achievements() {
       }
       
       // Fallback to Firebase
+      try {
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          setAchievements([])
+          return
+        }
+      } catch {}
       const snapshot = await getDocs(collection(db, 'achievements'))
       const data = snapshot.docs.map(doc => ({
         id: doc.id,
@@ -104,10 +121,28 @@ export default function Achievements() {
         await updateDoc(doc(db, 'achievements', editingAchievement.id), formData as any)
         alert('✅ Cập nhật thành công!')
       } else {
-        await addDoc(collection(db, 'achievements'), {
+        // Auto-generate next ID in the form ach_001 based on existing docs
+        const snap = await getDocs(collection(db, 'achievements'))
+        const existingIds = new Set(snap.docs.map(d => d.id))
+        let maxNum = 0
+        existingIds.forEach(id => {
+          const match = id.match(/^ach[_-](\d{3,})$/)
+          if (match) {
+            const num = parseInt(match[1], 10)
+            if (!Number.isNaN(num)) maxNum = Math.max(maxNum, num)
+          }
+        })
+        let nextNum = maxNum + 1
+        let nextId = `ach_${String(nextNum).padStart(3, '0')}`
+        while (existingIds.has(nextId)) {
+          nextNum += 1
+          nextId = `ach_${String(nextNum).padStart(3, '0')}`
+        }
+
+        await setDoc(doc(db, 'achievements', nextId), {
           ...formData,
           createdAt: new Date()
-        })
+        } as any)
         alert('✅ Thêm thành công!')
       }
       setShowModal(false)

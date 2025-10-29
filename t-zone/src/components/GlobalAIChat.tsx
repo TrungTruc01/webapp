@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Box, Fab, IconButton, Snackbar, Typography, Slide } from '@mui/material'
 import ChatIcon from '@mui/icons-material/Chat'
 import CloseIcon from '@mui/icons-material/Close'
@@ -6,108 +6,65 @@ import RemoveIcon from '@mui/icons-material/Remove'
 import AIChat from './mobile/AIChat'
 
 const GlobalAIChat: React.FC = () => {
-  const dragRef = useRef<HTMLDivElement | null>(null)
   const [open, setOpen] = useState<boolean>(() => {
     try { return window.localStorage.getItem('ai_chat_open') === '1' } catch { return false }
   })
   const [toast, setToast] = useState<{ open: boolean, text: string }>({ open: false, text: '' })
-  const [pos, setPos] = useState<{ left: number, bottom: number }>(() => {
-    try {
-      const saved = window.localStorage.getItem('ai_chat_pos')
-      if (saved) {
-        const parsed = JSON.parse(saved)
-        // Convert old right-based position to left-based
-        if (parsed.right !== undefined) {
-          const leftPos = window.innerWidth - 65 - parsed.right // Convert right to left
-          return { left: leftPos, bottom: parsed.bottom }
-        }
-        return parsed
-      }
-    } catch {}
-    return { left: 16, bottom: 80 }
-  })
 
   useEffect(() => {
     try { window.localStorage.setItem('ai_chat_open', open ? '1' : '0') } catch {}
   }, [open])
 
-  useEffect(() => {
-    try { window.localStorage.setItem('ai_chat_pos', JSON.stringify(pos)) } catch {}
-  }, [pos])
-
   const handleAIReply = useCallback((text: string) => {
     if (!open) setToast({ open: true, text })
   }, [open])
 
-  const startDrag = useCallback((e: React.PointerEvent) => {
-    const target = dragRef.current
-    if (!target) return
-    ;(target as any).setPointerCapture?.(e.pointerId)
-    const startX = e.clientX
-    const startY = e.clientY
-    const startLeft = pos.left
-    const startBottom = pos.bottom
-    const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX
-      const dy = ev.clientY - startY
-      setPos(() => {
-        const nextLeft = Math.max(8, startLeft + dx)
-        const nextBottom = Math.max(8, startBottom - dy)
-        return { left: nextLeft, bottom: nextBottom }
-      })
+  // Lock background scroll when chat is open
+  useEffect(() => {
+    const previous = document.body.style.overflow
+    if (open) {
+      document.body.style.overflow = 'hidden'
+    } else {
+      document.body.style.overflow = previous || ''
     }
-    const onUp = () => {
-      document.removeEventListener('pointermove', onMove)
-      document.removeEventListener('pointerup', onUp)
-    }
-    document.addEventListener('pointermove', onMove)
-    document.addEventListener('pointerup', onUp)
-  }, [pos.left, pos.bottom])
-
+    return () => { document.body.style.overflow = previous || '' }
+  }, [open])
   const bubbleSx = useMemo(() => ({
     position: 'fixed' as const,
-    left: pos.left,
-    bottom: pos.bottom,
+    right: 16,
+    bottom: 80,
     zIndex: 9999
-  }), [pos])
+  }), [])
 
-  const panelSx = useMemo(() => {
-    const panelWidth = 380
-    const bubbleWidth = 65
-    const margin = 8
-    
-    // Calculate panel position to align with bubble
-    let panelLeft = pos.left - (panelWidth - bubbleWidth) / 2
-    
-    // Keep panel within viewport bounds
-    panelLeft = Math.max(margin, Math.min(panelLeft, window.innerWidth - panelWidth - margin))
-    
-    return {
-      width: { xs: 360, sm: 380 },
-      height: { xs: '70vh', sm: 560 },
-      borderRadius: 3,
-      border: '1px solid rgba(255,255,255,0.12)',
-      boxShadow: '0 16px 60px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(255,255,255,0.04)',
-      background: 'linear-gradient(160deg, rgba(15,15,15,0.8), rgba(18,18,18,0.88))',
-      backdropFilter: 'blur(10px)',
-      overflow: 'hidden',
-      display: 'flex',
-      flexDirection: 'column',
-      position: 'absolute',
-      bottom: 75, // Position above the bubble
-      left: panelLeft,
-      zIndex: 10000, // Higher than bubble
-      transform: 'translateZ(0)', // Force hardware acceleration
-    }
-  }, [pos])
+  const panelSx = useMemo(() => ({
+    width: { xs: 360, sm: 380 },
+    height: { xs: '70vh', sm: 560 },
+    borderRadius: 3,
+    border: '1px solid rgba(255,255,255,0.12)',
+    boxShadow: '0 16px 60px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(255,255,255,0.04)',
+    background: 'linear-gradient(160deg, rgba(15,15,15,0.8), rgba(18,18,18,0.88))',
+    backdropFilter: 'blur(10px)',
+    overflow: 'hidden',
+    display: 'flex',
+    flexDirection: 'column',
+    position: 'absolute' as const,
+    bottom: 75,
+    right: 8,
+    zIndex: 10000,
+    transform: 'translateZ(0)'
+  }), [])
 
   return (
     <>
-      {/* Container that is draggable */}
-      <Box ref={dragRef} onPointerDown={startDrag} sx={bubbleSx}>
+      {/* Invisible overlay to block background scroll/touch when open */}
+      {open && (
+        <Box sx={{ position: 'fixed', inset: 0, zIndex: 9998 }} />
+      )}
+      {/* Fixed container at bottom-right */}
+      <Box sx={bubbleSx}>
         {/* Chat panel */}
         <Slide direction="up" in={open} mountOnEnter unmountOnExit>
-          <Box sx={{
+          <Box onWheel={(e)=>e.stopPropagation()} onTouchMove={(e)=>e.stopPropagation()} sx={{
             ...panelSx,
             isolation: 'isolate', // Create new stacking context
             willChange: 'transform', // Optimize for animations

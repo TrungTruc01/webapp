@@ -173,10 +173,10 @@ export const useUserChallenges = () => {
     }
   }, [user]);
 
-  const updateProgress = useCallback(async (userChallengeId: string, progress: number, currentValue: number) => {
+  const updateProgress = useCallback(async (userChallengeId: string, progress: number, currentValue: number, points?: number) => {
     try {
-      await firebaseService.updateChallengeProgress(userChallengeId, progress, currentValue);
-      setUserChallenges(prev => prev.map(uc => uc.id === userChallengeId ? { ...uc, progress, currentValue, status: progress >= 100 ? 'completed' : 'active', lastUpdated: new Date() } : uc));
+      await firebaseService.updateChallengeProgress(userChallengeId, progress, currentValue, points);
+      setUserChallenges(prev => prev.map(uc => uc.id === userChallengeId ? { ...uc, progress, currentValue, status: progress >= 100 ? 'completed' : 'active', lastUpdated: new Date(), points: points || uc.points || 0 } : uc));
     } catch (err) {
       console.error('Error updating challenge progress:', err);
       throw err;

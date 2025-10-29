@@ -9,7 +9,7 @@ import { PieChart, Pie, Cell } from 'recharts'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useUserProfile, useAuth } from '../../hooks/useFirebase'
-import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore'
+import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 
 export function Profile() {
@@ -154,8 +154,116 @@ export function Profile() {
     fetchActivities()
   }, [user?.uid])
 
+  // Achievements: fetch templates and user progress from Firestore
+  useEffect(() => {
+    if (!user?.uid) {
+      // Load public templates for anonymous state
+      const stop = onSnapshot(collection(db, 'achievements'), (snap) => {
+        const templateBadges: any[] = []
+        snap.forEach((d) => {
+          const data: any = d.data()
+          const key = mapLegacyIdToKey(d.id) || mapTitleToKey(data?.title)
+          if (!key) return
+          const goal = Number(data?.goal ?? inferGoalFromId(key))
+          templateBadges.push({ id: key, label: getDefaultTitle(key), achieved: false, current: 0, goal })
+        })
+        if (templateBadges.length) {
+          const achieved = templateBadges.filter(b => b.achieved).length
+          setProfileData((prev: any) => ({ ...(prev || {}), badges: templateBadges, badgesCount: `${Math.min(6, achieved)}/6` }))
+        }
+      })
+      return () => { try { stop() } catch {} }
+    }
+
+    // Logged in: load user progress then merge with templates
+    const uid = user.uid
+    let stopTemplates: undefined | (() => void)
+    const stopUserDoc = onSnapshot(doc(db, 'user_achievements', uid), async (userSnap) => {
+      const progressMap: Record<string, { current: number; goal: number; completed: boolean }> = {}
+      const userData = userSnap.data() as any
+      if (userData?.achievements) Object.assign(progressMap, userData.achievements)
+
+      stopTemplates = onSnapshot(collection(db, 'achievements'), async (snap) => {
+        const badgesList: any[] = []
+        snap.forEach((d) => {
+          const data: any = d.data()
+          const key = mapLegacyIdToKey(d.id) || mapTitleToKey(data?.title)
+          if (!key) return
+          const p = progressMap[key] || { current: 0, goal: Number(data?.goal ?? inferGoalFromId(key)), completed: false }
+          badgesList.push({ id: key, label: data?.title || getDefaultTitle(key), achieved: !!p.completed, current: Number(p.current || 0), goal: Number(p.goal || inferGoalFromId(key)) })
+        })
+        if (badgesList.length) {
+          const achieved = badgesList.filter(b => b.achieved).length
+          setProfileData((prev: any) => ({ ...(prev || {}), badges: badgesList, badgesCount: `${Math.min(6, achieved)}/6` }))
+        }
+      })
+    })
+
+    return () => { try { stopUserDoc() } catch {} ; try { stopTemplates && stopTemplates() } catch {} }
+  }, [user?.uid])
+
+  function inferGoalFromId(id: string): number {
+    switch ((id || '').toLowerCase()) {
+      case '7days': return 7
+      case '30days': return 30
+      case '50sessions': return 50
+      case '3000kcal': return 3000
+      case '5000kcal': return 5000
+      case '100km': return 100
+      case '200km': return 200
+      case '10challenges': return 10
+      case '5community': return 5
+      default: return 0
+    }
+  }
+
+  function mapLegacyIdToKey(id: string): string | null {
+    switch ((id || '').toLowerCase()) {
+      case 'ach-001': return '7days'
+      case 'ach-002': return '30days'
+      case 'ach-003': return '50sessions'
+      case 'ach-004': return '3000kcal'
+      case 'ach-005': return '5000kcal'
+      case 'ach-006': return '100km'
+      case 'ach-007': return '200km'
+      case 'ach-008': return '10challenges'
+      case 'ach-009': return '5community'
+      default: return null
+    }
+  }
+
+  function mapTitleToKey(title?: string): string | null {
+    const t = (title || '').toLowerCase().trim()
+    if (!t) return null
+    if (t.includes('7 ngày') || t.includes('7 day')) return '7days'
+    if (t.includes('30 ngày') || t.includes('30 day')) return '30days'
+    if (t.includes('50 buổi') || t.includes('50 sessions') || t.includes('50 buoi')) return '50sessions'
+    if (t.includes('3000') && (t.includes('kcal') || t.includes('calo'))) return '3000kcal'
+    if (t.includes('5000') && (t.includes('kcal') || t.includes('calo'))) return '5000kcal'
+    if (t.includes('100km') || t.includes('100 km')) return '100km'
+    if (t.includes('200km') || t.includes('200 km')) return '200km'
+    if (t.includes('10 thử thách') || t.includes('10 challenges')) return '10challenges'
+    if (t.includes('5 hoạt động cộng đồng') || t.includes('5 community')) return '5community'
+    return null
+  }
+
+  function getDefaultTitle(key: string): string {
+    switch (key) {
+      case '7days': return '7 ngày liên tiếp'
+      case '30days': return '30 ngày liên tiếp'
+      case '50sessions': return '50 buổi tập'
+      case '3000kcal': return '3000 kcal đốt cháy'
+      case '5000kcal': return '5000 kcal đốt cháy'
+      case '100km': return '100 km chạy'
+      case '200km': return '200 km chạy'
+      case '10challenges': return 'Hoàn thành 10 thử thách'
+      case '5community': return 'Tham gia 5 hoạt động cộng đồng'
+      default: return key
+    }
+  }
+
   // Use profile data from API
-  const badges = profileData?.badges || []
+  const badges = (profileData?.badges || []).filter((b: any) => b.achieved).slice(0, 6)
   const badgesCount = profileData?.badgesCount || '0/6'
 
   return (

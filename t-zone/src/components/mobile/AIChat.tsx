@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Box, IconButton, InputBase, CircularProgress, Typography } from '@mui/material'
 import SendIcon from '@mui/icons-material/Send'
 import MicNoneIcon from '@mui/icons-material/MicNone'
@@ -20,6 +20,8 @@ export default function AIChat({ onAIReply }: AIChatProps) {
   const [loading, setLoading] = useState(false)
   const [typing, setTyping] = useState(false)
   const [uid, setUid] = useState<string | null>(auth.currentUser?.uid || null)
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const [isAtBottom, setIsAtBottom] = useState(true)
 
   // Track auth state
   useEffect(() => {
@@ -144,6 +146,28 @@ export default function AIChat({ onAIReply }: AIChatProps) {
     }
   }, [messages.length, userData?.ai_id])
 
+  // Track scroll position (to avoid forcing scroll while user reads history)
+  useEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    const onScroll = () => {
+      const threshold = 40
+      const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - threshold
+      setIsAtBottom(atBottom)
+    }
+    el.addEventListener('scroll', onScroll)
+    onScroll()
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [])
+
+  // Smart auto-scroll on new messages only if already near bottom
+  useEffect(() => {
+    if (!listRef.current) return
+    if (!isAtBottom) return
+    const el = listRef.current
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }, [messages, isAtBottom])
+
   async function handleSend(text?: string) {
     const value = (text ?? input).trim()
     if (!value || loading) return
@@ -162,14 +186,21 @@ export default function AIChat({ onAIReply }: AIChatProps) {
       setMessages((prev) => [...prev, userMsg])
       
       const res = await sendAIMessage(value)
-      setMessages(res.messages)
+      setMessages((prev) => {
+        const delta = res.messages && res.messages.length > 0 ? res.messages : (res.message ? [res.message] : [])
+        return [...prev, ...delta]
+      })
       
       // Save messages to Firestore
-      if (chatId && res.messages.length > 0) {
+      if (chatId) {
         try {
           const ref = doc(db, 'ai_chat', chatId)
           await setDoc(ref, {
-            messages: res.messages,
+            messages: (function(){
+              const delta = res.messages && res.messages.length > 0 ? res.messages : (res.message ? [res.message] : [])
+              // We cannot read latest state synchronously; derive based on previous local push
+              return [...messages, ...delta]
+            })(),
             userId: uid,
             updatedAt: new Date().toISOString()
           }, { merge: true })
@@ -195,19 +226,25 @@ export default function AIChat({ onAIReply }: AIChatProps) {
     <Box sx={{
       display: 'flex', flexDirection: 'column', alignItems: 'stretch',
       height: '100%', width: '100%', m: 0,
-      color: 'white', boxSizing: 'border-box', overflowX: 'hidden',
+      color: 'white', boxSizing: 'border-box', overflowX: 'hidden', position: 'relative',
       background: 'linear-gradient(160deg, #0f0f0f, #121212)'
     }}>
       {/* Messages */}
-      <Box sx={{ 
+      <Box ref={listRef} onWheel={(e)=>e.stopPropagation()} onTouchMove={(e)=>e.stopPropagation()} sx={{ 
         flex: 1, 
+        minHeight: 0,
+        height: '100%',
         overflowY: 'auto', 
         overflowX: 'hidden', 
         py: 2, 
         px: 2,
         display: 'flex',
         flexDirection: 'column',
-        gap: 1.5
+        gap: 1.5,
+        scrollBehavior: 'smooth',
+        overscrollBehaviorY: 'contain',
+        WebkitOverflowScrolling: 'touch',
+        touchAction: 'pan-y'
       }}>
         {messages.map((m, idx) => (
           <Box key={idx} sx={{ 
@@ -216,7 +253,7 @@ export default function AIChat({ onAIReply }: AIChatProps) {
             alignItems: 'flex-start'
           }}>
             <Box sx={{
-              maxWidth: '85%',
+              maxWidth: '95%',
               p: 1.5,
               borderRadius: 3,
               bgcolor: m.sender === 'user' 
@@ -231,7 +268,7 @@ export default function AIChat({ onAIReply }: AIChatProps) {
                 : '0 0 8px rgba(0,0,0,0.1)'
             }}>
               <Typography variant="body2" sx={{ 
-                whiteSpace: 'pre-wrap', 
+                whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
                 lineHeight: 1.4
               }}>
@@ -311,6 +348,17 @@ export default function AIChat({ onAIReply }: AIChatProps) {
           </IconButton>
         </Box>
       </Box>
+      {/* Scroll to bottom helper */}
+      {!isAtBottom && (
+        <Box sx={{ position: 'absolute', right: 16, bottom: 76 }}>
+          <IconButton size="small" onClick={() => {
+            const el = listRef.current
+            if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+          }} aria-label="scroll-bottom" sx={{ bgcolor: 'rgba(0,0,0,0.5)', color: 'white', '&:hover': { bgcolor: 'rgba(0,0,0,0.6)' } }}>
+            ↓
+          </IconButton>
+        </Box>
+      )}
     </Box>
   )
 }

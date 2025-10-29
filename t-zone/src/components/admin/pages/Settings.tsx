@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useUserData } from '../../../services/userData'
+import { getFirebase } from '../../../lib/firebase'
 
 type Settings = {
   siteName: string
@@ -38,8 +39,17 @@ export default function Settings() {
     try {
       setLoading(true)
       // Backend first
-      const response = await fetch('http://localhost:5175/api/admin-dashboard/settings')
-      if (response.ok) {
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let response: Response | undefined
+      if (API_BASE) {
+        const { auth } = getFirebase()
+        const token = await auth.currentUser?.getIdToken()
+        response = await fetch(`${API_BASE}/api/admin-dashboard/settings`, {
+          mode: 'cors',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        })
+      }
+      if (response && response.ok) {
         const data = await response.json()
         setSettings(prev => ({ ...prev, ...(data.settings || {}) }))
         return
@@ -61,9 +71,12 @@ export default function Settings() {
   async function handleSave() {
     try {
       setSaving(true)
-      const res = await fetch('http://localhost:5175/api/admin-dashboard/settings', {
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+      const res = await fetch(`${API_BASE}/api/admin-dashboard/settings`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: JSON.stringify(settings),
       })
       if (!res.ok) throw new Error('Failed to save settings')

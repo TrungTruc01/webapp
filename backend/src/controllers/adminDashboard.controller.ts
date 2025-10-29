@@ -247,28 +247,84 @@ export const getTopUsers = async (req: Request, res: Response) => {
 // Dashboard tổng hợp
 export const getAdminDashboard = async (req: Request, res: Response) => {
   try {
-    // Lấy tất cả dữ liệu trong một request
-    const overviewStats = await getOverviewStatsData();
-    const contentStats = await getContentStatsData();
-    const trainingTrends = await getTrainingTrendsData();
-    const weeklyMinutes = await getWeeklyMinutesData();
-    const recentActivities = await getRecentActivitiesData();
-    const topUsers = await getTopUsersData();
-    const activityStats = await getActivityStatsData();
+    // Lấy tất cả dữ liệu trong một request (chịu lỗi từng phần, không fail toàn bộ)
+    const results = await Promise.allSettled([
+      getOverviewStatsData(),
+      getContentStatsData(),
+      getTrainingTrendsData(),
+      getWeeklyMinutesData(),
+      getRecentActivitiesData(),
+      getTopUsersData(),
+      getActivityStatsData(),
+    ]);
+
+    const [
+      overviewStatsRes,
+      contentStatsRes,
+      trainingTrendsRes,
+      weeklyMinutesRes,
+      recentActivitiesRes,
+      topUsersRes,
+      activityStatsRes,
+    ] = results;
+
+    const overview = overviewStatsRes.status === 'fulfilled' ? overviewStatsRes.value : {
+      totalUsers: 0,
+      activeUsers: 0,
+      activeUsersPercentage: 0,
+      newUsersToday: 0,
+      supportRequests: 0,
+      trends: { totalUsersTrend: 0, activeUsersTrend: 0, newUsersTrend: 0, supportRequestsTrend: 0 },
+    };
+
+    const content = contentStatsRes.status === 'fulfilled' ? contentStatsRes.value : {
+      exercises: 0,
+      challenges: 0,
+      achievements: 0,
+    };
+
+    const trends = trainingTrendsRes.status === 'fulfilled' ? trainingTrendsRes.value : [];
+    const weekly = weeklyMinutesRes.status === 'fulfilled' ? weeklyMinutesRes.value : [];
+    const activities = recentActivitiesRes.status === 'fulfilled' ? recentActivitiesRes.value : [];
+    const topUsers = topUsersRes.status === 'fulfilled' ? topUsersRes.value : [];
+    const activityStats = activityStatsRes.status === 'fulfilled' ? activityStatsRes.value : {
+      running: { count: 0, trend: 0, label: 'hoạt động' },
+      meditation: { count: 0, trend: 0, label: 'phiên thiền' },
+      nutrition: { count: 0, trend: 0, label: 'bữa ăn ghi nhận' },
+    };
 
     res.json({
-      overview: overviewStats,
-      content: contentStats,
-      trends: trainingTrends,
-      weekly: weeklyMinutes,
-      activities: recentActivities,
-      topUsers: topUsers,
-      activityStats: activityStats
+      overview,
+      content,
+      trends,
+      weekly,
+      activities,
+      topUsers,
+      activityStats,
     });
 
   } catch (error) {
     console.error('Error fetching admin dashboard:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    res.status(200).json({
+      overview: {
+        totalUsers: 0,
+        activeUsers: 0,
+        activeUsersPercentage: 0,
+        newUsersToday: 0,
+        supportRequests: 0,
+        trends: { totalUsersTrend: 0, activeUsersTrend: 0, newUsersTrend: 0, supportRequestsTrend: 0 },
+      },
+      content: { exercises: 0, challenges: 0, achievements: 0 },
+      trends: [],
+      weekly: [],
+      activities: [],
+      topUsers: [],
+      activityStats: {
+        running: { count: 0, trend: 0, label: 'hoạt động' },
+        meditation: { count: 0, trend: 0, label: 'phiên thiền' },
+        nutrition: { count: 0, trend: 0, label: 'bữa ăn ghi nhận' },
+      },
+    });
   }
 };
 

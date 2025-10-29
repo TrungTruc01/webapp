@@ -6,6 +6,12 @@ service cloud.firestore {
     function isAuthenticated() {
       return request.auth != null;
     }
+    // Helper: path segment matches current user (by uid or email local-part)
+    function isSelf(username) {
+      return (request.auth != null && request.auth.uid == username) ||
+             (request.auth != null && request.auth.token.email != null &&
+              request.auth.token.email.split('@')[0] == username);
+    }
     
     // Helper function to check if user is admin (simplified)
     function isAdmin() {
@@ -21,8 +27,13 @@ service cloud.firestore {
     // Users collection - users can read/write their own data, admins can read all
     match /users/{username} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && 
-                      (request.auth.token.email.split('@')[0] == username || isAdmin());
+      allow write: if isAuthenticated() && (isSelf(username) || isAdmin());
+
+      // Per-user favorites subcollection
+      // Users can read/write only their own favorites
+      match /favorites/{favoriteId} {
+        allow read, write: if isAuthenticated() && isSelf(username);
+      }
     }
     
     // User stats - users can read/write their own stats, admins can read all
@@ -113,7 +124,7 @@ service cloud.firestore {
     // User challenges - users can read/write their own challenge progress
     match /user_challenges/{userChallengeId} {
       allow read: if isAuthenticated();
-      allow create: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAuthenticated() && 
                                (request.auth.uid == resource.data.userId || isAdmin());
     }
@@ -140,6 +151,12 @@ service cloud.firestore {
     // Media library - users can read all, admins can write
     match /media_library/{mediaId} {
       allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Explore content - public read, admins (or authenticated in dev) can write
+    match /explore_content/{contentId} {
+      allow read: if true;
       allow write: if isAdmin();
     }
 

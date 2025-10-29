@@ -98,6 +98,68 @@ export default function Dashboard() {
               newUsersToday: data.overview.newUsersToday,
               completedChallenges: data.content.completedChallenges || 0
             })
+
+            // Enrich counts from Firestore if backend returns zeros
+            try {
+              const needOverlay = !data.content?.exercises || !data.content?.challenges || !data.content?.achievements
+              const { auth } = getFirebase()
+              if (needOverlay && auth.currentUser && !auth.currentUser.isAnonymous) {
+                const [exSnap, chSnap, achSnap] = await Promise.all([
+                  getDocs(collection(db, 'exercises')),
+                  getDocs(collection(db, 'challenges')),
+                  getDocs(collection(db, 'achievements')),
+                ])
+                setStats((prev) => ({
+                  ...prev,
+                  exercises: exSnap.size || prev.exercises,
+                  challenges: chSnap.size || prev.challenges,
+                  achievements: achSnap.size || prev.achievements,
+                }))
+              }
+              // Overlay overview numbers as well when backend returns very low/zero values
+              const overlayOverview = (!data.overview?.totalUsers || data.overview?.totalUsers === 0)
+                || (!data.overview?.newUsersToday || data.overview?.newUsersToday === 0)
+                || (!data.overview?.supportRequests || data.overview?.supportRequests === 0)
+                || (!data.overview?.activeUsers || data.overview?.activeUsers === 0)
+
+              if (overlayOverview && auth.currentUser && !auth.currentUser.isAnonymous) {
+                const now = new Date()
+                const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+                const [usersSnap, supportsSnap, activitiesSnap] = await Promise.all([
+                  getDocs(collection(db, 'users')),
+                  getDocs(collection(db, 'support_tickets')),
+                  getDocs(collection(db, 'activity_logs')),
+                ])
+
+                const totalUsersOverlay = usersSnap.size
+                const newUsersTodayOverlay = usersSnap.docs.filter(d => {
+                  const v: any = d.data()
+                  const t = v?.createdAt?.toDate ? v.createdAt.toDate() : (v?.createdAt ? new Date(v.createdAt) : null)
+                  return t ? t >= startOfDay : false
+                }).length
+                const supportPendingOverlay = supportsSnap.docs.filter(d => String((d.data() as any)?.status || 'new') !== 'resolved').length
+                // Distinct users with activity in last 7 days (capped by total users)
+                const sevenDaysAgoOv = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+                const distinctActiveOv = new Set<string>()
+                for (const ad of activitiesSnap.docs) {
+                  const a: any = ad.data()
+                  const when = a?.createdAt?.toDate ? a.createdAt.toDate() : (a?.createdAt ? new Date(a.createdAt) : new Date())
+                  if (when >= sevenDaysAgoOv) {
+                    const key = String(a.userId || a.username || a.user || a.userName || ad.id)
+                    distinctActiveOv.add(key)
+                  }
+                }
+                const activeUsersOverlay = Math.min(totalUsersOverlay, distinctActiveOv.size)
+
+                setStats((prev) => ({
+                  ...prev,
+                  totalUsers: totalUsersOverlay || prev.totalUsers,
+                  newUsersToday: newUsersTodayOverlay || prev.newUsersToday,
+                  supportTickets: supportPendingOverlay || prev.supportTickets,
+                  activeUsers: activeUsersOverlay || prev.activeUsers,
+                }))
+              }
+            } catch {}
             
             // Store trends data for use in StatCard components
             setTrends(data.overview.trends || {
@@ -134,9 +196,8 @@ export default function Dashboard() {
 
       // Fallback to Firestore if backend API is not available
       // Load real data from Firestore
-      const [usersSnap, adminsSnap, exercisesSnap, challengesSnap, achievementsSnap, supportsSnap, activitiesSnap] = await Promise.all([
+      const [usersSnap, exercisesSnap, challengesSnap, achievementsSnap, supportsSnap, activitiesSnap] = await Promise.all([
         getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'admin')),
         getDocs(collection(db, 'exercises')),
         getDocs(collection(db, 'challenges')),
         getDocs(collection(db, 'achievements')),
@@ -144,7 +205,7 @@ export default function Dashboard() {
         getDocs(collection(db, 'activity_logs'))
       ])
 
-      const totalUsers = usersSnap.size + adminsSnap.size
+      const totalUsers = usersSnap.size
 
       // Build activity aggregates from activity_logs
       const activityDocs = activitiesSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))
@@ -232,9 +293,20 @@ export default function Dashboard() {
       // Approx total calories if present
       const totalCalories = activityDocs.reduce((sum, a) => sum + Number(a.calories || 0), 0)
 
+      // Active users (fallback): distinct users with activity in last 7 days
+      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
+      const distinctActive = new Set<string>()
+      for (const a of activityDocs) {
+        const when = toDate(a.createdAt || a.timestamp || a.date)
+        if (when >= sevenDaysAgo) {
+          const key = String(a.userId || a.username || a.user || a.userName || a.id)
+          distinctActive.add(key)
+        }
+      }
+
       setStats({
         totalUsers,
-        activeUsers: Math.max(activitiesSnap.size, Math.floor(totalUsers * 0.5)),
+        activeUsers: Math.min(totalUsers, distinctActive.size),
         todayActivities,
         totalCalories,
         exercises: exercisesSnap.size,

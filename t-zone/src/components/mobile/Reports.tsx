@@ -1,16 +1,22 @@
 import { Box, Container, IconButton, Paper, Stack, Typography, ToggleButtonGroup, ToggleButton, LinearProgress } from '@mui/material'
 import IosShareIcon from '@mui/icons-material/IosShare'
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer } from 'recharts'
+import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, BarChart, Bar, Tooltip, CartesianGrid } from 'recharts'
+import { motion } from 'framer-motion'
 import { useMemo, useState, useEffect } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useActivityLogs } from '../../hooks/useFirebase'
 import jsPDF from 'jspdf'
 import 'jspdf-autotable'
 
 export function Reports() {
-  const { logs: activityLogs, loading: logsLoading } = useActivityLogs()
+  const navigate = useNavigate()
+  const { logs: activityLogs, loading: logsLoading } = useActivityLogs(120)
 
   // UI state
   const [scope, setScope] = useState<'week' | 'month'>('week')
+  const [chartType, setChartType] = useState<'line' | 'bar'>('line')
+  const [metric, setMetric] = useState<'steps' | 'time' | 'distance'>('steps')
   const [tip, setTip] = useState<any>(null)
 
   // Scroll to top when component mounts
@@ -20,25 +26,39 @@ export function Reports() {
 
   // Generate data from Firebase activity logs
   const weekData = useMemo(() => {
-    if (!activityLogs.length) return []
-    
-    const last7Days = Array.from({ length: 7 }, (_, i) => {
-      const date = new Date()
-      date.setDate(date.getDate() - i)
-      return date.toISOString().split('T')[0]
-    }).reverse()
+    if (!activityLogs.length) {
+      // Still generate Mon->Sun labels with zero values
+      const labels = ['Th 2','Th 3','Th 4','Th 5','Th 6','Th 7','CN']
+      return labels.map(l => ({ date: l, steps: 0, distance: 0, time: 0, calories: 0, sessions: 0 }))
+    }
 
-    return last7Days.map(date => {
-      const dayLogs = activityLogs.filter(log => 
-        log.date && new Date(log.date).toISOString().split('T')[0] === date
-      )
-      
+    // Get current week starting Monday
+    const now = new Date()
+    const weekday = (now.getDay() + 6) % 7 // Monday=0 ... Sunday=6
+    const weekStart = new Date(now)
+    weekStart.setDate(now.getDate() - weekday)
+    weekStart.setHours(0, 0, 0, 0)
+
+    const labels = ['Th 2','Th 3','Th 4','Th 5','Th 6','Th 7','CN']
+
+    return Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(weekStart)
+      date.setDate(weekStart.getDate() + i)
+      const dateKey = date.toISOString().split('T')[0]
+
+      const dayLogs = activityLogs.filter(log => {
+        if (!log.date) return false
+        const key = new Date(log.date).toISOString().split('T')[0]
+        return key === dateKey
+      })
+
       return {
-        date: new Date(date).toLocaleDateString('vi-VN', { weekday: 'short' }),
+        date: labels[i],
         steps: dayLogs.reduce((sum, log) => sum + (log.distance ? Math.round(log.distance * 1000) : 0), 0),
         distance: dayLogs.reduce((sum, log) => sum + (log.distance || 0), 0),
         time: dayLogs.reduce((sum, log) => sum + (log.duration || 0), 0),
-        calories: dayLogs.reduce((sum, log) => sum + (log.calories || 0), 0)
+        calories: dayLogs.reduce((sum, log) => sum + (log.calories || 0), 0),
+        sessions: dayLogs.length
       }
     })
   }, [activityLogs])
@@ -62,7 +82,8 @@ export function Reports() {
         steps: dayLogs.reduce((sum, log) => sum + (log.distance ? Math.round(log.distance * 1000) : 0), 0),
         distance: dayLogs.reduce((sum, log) => sum + (log.distance || 0), 0),
         time: dayLogs.reduce((sum, log) => sum + (log.duration || 0), 0),
-        calories: dayLogs.reduce((sum, log) => sum + (log.calories || 0), 0)
+        calories: dayLogs.reduce((sum, log) => sum + (log.calories || 0), 0),
+        sessions: dayLogs.length
       }
     })
   }, [activityLogs])
@@ -155,6 +176,43 @@ export function Reports() {
     setTip({ text: tipText, icon: tipIcon })
   }, [weekData, monthData, scope, totals])
 
+  // Common helpers for chart
+  const currentData = useMemo(() => (scope === 'week' ? weekData : monthData), [scope, weekData, monthData])
+  const maxSteps = useMemo(() => currentData.reduce((m, d) => Math.max(m, d.steps || 0), 0), [currentData])
+
+  const CustomTooltip = ({ active, payload, label }: any) => {
+    if (!active || !payload || !payload.length) return null
+    const item = payload[0]
+    const unit = metric === 'steps' ? 'bước' : metric === 'time' ? 'phút' : 'km'
+    const value = metric === 'distance' ? (Number(item.value).toFixed(2)) : Math.round(Number(item.value))
+    return (
+      <Paper
+        elevation={0}
+        sx={{
+          px: 1.5,
+          py: 1,
+          borderRadius: '12px',
+          background: 'rgba(17,24,39,0.7)',
+          border: '1px solid rgba(255,255,255,0.12)'
+        }}
+      >
+        <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.8)', display: 'block' }}>{`Ngày: ${label}`}</Typography>
+        <Typography variant="caption" sx={{ color: '#a7f3d0', display: 'block' }}>{`Số buổi tập: ${item.payload?.sessions || 0}`}</Typography>
+        <Typography variant="caption" sx={{ color: '#86efac' }}>{`Giá trị: ${value} ${unit}`}</Typography>
+      </Paper>
+    )
+  }
+
+  const HighlightDot = (props: any) => {
+    const { cx, cy, value } = props
+    if (value === maxSteps && value > 0) {
+      return (
+        <text x={cx} y={cy - 8} textAnchor="middle" fontSize={14}>🔥</text>
+      )
+    }
+    return null
+  }
+
   // Export to PDF
   const handleExportPDF = () => {
     const doc = new jsPDF()
@@ -183,7 +241,7 @@ export function Reports() {
   }
 
   return (
-    <Container maxWidth="sm" sx={{ py: 2, pb: 10 }}>
+    <Container maxWidth={false} disableGutters sx={{ py: 0, pb: 10, px: 0 }}>
       {/* Header */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 3 }}>
         <Box>
@@ -194,21 +252,38 @@ export function Reports() {
             Theo dõi tiến độ của bạn
           </Typography>
         </Box>
+        <Stack direction="row" spacing={1}>
           <IconButton 
-          onClick={handleExportPDF}
+            onClick={() => navigate('/reports/calendar')}
             sx={{
-            bgcolor: 'rgba(16, 185, 129, 0.2)',
-            border: '1px solid rgba(16, 185, 129, 0.3)',
+              bgcolor: 'rgba(16, 185, 129, 0.15)',
+              border: '1px solid rgba(16, 185, 129, 0.3)',
               '&:hover': {
-              bgcolor: 'rgba(16, 185, 129, 0.3)',
-              boxShadow: '0 0 20px rgba(16, 185, 129, 0.5)',
-              transform: 'scale(1.05)'
-            },
-            transition: 'all 0.3s ease'
-          }}
-        >
-          <IosShareIcon sx={{ color: '#10b981' }} />
+                bgcolor: 'rgba(16, 185, 129, 0.25)',
+                boxShadow: '0 0 20px rgba(16, 185, 129, 0.5)',
+                transform: 'scale(1.05)'
+              },
+              transition: 'all 0.3s ease'
+            }}
+          >
+            <CalendarMonthIcon sx={{ color: '#10b981' }} />
           </IconButton>
+          <IconButton 
+            onClick={handleExportPDF}
+            sx={{
+              bgcolor: 'rgba(16, 185, 129, 0.2)',
+              border: '1px solid rgba(16, 185, 129, 0.3)',
+              '&:hover': {
+                bgcolor: 'rgba(16, 185, 129, 0.3)',
+                boxShadow: '0 0 20px rgba(16, 185, 129, 0.5)',
+                transform: 'scale(1.05)'
+              },
+              transition: 'all 0.3s ease'
+            }}
+          >
+            <IosShareIcon sx={{ color: '#10b981' }} />
+          </IconButton>
+        </Stack>
       </Stack>
 
       {/* Scope Toggle */}
@@ -344,42 +419,71 @@ export function Reports() {
               </Stack>
 
       {/* Chart */}
-      <Paper 
-        elevation={0}
-                    sx={{ 
-          p: 2, 
-          mb: 3, 
-          borderRadius: '16px',
-          background: 'rgba(255,255,255,0.05)',
-          border: '1px solid rgba(255,255,255,0.1)'
-        }}
-      >
-        <Typography variant="subtitle1" sx={{ fontWeight: 700, mb: 2 }}>
-          Biểu đồ hoạt động
-                  </Typography>
-        <Box sx={{ height: 200 }}>
-                <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={scope === 'week' ? weekData : monthData}>
-              <XAxis 
-                dataKey="date" 
-                tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }}
-                axisLine={{ stroke: 'rgba(255,255,255,0.3)' }}
-              />
-              <YAxis 
-                tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }}
-                axisLine={{ stroke: 'rgba(255,255,255,0.3)' }}
-              />
-                    <Line 
-                      type="monotone" 
-                dataKey="steps" 
-                stroke="#10b981" 
-                strokeWidth={2}
-                dot={{ fill: '#10b981', strokeWidth: 2, r: 4 }}
-                    />
-                  </LineChart>
-                </ResponsiveContainer>
-              </Box>
-          </Paper>
+      <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4 }}>
+        <Paper 
+          elevation={0}
+          sx={{ 
+            p: 2, 
+            mb: 3, 
+            borderRadius: '16px',
+            background: 'rgba(255,255,255,0.06)',
+            border: '1px solid rgba(255,255,255,0.12)',
+            backdropFilter: 'blur(8px)',
+            boxShadow: '0 10px 30px rgba(0,0,0,0.25)'
+          }}
+        >
+          <Stack spacing={1.25} sx={{ mb: 2 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+              Biểu đồ hoạt động
+            </Typography>
+            <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
+              <ToggleButtonGroup value={metric} exclusive onChange={(_, v) => v && setMetric(v)} size="small">
+                <ToggleButton value="steps" sx={{ color: 'rgba(255,255,255,0.7)' }}>Bước</ToggleButton>
+                <ToggleButton value="time" sx={{ color: 'rgba(255,255,255,0.7)' }}>Phút</ToggleButton>
+                <ToggleButton value="distance" sx={{ color: 'rgba(255,255,255,0.7)' }}>Km</ToggleButton>
+              </ToggleButtonGroup>
+              <ToggleButtonGroup value={chartType} exclusive onChange={(_, v) => v && setChartType(v)} size="small">
+                <ToggleButton value="line" sx={{ color: 'rgba(255,255,255,0.7)' }}>Đường</ToggleButton>
+                <ToggleButton value="bar" sx={{ color: 'rgba(255,255,255,0.7)' }}>Cột</ToggleButton>
+              </ToggleButtonGroup>
+            </Stack>
+          </Stack>
+          <Box sx={{ height: 220 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              {chartType === 'line' ? (
+                <LineChart data={currentData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="lineGradient" x1="0" y1="0" x2="1" y2="0">
+                      <stop offset="0%" stopColor="#4ade80" />
+                      <stop offset="100%" stopColor="#22c55e" />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                  <XAxis dataKey="date" type="category" scale="band" padding={{ left: 0, right: 0 }} interval={0} allowDuplicatedCategory={false} tickMargin={6} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
+                  <YAxis width={28} tickMargin={0} allowDecimals={metric !== 'distance'} tickFormatter={(v)=> metric==='distance'? `${Number(v).toFixed(1)}`: `${v}`} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
+                  <Tooltip content={<CustomTooltip />} cursor={{ stroke: 'rgba(255,255,255,0.15)' }} />
+                  <Line type="monotone" dataKey={metric} stroke="url(#lineGradient)" strokeWidth={3} dot={{ r: 3, strokeWidth: 0 }} activeDot={{ r: 5 }} isAnimationActive animationDuration={600} />
+                  <Line type="monotone" dataKey={metric} stroke="#0000" dot={<HighlightDot />} />
+                </LineChart>
+              ) : (
+                <BarChart data={currentData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#4ade80" />
+                      <stop offset="100%" stopColor="#22c55e" />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
+                  <XAxis dataKey="date" scale="band" interval={0} allowDuplicatedCategory={false} tickMargin={6} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
+                  <YAxis width={28} tickMargin={0} allowDecimals={metric !== 'distance'} tickFormatter={(v)=> metric==='distance'? `${Number(v).toFixed(1)}`: `${v}`} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
+                  <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
+                  <Bar dataKey={metric} fill="url(#barGradient)" radius={[8, 8, 4, 4]} isAnimationActive animationDuration={600} />
+                </BarChart>
+              )}
+            </ResponsiveContainer>
+          </Box>
+        </Paper>
+      </motion.div>
 
       {/* Activity Types */}
           <Paper 

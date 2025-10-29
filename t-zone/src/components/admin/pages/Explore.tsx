@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { collection, getDocs, query, setDoc, doc, serverTimestamp } from 'firebase/firestore'
-import { db } from '../../../lib/firebase'
+import { collection, getDocs, query, setDoc, doc, serverTimestamp, updateDoc, deleteDoc } from 'firebase/firestore'
+import { db, getFirebase } from '../../../lib/firebase'
 
 type Exercise = {
   id: string
@@ -28,7 +28,11 @@ type ExploreContent = {
 export default function ExploreAdmin() {
   const [loading, setLoading] = useState(true)
   const [exercises, setExercises] = useState<Exercise[]>([])
+  const [meditations, setMeditations] = useState<Array<{ id: string; title: string; image?: string }>>([])
+  const [runs, setRuns] = useState<Array<{ id: string; title: string; image?: string }>>([])
   const [contents, setContents] = useState<ExploreContent[]>([])
+  const [showModal, setShowModal] = useState(false)
+  const [form, setForm] = useState<Partial<ExploreContent>>({ title: '', image: '', tag: '', category: 'general', visible: true })
 
   // filters
   const [filterType, setFilterType] = useState<string>('all')
@@ -38,10 +42,29 @@ export default function ExploreAdmin() {
     const load = async () => {
       try {
         setLoading(true)
-        const [exSnap, ctSnap] = await Promise.all([
-          getDocs(query(collection(db, 'exercises'))),
-          getDocs(query(collection(db, 'explore_content')))
-        ])
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          setExercises([])
+          setContents([])
+          return
+        }
+        let exSnap, ctSnap, medSnap, runSnap
+        try {
+          ;[exSnap, medSnap, runSnap, ctSnap] = await Promise.all([
+            getDocs(query(collection(db, 'exercises'))),
+            getDocs(query(collection(db, 'meditations'))),
+            getDocs(query(collection(db, 'run_activities'))),
+            getDocs(query(collection(db, 'explore_content')))
+          ])
+          // Fallback: some datasets may live in alternate collections
+          if (!medSnap || medSnap.empty) {
+            try { medSnap = await getDocs(query(collection(db, 'meditation_sessions'))) } catch {}
+          }
+        } catch {
+          setExercises([])
+          setContents([])
+          return
+        }
 
         const normalizeDate = (v: any) => (v && typeof v.toDate === 'function') ? v.toDate() : (v instanceof Date ? v : undefined)
 
@@ -75,6 +98,11 @@ export default function ExploreAdmin() {
         })
 
         setExercises(ex)
+        setMeditations(medSnap.docs.map(d => {
+          const data: any = d.data()
+          return { id: d.id, title: data.title || data.name || 'Phiên thiền', image: data.image || data.thumbnail || '' }
+        }))
+        setRuns(runSnap.docs.map(d => ({ id: d.id, title: (d.data() as any)?.username ? `${(d.data() as any)?.username} - ${Math.round(((d.data() as any)?.distance || 0))} km` : 'Chạy bộ', image: '' })))
         setContents(ct)
       } finally {
         setLoading(false)
@@ -107,59 +135,8 @@ export default function ExploreAdmin() {
           <p className="text-white/60 mt-1">Quản lý xu hướng và nội dung hiển thị cho người dùng</p>
         </div>
         <div className="flex gap-2">
-          <button
-            onClick={async () => {
-              try {
-                setLoading(true)
-                // Seed exercises (if collection trống sẽ thêm một số mẫu)
-                const seedExercises: Exercise[] = [
-                  { id: 'ex-seed-001', name: 'Push-ups', image: '', type: 'strength', level: 'beginner', trainedCount: 120, likedCount: 80 },
-                  { id: 'ex-seed-002', name: 'Plank', image: '', type: 'core', level: 'beginner', trainedCount: 95, likedCount: 70 },
-                  { id: 'ex-seed-003', name: 'Burpees', image: '', type: 'cardio', level: 'intermediate', trainedCount: 140, likedCount: 60 },
-                  { id: 'ex-seed-004', name: 'Squats', image: '', type: 'strength', level: 'beginner', trainedCount: 160, likedCount: 110 },
-                  { id: 'ex-seed-005', name: 'Yoga Flow', image: '', type: 'yoga', level: 'easy', trainedCount: 75, likedCount: 90 },
-                ]
-                await Promise.all(seedExercises.map(e => setDoc(doc(db, 'exercises', e.id), {
-                  name: e.name,
-                  image: e.image,
-                  type: e.type,
-                  level: e.level,
-                  trainedCount: e.trainedCount,
-                  likedCount: e.likedCount,
-                  updatedAt: serverTimestamp(),
-                }, { merge: true })))
-
-                // Seed explore content
-                const seedContents: ExploreContent[] = [
-                  { id: 'exp-001', title: 'Tập toàn thân tại nhà', image: '', tag: 'workout', category: 'general', visible: true },
-                  { id: 'exp-002', title: '5 động tác core cơ bản', image: '', tag: 'core', category: 'strength', visible: true },
-                  { id: 'exp-003', title: 'Hướng dẫn plank đúng cách', image: '', tag: 'guide', category: 'core', visible: true },
-                ]
-                await Promise.all(seedContents.map(c => setDoc(doc(db, 'explore_content', c.id), {
-                  title: c.title,
-                  image: c.image,
-                  tag: c.tag,
-                  category: c.category,
-                  visible: c.visible !== false,
-                  createdAt: serverTimestamp(),
-                  updatedAt: serverTimestamp(),
-                }, { merge: true })))
-
-                // Reload after seed
-                const [exSnap, ctSnap] = await Promise.all([
-                  getDocs(query(collection(db, 'exercises'))),
-                  getDocs(query(collection(db, 'explore_content')))
-                ])
-                const normalizeDate = (v: any) => (v && typeof v.toDate === 'function') ? v.toDate() : (v instanceof Date ? v : undefined)
-                setExercises(exSnap.docs.map(d => { const data: any = d.data(); return ({ id: d.id, name: data.name || 'Bài tập', image: data.image, type: data.type, category: data.category, level: data.level, trainedCount: data.trainedCount || 0, likedCount: data.likedCount || 0, updatedAt: normalizeDate(data.updatedAt) }) as Exercise }))
-                setContents(ctSnap.docs.map(d => { const data: any = d.data(); return ({ id: d.id, title: data.title || 'Nội dung', image: data.image, tag: data.tag, category: data.category, visible: data.visible !== false, createdAt: normalizeDate(data.createdAt), updatedAt: normalizeDate(data.updatedAt) }) as ExploreContent }))
-              } finally {
-                setLoading(false)
-              }
-            }}
-            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
-          >
-            ✨ Tạo dữ liệu mẫu
+          <button onClick={() => setShowModal(true)} className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white">
+            ➕ Thêm nội dung
           </button>
         </div>
       </div>
@@ -189,6 +166,88 @@ export default function ExploreAdmin() {
         <div className="flex items-center gap-2 text-white/70">Tổng bài tập: <span className="text-white">{exercises.length}</span></div>
       </div>
 
+      {/* Add Content Modal */}
+      {showModal && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+          <div className="bg-gradient-to-br from-gray-900 to-gray-800 rounded-2xl border border-white/10 w-full max-w-lg p-6 space-y-4">
+            <div className="text-lg font-semibold text-white">Thêm nội dung Khám phá</div>
+            <div className="grid grid-cols-1 gap-3">
+              <input value={form.title || ''} onChange={(e)=>setForm({...form, title: e.target.value})} placeholder="Tiêu đề" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white outline-none" />
+              <input value={form.image || ''} onChange={(e)=>setForm({...form, image: e.target.value})} placeholder="Ảnh (URL)" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white outline-none" />
+            <div className="grid grid-cols-2 gap-3">
+                <input value={form.tag || ''} onChange={(e)=>setForm({...form, tag: e.target.value})} placeholder="Tag" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white outline-none" />
+                <input value={form.category || ''} onChange={(e)=>setForm({...form, category: e.target.value})} placeholder="Danh mục" className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white outline-none" />
+              </div>
+            {/* Link nguồn: luyện tập / thiền / chạy bộ */}
+            <div className="grid grid-cols-1 gap-2">
+              <select onChange={(e)=>{
+                const v = e.target.value
+                if (v.startsWith('ex:')) {
+                  const id = v.slice(3); const it = exercises.find(x=>x.id===id);
+                  if (it) setForm(f=>({...f, title: it.name, image: it.image || '', tag: it.type || '', category: it.category || 'workout'}))
+                } else if (v.startsWith('med:')) {
+                  const id = v.slice(4); const it = meditations.find(x=>x.id===id);
+                  if (it) setForm(f=>({...f, title: it.title, image: it.image || '', tag: 'meditation', category: 'meditation'}))
+                } else if (v.startsWith('run:')) {
+                  const id = v.slice(4); const it = runs.find(x=>x.id===id);
+                  if (it) setForm(f=>({...f, title: it.title, image: '', tag: 'running', category: 'running'}))
+                }
+              }} className="w-full bg-white/5 border border-white/10 rounded-lg px-3 py-2 text-white outline-none">
+                <option value="">Chọn nhanh từ dữ liệu có sẵn…</option>
+                <optgroup label="Bài tập (luyện tập)">
+                  {exercises.map(e=> <option key={e.id} value={`ex:${e.id}`}>{e.name}</option>)}
+                </optgroup>
+                <optgroup label="Thiền">
+                  {meditations.map(m=> <option key={m.id} value={`med:${m.id}`}>{m.title}</option>)}
+                </optgroup>
+                <optgroup label="Chạy bộ (hoạt động)">
+                  {runs.map(r=> <option key={r.id} value={`run:${r.id}`}>{r.title}</option>)}
+                </optgroup>
+              </select>
+            </div>
+              <label className="flex items-center gap-2 text-white/80 text-sm">
+                <input type="checkbox" checked={form.visible !== false} onChange={(e)=>setForm({...form, visible: e.target.checked})} />
+                Hiển thị (public)
+              </label>
+            </div>
+            <div className="flex gap-2 justify-end">
+              <button onClick={()=>setShowModal(false)} className="px-4 py-2 rounded-lg bg-white/10 text-white">Hủy</button>
+              <button
+                onClick={async()=>{
+                  try {
+                    setLoading(true)
+                    const { auth } = getFirebase()
+                    if (!auth.currentUser || auth.currentUser.isAnonymous) {
+                      alert('Bạn cần đăng nhập tài khoản admin để thêm nội dung')
+                      return
+                    }
+                    if (!form.title) { alert('Vui lòng nhập tiêu đề'); return }
+                    const id = `exp-${Date.now()}`
+                    await setDoc(doc(db, 'explore_content', id), {
+                      title: form.title || 'Nội dung',
+                      image: form.image || '',
+                      tag: form.tag || '',
+                      category: form.category || 'general',
+                      visible: form.visible !== false,
+                      createdAt: serverTimestamp(),
+                      updatedAt: serverTimestamp(),
+                    }, { merge: true })
+                    // reload
+                    const ctSnap = await getDocs(query(collection(db, 'explore_content')))
+                    const normalizeDate = (v: any) => (v && typeof v.toDate === 'function') ? v.toDate() : (v instanceof Date ? v : undefined)
+                    setContents(ctSnap.docs.map(d => { const data: any = d.data(); return ({ id: d.id, title: data.title || 'Nội dung', image: data.image, tag: data.tag, category: data.category, visible: data.visible !== false, createdAt: normalizeDate(data.createdAt), updatedAt: normalizeDate(data.updatedAt) }) as ExploreContent }))
+                    setShowModal(false)
+                  } catch (e) {
+                    console.warn('Add explore content failed:', e)
+                    alert('Không thể thêm nội dung (kiểm tra quyền Firestore).')
+                  } finally { setLoading(false) }
+                }}
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white"
+              >Lưu</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Popular section */}
       <div className="tz-card p-6 space-y-4">
         <div className="flex items-center justify-between">
@@ -315,9 +374,19 @@ export default function ExploreAdmin() {
                 </div>
                 <div className="text-white/60 text-sm">{c.tag || c.category}</div>
                 <div className="flex gap-2 pt-1">
-                  <button className="px-3 py-1.5 text-sm rounded bg-blue-500/20 text-blue-300">✏️ Sửa</button>
-                  <button className="px-3 py-1.5 text-sm rounded bg-white/10 text-white/70">👁️ Ẩn/Hiện</button>
-                  <button className="px-3 py-1.5 text-sm rounded bg-red-500/20 text-red-300">🗑️ Xóa</button>
+                  <button
+                    onClick={()=>{ setForm({ id: c.id, title: c.title, image: c.image, tag: c.tag, category: c.category, visible: c.visible }); setShowModal(true) }}
+                    className="px-3 py-1.5 text-sm rounded bg-blue-500/20 text-blue-300">✏️ Sửa</button>
+                  <button
+                    onClick={async()=>{
+                      try { setLoading(true); await updateDoc(doc(db,'explore_content', c.id), { visible: !c.visible, updatedAt: serverTimestamp() });
+                        setContents(prev=> prev.map(x=> x.id===c.id ? { ...x, visible: !c.visible } : x)) }
+                      finally { setLoading(false) }
+                    }}
+                    className="px-3 py-1.5 text-sm rounded bg-white/10 text-white/70">👁️ Ẩn/Hiện</button>
+                  <button
+                    onClick={async()=>{ if (!confirm('Xóa nội dung này?')) return; try { setLoading(true); await deleteDoc(doc(db,'explore_content', c.id)); setContents(prev=>prev.filter(x=>x.id!==c.id)) } finally { setLoading(false) } }}
+                    className="px-3 py-1.5 text-sm rounded bg-red-500/20 text-red-300">🗑️ Xóa</button>
                 </div>
               </div>
             </div>

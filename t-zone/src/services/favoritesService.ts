@@ -10,6 +10,8 @@ import {
   Timestamp
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
+// Optional backend sync can be enabled via VITE_ENABLE_FAVORITES_SYNC=true
+const ENABLE_SYNC = (typeof window !== 'undefined' && (window as any).import?.meta?.env?.VITE_ENABLE_FAVORITES_SYNC === 'true')
 
 export interface FavoriteExercise {
   id?: string
@@ -44,8 +46,8 @@ class FavoritesServiceImpl implements FavoritesService {
         createdAt: Timestamp.now()
       })
 
-      // Sync to backend
-      await this.syncToBackend(userId, [{
+      // Fire-and-forget optional sync to backend
+      void this.syncToBackend(userId, [{
         id: docRef.id,
         ...exercise,
         createdAt: Timestamp.now()
@@ -68,8 +70,8 @@ class FavoritesServiceImpl implements FavoritesService {
       const deletePromises = snapshot.docs.map(doc => deleteDoc(doc.ref))
       await Promise.all(deletePromises)
 
-      // Sync to backend
-      await this.syncToBackend(userId, [])
+      // Fire-and-forget optional sync to backend
+      void this.syncToBackend(userId, [])
     } catch (error) {
       console.error('Error removing favorite:', error)
       throw error
@@ -111,13 +113,14 @@ class FavoritesServiceImpl implements FavoritesService {
 
   async syncToBackend(userId: string, favorites: FavoriteExercise[]): Promise<void> {
     try {
-      const API_BASE = (typeof window !== 'undefined' && (window as any).import?.meta?.env?.VITE_API_BASE) || (typeof window !== 'undefined' && window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      if (!ENABLE_SYNC) return
+      const API_BASE = (typeof window !== 'undefined' && (window as any).import?.meta?.env?.VITE_API_BASE) || ''
       if (!API_BASE) return
 
       const token = await (await import('../lib/firebase')).auth.currentUser?.getIdToken()
       if (!token) return
 
-      await fetch(`${API_BASE}/api/favorites/sync`, {
+      const res = await fetch(`${API_BASE}/api/favorites/sync`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -135,8 +138,10 @@ class FavoritesServiceImpl implements FavoritesService {
           }))
         })
       })
+      // Ignore non-2xx to avoid noisy console during local dev where endpoint may not exist
+      if (!res.ok) return
     } catch (error) {
-      console.error('Error syncing favorites to backend:', error)
+      // Swallow errors: backend sync is best-effort only
     }
   }
 }

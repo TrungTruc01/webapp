@@ -10,6 +10,7 @@ import {
   where, 
   getDocs, 
   addDoc, 
+  setDoc,
   updateDoc, 
   doc, 
   orderBy,
@@ -45,6 +46,8 @@ export interface UserChallenge {
   progress: number
   currentValue: number
   lastUpdated: Date
+  points?: number // Điểm số đạt được từ thử thách
+  score?: number // Tổng điểm của người dùng
 }
 
 export interface UserProfile {
@@ -220,36 +223,125 @@ class FirebaseService {
       where('userId', '==', userId)
     )
     const snapshot = await getDocs(q)
-    return snapshot.docs.map(doc => ({ 
-      id: doc.id, 
-      ...doc.data(),
-      joinedAt: doc.data().joinedAt?.toDate() || new Date(),
-      lastUpdated: doc.data().lastUpdated?.toDate() || new Date()
-    } as UserChallenge))
+    const userChallenges = snapshot.docs.map(doc => {
+      const data = doc.data()
+      return {
+        id: doc.id,
+        ...data,
+        joinedAt: data.joinedAt?.toDate() || new Date(),
+        lastUpdated: data.lastUpdated?.toDate() || new Date(),
+        points: data.points || 0,
+        score: data.score || 0
+      } as UserChallenge
+    })
+    // Sort by joinedAt descending on client side to avoid composite index requirement
+    userChallenges.sort((a, b) => b.joinedAt.getTime() - a.joinedAt.getTime())
+    console.log(`📊 Loaded ${userChallenges.length} user challenges for userId: ${userId}`)
+    return userChallenges
   }
 
   async joinChallenge(userId: string, challengeId: string): Promise<UserChallenge> {
-    const newChallenge: Omit<UserChallenge, 'id'> = {
+    // Check if already joined - query only by userId first to avoid composite index
+    const userChallengesQuery = query(
+      collection(db, 'user_challenges'),
+      where('userId', '==', userId)
+    )
+    const userChallengesDocs = await getDocs(userChallengesQuery)
+    
+    // Filter on client side to find matching challengeId
+    const existingDoc = userChallengesDocs.docs.find(doc => doc.data().challengeId === challengeId)
+    
+    if (existingDoc) {
+      // Already joined, return existing
+      const data = existingDoc.data()
+      return {
+        id: existingDoc.id,
+        ...data,
+        joinedAt: data.joinedAt?.toDate() || new Date(),
+        lastUpdated: data.lastUpdated?.toDate() || new Date(),
+        points: data.points || 0,
+        score: data.score || 0
+      } as UserChallenge
+    }
+    
+    // Create new user challenge with short ID
+    // Use only alphanumeric fragments to avoid exposing roles like "admin:" in IDs
+    const sanitize = (s: string) => (s || '').replace(/[^a-zA-Z0-9]/g, '')
+    const uidFrag = sanitize(userId).slice(-6) || Math.random().toString(36).slice(2, 8)
+    const chFrag = sanitize(challengeId).slice(-6) || Math.random().toString(36).slice(2, 8)
+    const timestamp = Date.now().toString(36).slice(-6)
+    const shortId = `uc_${uidFrag}_${chFrag}_${timestamp}`.toLowerCase()
+    
+    const newChallenge: UserChallenge = {
+      id: shortId,
       userId,
       challengeId,
       joinedAt: new Date(),
       status: 'active',
       progress: 0,
       currentValue: 0,
+      points: 0,
+      score: 0,
       lastUpdated: new Date(),
     }
-    const docRef = await addDoc(collection(db, 'user_challenges'), newChallenge)
-    return { ...newChallenge, id: docRef.id }
+    
+    // Use setDoc with custom ID instead of addDoc
+    const docRef = doc(db, 'user_challenges', shortId)
+    await setDoc(docRef, {
+      userId: newChallenge.userId,
+      challengeId: newChallenge.challengeId,
+      joinedAt: newChallenge.joinedAt,
+      status: newChallenge.status,
+      progress: newChallenge.progress,
+      currentValue: newChallenge.currentValue,
+      points: newChallenge.points,
+      score: newChallenge.score,
+      lastUpdated: newChallenge.lastUpdated,
+    })
+    console.log('✅ Created user_challenge with short ID:', shortId, newChallenge)
+    return newChallenge
   }
 
-  async updateChallengeProgress(userChallengeId: string, progress: number, currentValue: number): Promise<void> {
+  async updateChallengeProgress(userChallengeId: string, progress: number, currentValue: number, points?: number): Promise<void> {
     const userChallengeRef = doc(db, 'user_challenges', userChallengeId)
-    await updateDoc(userChallengeRef, {
+    const updateData: any = {
       progress,
       currentValue,
       lastUpdated: new Date(),
       status: progress >= 100 ? 'completed' : 'active',
-    })
+    }
+    
+    // Add points if provided
+    if (points !== undefined) {
+      updateData.points = points
+    }
+    
+    // Calculate total score if challenge is completed
+    if (progress >= 100) {
+      const userChallengeDoc = await getDoc(userChallengeRef)
+      const userChallenge = userChallengeDoc.data() as UserChallenge
+      
+      // Update user's total score
+      await this.updateUserScore(userChallenge.userId, points || 0)
+    }
+    
+    await updateDoc(userChallengeRef, updateData)
+    console.log('✅ Updated user_challenge progress:', userChallengeId, updateData)
+  }
+  
+  // Update user's total score
+  async updateUserScore(userId: string, pointsToAdd: number): Promise<void> {
+    const userRef = doc(db, 'users', userId)
+    const userDoc = await getDoc(userRef)
+    
+    if (userDoc.exists()) {
+      const currentScore = userDoc.data().totalScore || 0
+      await updateDoc(userRef, {
+        totalScore: currentScore + pointsToAdd,
+        updatedAt: new Date()
+      })
+      console.log('✅ Updated user score:', userId, 'New total:', currentScore + pointsToAdd)
+    }
   }
 
   // User Profile methods

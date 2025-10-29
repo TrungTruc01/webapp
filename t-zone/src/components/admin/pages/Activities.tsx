@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { deleteDoc, doc } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
+import { getFirebase } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
 
@@ -45,14 +46,22 @@ export default function Activities() {
       // Try backend API first (MySQL primary for activities)
       try {
         console.log('Trying backend API...')
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/activities', {
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-        })
-        console.log('Backend API response status:', response.status)
-        if (response.ok) {
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+        let response: Response | undefined
+        if (API_BASE) {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          response = await fetch(`${API_BASE}/api/admin-dashboard/activities`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+          })
+        }
+        console.log('Backend API response status:', response ? response.status : 'no-response')
+        if (response?.ok) {
           const data = await response.json()
           console.log('Backend API data received:', data.activities?.length || 0, 'activities')
           const formatted: RunActivity[] = (data.activities || []).map((a: any) => ({
@@ -71,7 +80,7 @@ export default function Activities() {
           }))
           setActivities(formatted)
           return
-        } else {
+        } else if (response) {
           console.log(`Backend API returned ${response.status}, falling back to Firebase`)
           const errorText = await response.text()
           console.log('Backend API error response:', errorText)
@@ -80,7 +89,7 @@ export default function Activities() {
         console.log('Backend API not available, falling back to Firebase:', apiError)
       }
       
-      // Fallback to mock data instead of Firebase
+      // Fallback to mock data instead of Firebase (avoid Firestore perms issues)
       console.log('Backend API failed, using mock data...')
       const mockData: RunActivity[] = Array.from({ length: 12 }).map((_, i) => ({
         id: `mock-${i}`,

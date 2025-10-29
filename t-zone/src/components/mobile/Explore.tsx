@@ -1,10 +1,12 @@
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useCallback } from 'react'
 import { Box, Chip, Container, IconButton, InputBase, Paper, Stack, Typography, Button, SwipeableDrawer, Divider } from '@mui/material'
 import SearchIcon from '@mui/icons-material/Search'
 import FavoriteBorderIcon from '@mui/icons-material/FavoriteBorder'
 import FavoriteIcon from '@mui/icons-material/Favorite'
 import ShareIcon from '@mui/icons-material/Share'
 import FilterListIcon from '@mui/icons-material/FilterList'
+import { useAuth } from '../../hooks/useFirebase'
+import { favoritesService } from '../../services/favoritesService'
 
 type Workout = {
   id: string
@@ -34,11 +36,49 @@ export function Explore() {
   const [duration, setDuration] = useState<string>('')
   const [favorites, setFavorites] = useState<Record<string, boolean>>({})
   const [filterOpen, setFilterOpen] = useState(false)
+  const { user } = useAuth()
 
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
+
+  // Subscribe to favorites of current user and mirror into local state
+  useEffect(() => {
+    if (!user) {
+      setFavorites({})
+      return
+    }
+    const unsubscribe = favoritesService.subscribeToFavorites(user.uid, (list) => {
+      const map: Record<string, boolean> = {}
+      list.forEach((f) => { map[f.exerciseId] = true })
+      setFavorites(map)
+    })
+    return unsubscribe
+  }, [user])
+
+  const toggleFavorite = useCallback(async (workout: Workout) => {
+    if (!user) return
+    const isFav = !!favorites[workout.id]
+    // optimistic UI
+    setFavorites(prev => ({ ...prev, [workout.id]: !isFav }))
+    try {
+      if (isFav) {
+        await favoritesService.removeFavorite(user.uid, workout.id)
+      } else {
+        await favoritesService.addFavorite(user.uid, {
+          exerciseId: workout.id,
+          name: workout.title,
+          type: 'workout',
+          level: workout.level,
+          image: workout.thumbnail || ''
+        })
+      }
+    } catch (e) {
+      // rollback on error
+      setFavorites(prev => ({ ...prev, [workout.id]: isFav }))
+    }
+  }, [user, favorites])
 
   const items = useMemo(() => {
     return MOCK_WORKOUTS.filter((w) =>
@@ -185,7 +225,7 @@ export function Explore() {
                       transform: 'scale(1.1)'
                     }
                   }}
-                  onClick={() => setFavorites({ ...favorites, [w.id]: !favorites[w.id] })}
+                  onClick={() => toggleFavorite(w)}
                 >
                   {favorites[w.id] ? <FavoriteIcon fontSize="small" sx={{ color: '#ef4444' }} /> : <FavoriteBorderIcon fontSize="small" />}
                 </IconButton>

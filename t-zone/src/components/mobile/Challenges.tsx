@@ -416,10 +416,15 @@ export function Challenges() {
               item={c} 
               onJoin={async (id) => {
                 try {
-                  await joinChallenge(id)
+                  console.log('🎯 Joining challenge:', id)
+                  const result = await joinChallenge(id)
+                  console.log('✅ Join challenge result:', result)
                   alert('Đã tham gia thử thách!')
+                  // Force refresh user challenges
+                  window.location.reload()
                 } catch (e) {
-                  console.error('joinChallenge error', e)
+                  console.error('❌ joinChallenge error', e)
+                  alert('Có lỗi xảy ra khi tham gia thử thách. Vui lòng thử lại.')
                 }
               }}
               onComplete={async (challenge) => {

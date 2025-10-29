@@ -46,6 +46,7 @@ import { UserDataProvider } from './services/userData.tsx'
 import { useUserData } from './services/userData.tsx'
 import { MobileFirebaseProvider } from './components/MobileFirebaseIntegration'
 import GlobalAIChat from './components/GlobalAIChat'
+import AIBackground from './components/AIBackground'
 import SurveyDemo from './components/survey/SurveyDemo'
 import SurveyTestPage from './components/survey/SurveyTestPage'
 import SurveyIntegrationTest from './components/survey/SurveyIntegrationTest'
@@ -59,6 +60,7 @@ function AppShell() {
   const isAdminLogin = location.pathname === '/admin/login'
   const { uid, loading, data } = useUserData()
   const userRole = data?.role || 'user'
+  const onHome = location.pathname === '/'
 
   // Debug logging
   if (uid && data) {
@@ -179,8 +181,10 @@ function AppShell() {
         </Routes>
       </main>
       {!isMobile && !isAuthRoute && !isAdminRoute && <Footer />}
-      {/* Floating AI chat across the app */}
-      {!isAdminRoute && !isAuthRoute ? <GlobalAIChat /> : null}
+      {/* Background AI connection across all routes */}
+      <AIBackground />
+      {/* Floating AI chat: only show on homepage */}
+      {!isAuthRoute && onHome ? <GlobalAIChat /> : null}
     </Box>
   )
 }
