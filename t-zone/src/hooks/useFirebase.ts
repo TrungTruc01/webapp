@@ -142,7 +142,8 @@ export const useUserChallenges = () => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchUserChallenges = async () => {
+    let unsubscribe: any;
+    const listen = async () => {
       if (!isAuthenticated || !user) {
         setUserChallenges([]);
         setLoading(false);
@@ -150,16 +151,36 @@ export const useUserChallenges = () => {
       }
       try {
         setLoading(true);
-        const fetchedUserChallenges = await firebaseService.getUserChallenges(user.uid);
-        setUserChallenges(fetchedUserChallenges);
+        // Prefer realtime from consolidated user_challenge_state/{uid}
+        const { db } = await import('../lib/firebase');
+        const { doc, onSnapshot } = await import('firebase/firestore');
+        const ref: any = doc(db as any, 'user_challenge_state', user.uid);
+        unsubscribe = onSnapshot(ref, (snap: any) => {
+          if (!snap.exists()) { setUserChallenges([]); setLoading(false); return; }
+          const state: any = snap.data() || {};
+          const entries = state.entries || {};
+          const list = Object.values(entries).map((e: any) => ({
+            id: e.id, userId: e.userId, challengeId: e.challengeId,
+            joinedAt: (e.joinedAt?.toDate ? e.joinedAt.toDate() : new Date(e.joinedAt)),
+            status: e.status, progress: e.progress, currentValue: e.currentValue,
+            lastUpdated: (e.lastUpdated?.toDate ? e.lastUpdated.toDate() : new Date(e.lastUpdated)),
+            points: e.points || 0, score: state.totalScore || 0,
+          }));
+          list.sort((a: any, b: any) => b.joinedAt.getTime() - a.joinedAt.getTime());
+          setUserChallenges(list as any);
+          setLoading(false);
+        }, (err: any) => {
+          console.error('user_challenge_state realtime error', err);
+          setLoading(false);
+        });
       } catch (err) {
-        setError('Failed to fetch user challenges');
-        console.error('Error fetching user challenges:', err);
-      } finally {
+        setError('Failed to listen user challenges');
+        console.error('Error listening user challenges:', err);
         setLoading(false);
       }
     };
-    fetchUserChallenges();
+    listen();
+    return () => { if (typeof unsubscribe === 'function') unsubscribe(); };
   }, [isAuthenticated, user]);
 
   const joinChallenge = useCallback(async (challengeId: string) => {
@@ -354,6 +375,37 @@ export const useExercises = () => {
     }
     load()
   }, [])
+
+  return { items, loading, error }
+}
+
+// ==================== USER WORKOUTS (linked to challenges) ====================
+export const useUserWorkouts = () => {
+  const { user, isAuthenticated } = useAuth()
+  const [items, setItems] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const load = async () => {
+      if (!isAuthenticated || !user) {
+        setItems([])
+        setLoading(false)
+        return
+      }
+      try {
+        setLoading(true)
+        const list = await firebaseService.getUserWorkouts(user.uid)
+        setItems(list)
+      } catch (err) {
+        setError('Không tải được workouts gắn với thử thách')
+        console.error('getUserWorkouts error:', err)
+      } finally {
+        setLoading(false)
+      }
+    }
+    load()
+  }, [isAuthenticated, user])
 
   return { items, loading, error }
 }

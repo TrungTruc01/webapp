@@ -125,27 +125,32 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         // Use consistent username resolution - prioritize email prefix for consistency
         const emailPrefix = user.email ? user.email.split('@')[0] : ''
         console.log('📧 Email prefix for username:', emailPrefix)
-        
-        let res = await fetch('/api/users/me', { headers: { Authorization: `Bearer ${token}` } })
-        if (!res.ok) {
-          if (res.status === 404) {
-            // Auto-register with Google if signed-in but user not found
-            const reg = await fetch('/api/auth/register-google', { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
-            if (reg.ok) {
-              res = await fetch('/api/users/me', { headers: { Authorization: `Bearer ${token}` } })
+
+        // Only call backend if explicitly configured to avoid proxy errors in dev
+        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE as string | undefined
+        if (API_BASE) {
+          let res = await fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
+          if (!res.ok) {
+            if (res.status === 404) {
+              const reg = await fetch(`${API_BASE}/api/auth/register-google`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } })
+              if (reg.ok) {
+                res = await fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
+              }
             }
           }
-        }
-        if (res.ok) {
-          mysql = await res.json()
-          // Use backend username if available, otherwise fallback to email prefix
-          uname = String(mysql?.username || emailPrefix).trim()
-          console.log('🗄️ MySQL user data:', mysql)
-          console.log('👤 Resolved username:', uname)
+          if (res.ok) {
+            mysql = await res.json()
+            uname = String(mysql?.username || emailPrefix).trim()
+            console.log('🗄️ MySQL user data:', mysql)
+            console.log('👤 Resolved username:', uname)
+          } else {
+            uname = emailPrefix
+            console.log('📧 Using email-based username as fallback:', uname)
+          }
         } else {
-          // Fallback to email prefix if backend fails
+          // No API_BASE set: skip backend, use email prefix
           uname = emailPrefix
-          console.log('📧 Using email-based username as fallback:', uname)
+          console.log('⏭️ Skipping backend /api/users/me (no VITE_API_BASE), using email:', uname)
         }
       } catch (e) {
         console.warn('Backend /api/users/me failed, using email fallback:', e)
@@ -272,26 +277,21 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           console.log('👤 Regular user detected, subscribing to users collection')
           console.log('🔍 Looking for Firestore document:', `users/${uname}`)
           
-          // Check if user has old admin document and remove it
+          // Check if user has old admin documents; if present, log and skip client-side delete
+          // Cleanup should be handled by a privileged backend task or admin user
           try {
             const adminRef = doc(db, 'admin', uname)
             const adminDoc = await getDoc(adminRef)
             if (adminDoc.exists()) {
-              console.log('⚠️ Found old admin document for regular user, removing it')
-              await setDoc(adminRef, {}, { merge: false }) // Clear the document
-              console.log('🗑️ Removed old admin document')
+              console.info('⚠️ Old admin document detected for regular user. Skipping client-side cleanup (requires elevated permissions).')
             }
-            
-            // Also check for old admin AI chat document
             const oldAiChatRef = doc(db, 'ai_chat', `admin:${uname}`)
             const oldAiChatDoc = await getDoc(oldAiChatRef)
             if (oldAiChatDoc.exists()) {
-              console.log('⚠️ Found old admin AI chat document, removing it')
-              await setDoc(oldAiChatRef, {}, { merge: false }) // Clear the document
-              console.log('🗑️ Removed old admin AI chat document')
+              console.info('⚠️ Old admin AI chat document detected. Skipping client-side cleanup (requires elevated permissions).')
             }
-          } catch (cleanupErr) {
-            console.warn('Failed to cleanup old admin documents:', cleanupErr)
+          } catch {
+            // Silently ignore; lack of read/metadata shouldn't block regular flow
           }
           
           const userRef = doc(db, 'users', uname)

@@ -2,7 +2,7 @@ import { Pie, PieChart, Cell } from 'recharts'
 import { Box, Button, Collapse, Stack, Typography } from '@mui/material'
 import DirectionsRunIcon from '@mui/icons-material/DirectionsRun'
 import SelfImprovementIcon from '@mui/icons-material/SelfImprovement'
-import FitnessCenterIcon from '@mui/icons-material/FitnessCenter'
+
 import RestaurantIcon from '@mui/icons-material/Restaurant'
 import LeaderboardIcon from '@mui/icons-material/Leaderboard'
 import WatchIcon from '@mui/icons-material/Watch'
@@ -201,7 +201,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     const quick = [
         { icon: <DirectionsRunIcon />, label: 'Chạy bộ', route: '/run' },
         { icon: <SelfImprovementIcon />, label: 'Thiền', route: '/meditation' },
-        { icon: <FitnessCenterIcon />, label: 'Tập luyện', route: '/workout' },
+       // { icon: <FitnessCenterIcon />, label: 'Tập luyện', route: '/workout' },
         { icon: <RestaurantIcon />, label: 'Chế độ ăn', route: '/nutrition' },
         { icon: <LeaderboardIcon />, label: 'Xếp hạng', route: '/ranking' },
         { icon: <WatchIcon />, label: 'Smartwatch', route: '/smartwatch' },

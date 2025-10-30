@@ -17,7 +17,10 @@ const envSchema = z.object({
   ADMIN_FULL_NAME: z.string().optional(),
   ADMIN_USERNAME: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
-  AI_MODEL: z.string().default('gemini-2.5-flash')
+  AI_MODEL: z.string().default('gemini-2.5-flash'),
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -50,7 +53,12 @@ export const env = {
   ai: {
     geminiApiKey: parsed.data.GEMINI_API_KEY || 'AIzaSyBestYdyavV97-e3ZKWJmPrHHQgVva0fK0',
     model: parsed.data.AI_MODEL
-  }
+  },
+  cloudinary: {
+    cloudName: parsed.data.CLOUDINARY_CLOUD_NAME || 'dkzirn7jd',
+    apiKey: parsed.data.CLOUDINARY_API_KEY || '213866779385455',
+    apiSecret: parsed.data.CLOUDINARY_API_SECRET || 'LDKstzFmC-S7C-wnPaEt7b8ApFo',
+  },
 };
 
 export type AppEnv = typeof env;

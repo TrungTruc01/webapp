@@ -10,9 +10,23 @@ const GlobalAIChat: React.FC = () => {
     try { return window.localStorage.getItem('ai_chat_open') === '1' } catch { return false }
   })
   const [toast, setToast] = useState<{ open: boolean, text: string }>({ open: false, text: '' })
+  const [blocked, setBlocked] = useState<boolean>(false)
 
   useEffect(() => {
     try { window.localStorage.setItem('ai_chat_open', open ? '1' : '0') } catch {}
+  }, [open])
+
+  // Hide chat bubble while survey modal is open (to avoid covering actions)
+  useEffect(() => {
+    const check = () => {
+      const hasSurvey = typeof document !== 'undefined' && !!document.querySelector('[data-survey-modal="true"]')
+      setBlocked(hasSurvey)
+      if (hasSurvey && open) setOpen(false)
+    }
+    check()
+    const observer = new MutationObserver(() => check())
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
   }, [open])
 
   const handleAIReply = useCallback((text: string) => {
@@ -57,10 +71,11 @@ const GlobalAIChat: React.FC = () => {
   return (
     <>
       {/* Invisible overlay to block background scroll/touch when open */}
-      {open && (
+      {open && !blocked && (
         <Box sx={{ position: 'fixed', inset: 0, zIndex: 9998 }} />
       )}
       {/* Fixed container at bottom-right */}
+      {!blocked && (
       <Box sx={bubbleSx}>
         {/* Chat panel */}
         <Slide direction="up" in={open} mountOnEnter unmountOnExit>
@@ -110,6 +125,7 @@ const GlobalAIChat: React.FC = () => {
           {open ? <CloseIcon sx={{ color: '#121212' }} /> : <ChatIcon sx={{ color: '#121212' }} />}
         </Fab>
       </Box>
+      )}
 
       <Snackbar
         open={toast.open}

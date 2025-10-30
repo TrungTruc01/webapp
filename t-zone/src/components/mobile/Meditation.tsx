@@ -31,7 +31,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
-import { useMeditationSessions, useAuth, useMeditations, useActivityLogs, useUserChallenges } from '../../hooks/useFirebase'
+import { useMeditationSessions, useAuth, useMeditations, useActivityLogs, useUserChallenges, useChallenges } from '../../hooks/useFirebase'
 import firebaseService from '../../services/firebaseService'
 
 
@@ -42,6 +42,7 @@ export function Meditation() {
   const { items, loading } = useMeditations()
   const { addActivityLog } = useActivityLogs(50)
   const { updateProgress, userChallenges } = useUserChallenges()
+  const { challenges } = useChallenges()
   
   // State management
   const [searchTerm, setSearchTerm] = useState('')
@@ -123,6 +124,30 @@ export function Meditation() {
     
     return matchesSearch
   })
+
+  // Joined meditation challenges built from user_challenge_state and challenges meta
+  const meditationChallengeWorkouts = (() => {
+    try {
+      const metaById: Record<string, any> = {}
+      if (Array.isArray(challenges)) challenges.forEach((c: any) => (metaById[c.id] = c))
+      const onlyMeditation = (Array.isArray(userChallenges) ? userChallenges : []).filter((uc: any) => {
+        const meta = metaById[uc.challengeId] || {}
+        return (meta.type === 'meditation')
+      })
+      return onlyMeditation.map((uc: any) => {
+        const meta = metaById[uc.challengeId] || {}
+        return {
+          id: uc.id || uc.challengeId,
+          title: meta.title || `Thử thách ${uc.challengeId}`,
+          description: meta.description || '',
+          duration: meta.targetValue || 15,
+          progress: Math.round(uc.progress || 0),
+        }
+      })
+    } catch {
+      return []
+    }
+  })()
 
   // Get category icon
   const getCategoryIcon = (category: string) => {
@@ -357,6 +382,27 @@ export function Meditation() {
             </Button>
           </Stack>
         </motion.div>
+
+        {/* Joined Meditation Challenges (from user_challenge_state) */}
+        {meditationChallengeWorkouts.length > 0 && (
+          <Box sx={{ mb: 3 }}>
+            <Typography variant="subtitle1" sx={{ color: '#F0F5F5', fontWeight: 700, mb: 1.5 }}>
+              Thử thách thiền đã tham gia
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 2, overflowX: 'auto', pb: 1 }}>
+              {meditationChallengeWorkouts.map((cw: any) => (
+                <Paper key={cw.id} sx={{ minWidth: 240, borderRadius: 3, p: 2, background: 'rgba(42,42,42,0.4)', border: '1px solid rgba(0,255,198,0.2)' }}>
+                  <Typography variant="subtitle2" sx={{ color: '#F0F5F5', fontWeight: 700, mb: 1 }}>{cw.title}</Typography>
+                  <Typography variant="caption" sx={{ color: '#9ca3af', display: 'block', mb: 1 }}>{cw.description}</Typography>
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <Chip label={`${cw.progress}%`} size="small" sx={{ bgcolor: 'rgba(0,255,198,0.15)', color: '#00FFC6', border: '1px solid rgba(0,255,198,0.3)' }} />
+                    <Chip label={`${cw.duration}p`} size="small" sx={{ bgcolor: 'rgba(255,255,255,0.08)', color: '#F0F5F5' }} />
+                  </Stack>
+                </Paper>
+              ))}
+            </Box>
+          </Box>
+        )}
 
         {/* Meditation Cards */}
         <motion.div

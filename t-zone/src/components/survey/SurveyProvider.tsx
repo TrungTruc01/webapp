@@ -68,7 +68,7 @@ export const SurveyProvider: React.FC<SurveyProviderProps> = ({
       {children}
       
       <SurveyModal
-        isVisible={surveyState.isVisible}
+        isVisible={surveyState.isVisible || (!surveyState.isCompleted && !surveyState.isSkipped)}
         onClose={hideSurvey}
         onComplete={handleCompleteSurvey}
         onSkip={skipSurvey}

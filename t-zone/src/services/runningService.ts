@@ -1,6 +1,5 @@
 import {
   collection,
-  addDoc,
   query,
   where,
   orderBy,
@@ -9,7 +8,8 @@ import {
   Timestamp,
   doc,
   updateDoc,
-  getDoc
+  getDoc,
+  setDoc
 } from 'firebase/firestore'
 import { db, auth } from '../lib/firebase'
 import { LatLngTuple } from 'leaflet'
@@ -104,8 +104,11 @@ export class RunningService {
         updatedAt: Timestamp.now()
       }
 
-      const docRef = await addDoc(collection(db, this.collectionName), sessionData)
-      return docRef.id
+      // Use compact deterministic id: `se_${uid}_${millis}`
+      const id = `se_${user.uid}_${Timestamp.now().toMillis()}`
+      const sessionRef = doc(db, this.collectionName, id)
+      await setDoc(sessionRef, sessionData)
+      return id
     } catch (error) {
       console.error('Error starting running session:', error)
       throw error

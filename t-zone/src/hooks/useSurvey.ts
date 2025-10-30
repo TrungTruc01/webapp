@@ -11,6 +11,11 @@ interface UseSurveyReturn {
   updateSurveyData: (data: Partial<SurveyData>) => void;
 }
 
+// Chuẩn hóa dữ liệu trước khi lưu: giữ nguyên các enum theo type để tránh lỗi TS
+function normalizeSurveyValues<T extends Partial<SurveyData>>(data: T): T {
+  return data;
+}
+
 export const useSurvey = (userId?: string): UseSurveyReturn => {
   const [surveyState, setSurveyState] = useState<SurveyState>({
     currentStep: 1,
@@ -30,24 +35,25 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
 
   const checkSurveyStatus = async (userId: string) => {
     try {
-      // Check Firebase for user's survey status
+      // Luôn kiểm tra trực tiếp trên Firestore (bỏ qua cached/localStorage nếu muốn logic bắt buộc khảo sát)
       const firebaseData = await surveyService.getSurveyData(userId);
-      
       if (firebaseData) {
         if (firebaseData.survey_completed) {
           setSurveyState(prev => ({
             ...prev,
             isCompleted: true,
+            isVisible: false,
             data: firebaseData
           }));
         } else if (firebaseData.survey_skipped) {
           setSurveyState(prev => ({
             ...prev,
             isSkipped: true,
+            isVisible: false,
             data: firebaseData
           }));
         } else {
-          // Survey in progress, show it
+          // Đã có doc nhưng chưa xong/bỏ qua, vẫn hiện
           setSurveyState(prev => ({
             ...prev,
             isVisible: true,
@@ -55,42 +61,22 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
           }));
         }
       } else {
-        // Check localStorage as fallback
-        const savedData = localStorage.getItem(`survey_${userId}`);
-        if (savedData) {
-          const data = JSON.parse(savedData);
-          if (data.survey_completed) {
-            setSurveyState(prev => ({
-              ...prev,
-              isCompleted: true,
-              data
-            }));
-          } else if (data.survey_skipped) {
-            setSurveyState(prev => ({
-              ...prev,
-              isSkipped: true,
-              data
-            }));
-          }
-        } else {
-          // New user, show survey
-          setSurveyState(prev => ({
-            ...prev,
-            isVisible: true
-          }));
-        }
+        // Không có doc: bắt buộc hiện khảo sát
+        setSurveyState(prev => ({
+          ...prev,
+          isCompleted: false,
+          isSkipped: false,
+          isVisible: true,
+          data: {}
+        }));
       }
     } catch (error) {
       console.error('Error checking survey status:', error);
-      // Fallback to localStorage
-      const savedData = localStorage.getItem(`survey_${userId}`);
-      if (savedData) {
-        const data = JSON.parse(savedData);
-        setSurveyState(prev => ({
-          ...prev,
-          data
-        }));
-      }
+      setSurveyState(prev => ({
+        ...prev,
+        isVisible: true,
+        data: {}
+      }));
     }
   };
 
@@ -119,13 +105,16 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
 
     // Save to localStorage as backup
     if (userId) {
-      localStorage.setItem(`survey_${userId}`, JSON.stringify(data));
+      localStorage.setItem(`survey_${userId}`, JSON.stringify(normalizeSurveyValues(data)));
     }
 
-    // Save to Firebase and sync to backend
+    // Save to Firebase and sync to backend ONLY when user is authenticated
     try {
-      await surveyService.saveSurveyData(userId || 'anonymous', data);
-      await surveyService.markSurveyCompleted(userId || 'anonymous');
+      if (userId) {
+        const vnData = normalizeSurveyValues(data);
+        await surveyService.saveSurveyData(userId, vnData);
+        await surveyService.markSurveyCompleted(userId);
+      }
     } catch (error) {
       console.error('Error saving survey to Firebase:', error);
       // Data is still saved in localStorage, so user experience is not affected
@@ -149,13 +138,16 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
 
     // Save to localStorage as backup
     if (userId) {
-      localStorage.setItem(`survey_${userId}`, JSON.stringify(skippedData));
+      localStorage.setItem(`survey_${userId}`, JSON.stringify(normalizeSurveyValues(skippedData)));
     }
 
-    // Save to Firebase
+    // Save to Firebase ONLY when user is authenticated
     try {
-      await surveyService.saveSurveyData(userId || 'anonymous', skippedData);
-      await surveyService.markSurveySkipped(userId || 'anonymous');
+      if (userId) {
+        const vnData = normalizeSurveyValues(skippedData);
+        await surveyService.saveSurveyData(userId, vnData);
+        await surveyService.markSurveySkipped(userId);
+      }
     } catch (error) {
       console.error('Error saving skipped survey to Firebase:', error);
     }
@@ -170,7 +162,7 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
     // Auto-save to Firebase if user is logged in
     if (userId && Object.keys(data).length > 0) {
       try {
-        await surveyService.updateSurveyData(userId, data);
+        await surveyService.updateSurveyData(userId, normalizeSurveyValues(data));
       } catch (error) {
         console.error('Error auto-saving survey data to Firebase:', error);
       }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore'
+import { collection, getDocs, updateDoc, deleteDoc, doc, setDoc } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
 import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
@@ -167,7 +167,20 @@ export default function Challenges() {
         await updateDoc(doc(db, 'challenges', editingChallenge.id), formData as any)
         alert('✅ Cập nhật thành công!')
       } else {
-        await addDoc(collection(db, 'challenges'), {
+        // Generate sequential ID with format ch-001, ch-002, ...
+        const snapshot = await getDocs(collection(db, 'challenges'))
+        let maxNumber = 0
+        snapshot.forEach(d => {
+          const m = /^ch-(\d+)$/.exec(d.id)
+          if (m) {
+            const n = parseInt(m[1], 10)
+            if (!Number.isNaN(n) && n > maxNumber) maxNumber = n
+          }
+        })
+        const nextNumber = maxNumber + 1
+        const nextId = `ch-${String(nextNumber).padStart(3, '0')}`
+
+        await setDoc(doc(db, 'challenges', nextId), {
           ...formData,
           createdAt: new Date()
         })

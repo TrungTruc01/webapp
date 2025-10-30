@@ -25,6 +25,30 @@ class MySQLSurveyServiceImpl implements MySQLSurveyService {
         preferred_workout_days, preferred_time,
         survey_completed, survey_skipped, completed_at
       } = data;
+      // Normalize/validate values to avoid driver or schema errors
+      const normGender = gender ?? null;
+      const normAge = typeof age === 'number' ? age : (age ? Number(age) : null);
+      const normHeight = typeof height_cm === 'number' ? height_cm : (height_cm ? Number(height_cm) : null);
+      const normWeight = typeof weight_kg === 'number' ? weight_kg : (weight_kg ? Number(weight_kg) : null);
+      const normActivity = activity_level ?? null;
+      const normDiet = diet_type ?? null;
+      const normEatingHabits = Array.isArray(eating_habits) ? JSON.stringify(eating_habits) : JSON.stringify([]);
+      const normFoodAllergies = food_allergies ?? null;
+      const normGoals = Array.isArray(goals) ? JSON.stringify(goals) : JSON.stringify([]);
+      const normPrefDays = preferred_workout_days ?? null;
+      const normPrefTime = preferred_time ?? null;
+      const normCompleted = !!survey_completed;
+      const normSkipped = !!survey_skipped;
+      const completedAtDate = (() => {
+        try {
+          if (completed_at instanceof Date) return completed_at;
+          if (typeof completed_at === 'string' || typeof completed_at === 'number') {
+            const d = new Date(completed_at);
+            return isNaN(d.getTime()) ? (normCompleted ? new Date() : null) : d;
+          }
+        } catch {}
+        return normCompleted ? new Date() : null;
+      })();
 
       const query = `
         INSERT INTO user_surveys (
@@ -52,10 +76,10 @@ class MySQLSurveyServiceImpl implements MySQLSurveyService {
       `;
 
       const values = [
-        userId, gender, age, height_cm, weight_kg, activity_level,
-        diet_type, JSON.stringify(eating_habits), food_allergies, JSON.stringify(goals),
-        preferred_workout_days, preferred_time,
-        survey_completed, survey_skipped, completed_at
+        userId, normGender, normAge, normHeight, normWeight, normActivity,
+        normDiet, normEatingHabits, normFoodAllergies, normGoals,
+        normPrefDays, normPrefTime,
+        normCompleted, normSkipped, completedAtDate
       ];
 
       await connection.execute(query, values);
@@ -65,7 +89,7 @@ class MySQLSurveyServiceImpl implements MySQLSurveyService {
       
       console.log('✅ Survey data saved to MySQL:', { userId, survey_completed });
     } catch (error) {
-      console.error('❌ Error saving survey data to MySQL:', error);
+      console.error('❌ Error saving survey data to MySQL:', (error as any)?.message || error, error);
       throw error;
     } finally {
       connection.end();

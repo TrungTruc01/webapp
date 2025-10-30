@@ -26,7 +26,7 @@ export interface Challenge {
   id: string
   title: string
   description: string
-  type: 'running' | 'meditation' | 'workout' | 'nutrition' | 'general'
+  type: 'running' | 'meditation' | 'workout' | 'nutrition' | 'general' | 'cardio'
   targetValue: number
   targetUnit: string
   duration: number
@@ -35,6 +35,8 @@ export interface Challenge {
   isActive: boolean
   createdAt: Date
   updatedAt: Date
+  // Optional explicit progress mode to override heuristics: 'days' | 'minutes' | 'calories' | 'count' | 'distance'
+  progressMode?: string
 }
 
 export interface UserChallenge {
@@ -193,6 +195,23 @@ export interface ExerciseItem {
   rating?: number
 }
 
+export interface UserWorkout {
+  id?: string
+  userId: string
+  challengeId: string
+  title: string
+  description?: string
+  category: string
+  difficulty: string
+  duration: number
+  calories?: number
+  progress?: number
+  targetValue?: number
+  targetUnit?: string
+  createdAt: Date
+  updatedAt: Date
+}
+
 // ==================== FIREBASE SERVICE CLASS ====================
 
 class FirebaseService {
@@ -200,6 +219,10 @@ class FirebaseService {
   getCurrentUser(): User | null {
     return auth.currentUser
   }
+
+  // Deprecated helper (kept for compatibility in other modules)
+  // For challenge state we always use uid as document id.
+  // private async resolveUserDocId(uid: string): Promise<string> { return uid }
 
   // Challenge methods
   async getChallenges(): Promise<Challenge[]> {
@@ -218,115 +241,138 @@ class FirebaseService {
   }
 
   async getUserChallenges(userId: string): Promise<UserChallenge[]> {
-    const q = query(
-      collection(db, 'user_challenges'), 
-      where('userId', '==', userId)
-    )
-    const snapshot = await getDocs(q)
-    const userChallenges = snapshot.docs.map(doc => {
-      const data = doc.data()
-      return {
-        id: doc.id,
-        ...data,
-        joinedAt: data.joinedAt?.toDate() || new Date(),
-        lastUpdated: data.lastUpdated?.toDate() || new Date(),
-        points: data.points || 0,
-        score: data.score || 0
-      } as UserChallenge
-    })
-    // Sort by joinedAt descending on client side to avoid composite index requirement
-    userChallenges.sort((a, b) => b.joinedAt.getTime() - a.joinedAt.getTime())
-    console.log(`📊 Loaded ${userChallenges.length} user challenges for userId: ${userId}`)
-    return userChallenges
+    // Source of joined state: consolidated top-level doc user_challenge_state/{uid}
+    const ref = doc(db, 'user_challenge_state', userId)
+    const snap = await getDoc(ref)
+    if (!snap.exists()) return []
+    const state: any = snap.data() || {}
+        const entries = state.entries || {}
+    const list: UserChallenge[] = Object.values(entries).map((e: any) => ({
+          id: e.id,
+          userId: e.userId,
+          challengeId: e.challengeId,
+      joinedAt: typeof e.joinedAt?.toDate === 'function' ? e.joinedAt.toDate() : new Date(e.joinedAt),
+          status: e.status,
+          progress: e.progress,
+          currentValue: e.currentValue,
+      lastUpdated: typeof e.lastUpdated?.toDate === 'function' ? e.lastUpdated.toDate() : new Date(e.lastUpdated),
+          points: e.points || 0,
+          score: state.totalScore || 0,
+        }))
+        list.sort((a, b) => b.joinedAt.getTime() - a.joinedAt.getTime())
+        return list
   }
 
   async joinChallenge(userId: string, challengeId: string): Promise<UserChallenge> {
-    // Check if already joined - query only by userId first to avoid composite index
-    const userChallengesQuery = query(
-      collection(db, 'user_challenges'),
-      where('userId', '==', userId)
-    )
-    const userChallengesDocs = await getDocs(userChallengesQuery)
-    
-    // Filter on client side to find matching challengeId
-    const existingDoc = userChallengesDocs.docs.find(doc => doc.data().challengeId === challengeId)
-    
-    if (existingDoc) {
-      // Already joined, return existing
-      const data = existingDoc.data()
-      return {
-        id: existingDoc.id,
-        ...data,
-        joinedAt: data.joinedAt?.toDate() || new Date(),
-        lastUpdated: data.lastUpdated?.toDate() || new Date(),
-        points: data.points || 0,
-        score: data.score || 0
-      } as UserChallenge
+    // Write joined state to user_challenge_state/{uid}
+    const ref = doc(db, 'user_challenge_state', userId)
+      const now = new Date()
+    const snap = await getDoc(ref)
+    const state: any = snap.exists() ? (snap.data() as any) : {}
+    const entries = state.entries || {}
+      const existing = entries[challengeId]
+      if (existing) {
+        return {
+          id: existing.id,
+          userId: existing.userId,
+          challengeId: existing.challengeId,
+        joinedAt: typeof existing.joinedAt?.toDate === 'function' ? existing.joinedAt.toDate() : new Date(existing.joinedAt),
+          status: existing.status,
+          progress: existing.progress,
+          currentValue: existing.currentValue,
+        lastUpdated: typeof existing.lastUpdated?.toDate === 'function' ? existing.lastUpdated.toDate() : new Date(existing.lastUpdated),
+          points: existing.points || 0,
+        score: state.totalScore || 0,
+      }
     }
-    
-    // Create new user challenge with short ID
-    // Use only alphanumeric fragments to avoid exposing roles like "admin:" in IDs
-    const sanitize = (s: string) => (s || '').replace(/[^a-zA-Z0-9]/g, '')
-    const uidFrag = sanitize(userId).slice(-6) || Math.random().toString(36).slice(2, 8)
-    const chFrag = sanitize(challengeId).slice(-6) || Math.random().toString(36).slice(2, 8)
-    const timestamp = Date.now().toString(36).slice(-6)
-    const shortId = `uc_${uidFrag}_${chFrag}_${timestamp}`.toLowerCase()
-    
-    const newChallenge: UserChallenge = {
-      id: shortId,
-      userId,
-      challengeId,
-      joinedAt: new Date(),
-      status: 'active',
-      progress: 0,
-      currentValue: 0,
-      points: 0,
-      score: 0,
-      lastUpdated: new Date(),
-    }
-    
-    // Use setDoc with custom ID instead of addDoc
-    const docRef = doc(db, 'user_challenges', shortId)
-    await setDoc(docRef, {
-      userId: newChallenge.userId,
-      challengeId: newChallenge.challengeId,
-      joinedAt: newChallenge.joinedAt,
-      status: newChallenge.status,
-      progress: newChallenge.progress,
-      currentValue: newChallenge.currentValue,
-      points: newChallenge.points,
-      score: newChallenge.score,
-      lastUpdated: newChallenge.lastUpdated,
-    })
-    console.log('✅ Created user_challenge with short ID:', shortId, newChallenge)
-    return newChallenge
+    const newId = `${userId}:${challengeId}`
+      const entry = {
+        id: newId,
+        userId,
+        challengeId,
+        joinedAt: now,
+        status: 'active' as const,
+        progress: 0,
+        currentValue: 0,
+        lastUpdated: now,
+        points: 0,
+      }
+    const next = { totalScore: state.totalScore || 0, entries: { ...entries, [challengeId]: entry } }
+    await setDoc(ref, next, { merge: true })
+    return { ...entry, score: next.totalScore || 0 }
   }
 
   async updateChallengeProgress(userChallengeId: string, progress: number, currentValue: number, points?: number): Promise<void> {
-    const userChallengeRef = doc(db, 'user_challenges', userChallengeId)
-    const updateData: any = {
-      progress,
-      currentValue,
-      lastUpdated: new Date(),
-      status: progress >= 100 ? 'completed' : 'active',
+    // Persist to flat user_challenges; create if not exists
+    const ref = doc(db, 'user_challenges', userChallengeId)
+    const now = new Date()
+    const base: any = {
+      id: userChallengeId,
+      userId: auth.currentUser?.uid || '',
+      challengeId: userChallengeId.includes(':') ? userChallengeId.split(':')[1] : userChallengeId,
+      joinedAt: now,
     }
-    
-    // Add points if provided
-    if (points !== undefined) {
-      updateData.points = points
+
+    // Read existing state to prevent double awarding on repeated saves
+    const existingSnap = await getDoc(ref)
+    const existing: any = existingSnap.exists() ? existingSnap.data() : undefined
+
+    // Determine points to award on completion (source: param -> challenge.rewardPoints -> default 100)
+    let awardedPoints: number | undefined = points
+    if (progress >= 100 && (awardedPoints === undefined)) {
+      try {
+        const chSnap = await getDoc(doc(db, 'challenges', base.challengeId))
+        if (chSnap.exists()) {
+          const chData: any = chSnap.data()
+          const reward = (typeof chData.rewardPoints === 'number') ? chData.rewardPoints : undefined
+          awardedPoints = reward !== undefined ? reward : 100
+        } else {
+          awardedPoints = 100
+        }
+      } catch {
+        awardedPoints = 100
+      }
     }
-    
-    // Calculate total score if challenge is completed
-    if (progress >= 100) {
-      const userChallengeDoc = await getDoc(userChallengeRef)
-      const userChallenge = userChallengeDoc.data() as UserChallenge
-      
-      // Update user's total score
-      await this.updateUserScore(userChallenge.userId, points || 0)
+
+    // If already completed previously with points, avoid re-awarding
+    const wasCompletedBefore = existing && existing.status === 'completed'
+    const hadPointsBefore = typeof (existing?.points) === 'number' && (existing.points || 0) > 0
+    const shouldAwardNow = progress >= 100 && !(wasCompletedBefore && hadPointsBefore)
+
+    const updateData: any = { ...base, progress, currentValue, lastUpdated: now, status: progress >= 100 ? 'completed' : 'active' }
+    if (awardedPoints !== undefined && progress >= 100) updateData.points = awardedPoints
+    await setDoc(ref, updateData, { merge: true })
+
+    if (shouldAwardNow && awardedPoints && auth.currentUser?.uid) {
+      await this.updateUserScore(auth.currentUser.uid, awardedPoints)
     }
-    
-    await updateDoc(userChallengeRef, updateData)
-    console.log('✅ Updated user_challenge progress:', userChallengeId, updateData)
+
+    // Mirror to consolidated stream so Challenges UI progress updates immediately
+    try {
+      const uid = auth.currentUser?.uid || ''
+      if (uid) {
+        const consolidatedRef = doc(db, 'user_challenge_state', uid)
+        const snap = await getDoc(consolidatedRef)
+        const state: any = snap.exists() ? (snap.data() as any) : {}
+          const entries = state.entries || {}
+        const challengeId = base.challengeId
+        const old = entries[challengeId] || { id: userChallengeId, userId: uid, challengeId, joinedAt: now, points: 0 }
+            const updated = {
+              ...old,
+              progress,
+              currentValue,
+          lastUpdated: now,
+          status: progress >= 100 ? 'completed' : 'active',
+          points: (progress >= 100)
+            ? ((awardedPoints !== undefined) ? awardedPoints : (old.points || 0))
+            : (old.points || 0),
+        }
+        const next = { totalScore: state.totalScore || 0, entries: { ...entries, [challengeId]: updated } }
+        await setDoc(consolidatedRef, next, { merge: true })
+      }
+    } catch (err) {
+      console.error('Mirror to user_challenge_state failed', err)
+    }
   }
   
   // Update user's total score
@@ -544,10 +590,102 @@ class FirebaseService {
     const newSession = { 
       ...data, 
       createdAt: new Date(), 
-      updatedAt: new Date() 
+      updatedAt: new Date(),
     }
-    const docRef = await addDoc(collection(db, 'workout_sessions'), newSession)
-    return { ...newSession, id: docRef.id }
+    // Compact deterministic id: ws_<uidLast4>_<tsBase36>
+    const uidFrag = String(newSession.userId || '').slice(-4) || Math.random().toString(36).slice(2, 6)
+    const ts = Date.now().toString(36)
+    const shortId = `ws_${uidFrag}_${ts}`
+    const ref = doc(db, 'workout_sessions', shortId)
+    await setDoc(ref, newSession)
+    return { ...newSession, id: shortId }
+  }
+
+  // ==================== USER WORKOUTS (linked to challenges) ====================
+  async upsertUserWorkoutFromChallenge(userId: string, challengeId: string): Promise<void> {
+    // Load the challenge document for details
+    const chDoc = await getDoc(doc(db, 'challenges', challengeId))
+    if (!chDoc.exists()) return
+    const ch: any = chDoc.data()
+    const id = `uw_${userId}_${challengeId}`
+    const ref = doc(db, 'user_workouts', id)
+    const now = new Date()
+    const payload: UserWorkout = {
+      id,
+      userId,
+      challengeId,
+      title: String(ch.title || 'Thử thách'),
+      description: String(ch.description || `Thử thách: ${ch.targetValue || ''} ${ch.targetUnit || ''}`),
+      category: (String(ch.type || '').toLowerCase() === 'running' || String(ch.type || '').toLowerCase() === 'cardio') ? 'Cardio' : 'Strength',
+      difficulty: ch.difficulty === 'easy' ? 'Cơ bản' : ch.difficulty === 'medium' ? 'Trung bình' : 'Nâng cao',
+      duration: Number(ch.duration || 30),
+      calories: typeof ch.targetValue === 'number' ? Math.round(ch.targetValue * 0.1) : undefined,
+      progress: 0,
+      targetValue: typeof ch.targetValue === 'number' ? ch.targetValue : undefined,
+      targetUnit: ch.targetUnit || undefined,
+      createdAt: now,
+      updatedAt: now,
+    }
+    await setDoc(ref, payload, { merge: true })
+  }
+
+  async getUserWorkouts(userId: string): Promise<UserWorkout[]> {
+    const qUser = query(collection(db, 'user_workouts'), where('userId', '==', userId))
+    const snapshot = await getDocs(qUser)
+    const list: UserWorkout[] = snapshot.docs.map(d => {
+      const data: any = d.data()
+      return {
+        id: d.id,
+        userId: data.userId,
+        challengeId: data.challengeId,
+        title: data.title,
+        description: data.description,
+        category: data.category,
+        difficulty: data.difficulty,
+        duration: data.duration,
+        calories: data.calories,
+        progress: typeof data.progress === 'number' ? data.progress : 0,
+        targetValue: data.targetValue,
+        targetUnit: data.targetUnit,
+        createdAt: data.createdAt?.toDate?.() || new Date(),
+        updatedAt: data.updatedAt?.toDate?.() || new Date(),
+      }
+    })
+    return list
+  }
+
+  async updateUserWorkoutProgress(userId: string, challengeId: string, progress: number, currentValue?: number): Promise<void> {
+    const id = `uw_${userId}_${challengeId}`
+    const ref = doc(db, 'user_workouts', id)
+    const payload: any = {
+      progress: Math.max(0, Math.min(100, progress)),
+      updatedAt: new Date(),
+    }
+    if (typeof currentValue === 'number') payload.currentValue = currentValue
+    await setDoc(ref, payload, { merge: true })
+  }
+
+  // Record a workout instance linked to a challenge (saved whenever there is progress)
+  async addCompletedUserWorkout(userId: string, challengeId: string, data: { date: Date; durationSec: number; calories: number; title: string; increment?: number; currentValue?: number; progress?: number }): Promise<void> {
+    const d = data.date
+    const dayKey = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
+    const id = `uw_${userId}_${challengeId}_${dayKey}`
+    const ref = doc(db, 'user_workouts', id)
+    await setDoc(ref, {
+      id,
+      userId,
+      challengeId,
+      title: data.title,
+      date: d,
+      durationSec: data.durationSec,
+      calories: data.calories,
+      status: (data.progress ?? 0) >= 100 ? 'completed' : 'partial',
+      increment: typeof data.increment === 'number' ? data.increment : undefined,
+      currentValue: typeof data.currentValue === 'number' ? data.currentValue : undefined,
+      progress: typeof data.progress === 'number' ? data.progress : undefined,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }, { merge: true })
   }
 
   // Notification methods

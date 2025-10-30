@@ -9,7 +9,7 @@ interface ChallengeItem {
   id: string
   title: string
   description: string
-  type: 'running' | 'meditation' | 'workout' | 'nutrition' | 'general'
+  type: 'running' | 'meditation' | 'workout' | 'nutrition' | 'general' | 'cardio'
   targetValue: number
   targetUnit: string
   duration: number
@@ -19,6 +19,7 @@ interface ChallengeItem {
   progress?: number
   joined?: boolean
   tasks?: Array<{ title: string; description?: string; targetValue?: number; targetUnit?: string }>
+  progressMode?: string
 }
 
 function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJoin: (id: string) => void, onComplete: (ch: ChallengeItem) => void }) {
@@ -272,10 +273,17 @@ export function Challenges() {
 
   // Merge Firebase challenges with user progress
   const challenges = firebaseChallenges.map(challenge => {
-    const userChallenge = userChallenges.find(uc => uc.challengeId === challenge.id)
+    const userChallenge = userChallenges.find(uc => {
+      // Primary: exact match on challengeId
+      if (uc.challengeId === challenge.id) return true
+      // Fallback: userChallenge.id pattern '<uid>:<challengeId>' endsWith ':<challengeId>'
+      if (typeof uc.id === 'string' && uc.id.endsWith(`:${challenge.id}`)) return true
+      // Fallback: numeric/string coercion equality
+      return String(uc.challengeId) === String((challenge as any).code || '')
+    })
     return {
       ...challenge,
-      progress: userChallenge?.progress || 0,
+      progress: Math.round(userChallenge?.progress || 0),
       joined: !!userChallenge
     }
   })
@@ -420,8 +428,6 @@ export function Challenges() {
                   const result = await joinChallenge(id)
                   console.log('✅ Join challenge result:', result)
                   alert('Đã tham gia thử thách!')
-                  // Force refresh user challenges
-                  window.location.reload()
                 } catch (e) {
                   console.error('❌ joinChallenge error', e)
                   alert('Có lỗi xảy ra khi tham gia thử thách. Vui lòng thử lại.')

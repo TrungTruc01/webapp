@@ -35,7 +35,9 @@ export function getFirebase() {
     try {
       db = initializeFirestore(app, {
         localCache: memoryLocalCache(),
-        // Auto-detect long polling to avoid WebChannel issues on localhost/proxies
+        // Use long polling in dev/proxy environments to avoid WebChannel issues
+        experimentalForceLongPolling: true,
+        // Also allow auto-detection in case the environment supports a better transport
         experimentalAutoDetectLongPolling: true,
       }) as unknown as Firestore
     } catch {

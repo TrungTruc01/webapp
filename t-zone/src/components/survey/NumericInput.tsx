@@ -23,10 +23,17 @@ const NumericInput: React.FC<NumericInputProps> = ({
   className = ''
 }) => {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newValue = parseInt(e.target.value) || 0;
-    if (newValue >= min && newValue <= max) {
-      onChange(newValue);
+    const raw = e.target.value;
+    if (raw === '') {
+      onChange(0);
+      return;
     }
+    const newValue = Number(raw);
+    if (Number.isNaN(newValue)) {
+      onChange(0);
+      return;
+    }
+    onChange(newValue);
   };
 
   return (

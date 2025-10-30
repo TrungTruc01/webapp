@@ -21,13 +21,19 @@ async function callAIProvider(prompt: string, context: any): Promise<string> {
     ],
     generationConfig: { temperature: 0.6, topK: 40, topP: 0.95, maxOutputTokens: 512 }
   } as any;
-  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (!r.ok) {
+  try {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) {
+      return 'Hiện không thể kết nối AI. Vui lòng thử lại sau.';
+    }
+    const j = await r.json() as any;
+    const text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '...';
+    return text;
+  } catch (networkErr) {
+    // eslint-disable-next-line no-console
+    console.warn('[AI Chat] Network error calling provider:', networkErr);
     return 'Hiện không thể kết nối AI. Vui lòng thử lại sau.';
   }
-  const j = await r.json() as any;
-  const text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '...';
-  return text;
 }
 
 function getUserDocId(req: Request & { firebaseUser?: any }): string | null {
@@ -44,13 +50,19 @@ export async function handleChatMessage(req: Request & { firebaseUser?: any }, r
     const input = (command && typeof command === 'string') ? command : String(message || '').trim();
     if (!input) return res.status(400).json({ success: false, message: 'Missing message' });
 
-    const db = getAdminFirestore();
-    const chatRef = db.collection('ai_chat').doc(uid);
     const now = new Date();
-
-    // Load last messages for minimal context
-    const snap = await chatRef.get();
-    const prev = (snap.exists ? (snap.data()?.messages || []) : []) as any[];
+    // Try Firestore; if admin not configured (dev), fall back to in-memory flow
+    let prev: any[] = [];
+    let chatRef: any = null;
+    try {
+      const db = getAdminFirestore();
+      chatRef = db.collection('ai_chat').doc(uid);
+      const snap = await chatRef.get();
+      prev = (snap.exists ? (snap.data()?.messages || []) : []) as any[];
+    } catch (firestoreErr) {
+      // eslint-disable-next-line no-console
+      console.warn('[AI Chat] Firestore unavailable, continuing without persistence:', firestoreErr);
+    }
 
     // Save user message first
     const userMsg = { sender: 'user', text: input, type: 'text', timestamp: now.toISOString() };
@@ -60,7 +72,15 @@ export async function handleChatMessage(req: Request & { firebaseUser?: any }, r
 
     const messages = [...prev, userMsg, aiMsg].slice(-200); // cap history
 
-    await chatRef.set({ userId: uid, messages, lastInteraction: now }, { merge: true });
+    // Persist if Firestore is available
+    if (chatRef) {
+      try {
+        await chatRef.set({ userId: uid, messages, lastInteraction: now }, { merge: true });
+      } catch (saveErr) {
+        // eslint-disable-next-line no-console
+        console.warn('[AI Chat] Failed to save messages to Firestore:', saveErr);
+      }
+    }
 
     // Update MySQL summary
     try {
@@ -84,7 +104,10 @@ export async function handleChatMessage(req: Request & { firebaseUser?: any }, r
 
     return res.json({ success: true, data: { message: aiMsg, messages } });
   } catch (err) {
-    return res.status(500).json({ success: false, message: 'AI chat failed', error: String(err) });
+    // eslint-disable-next-line no-console
+    console.error('[AI Chat] Unexpected error:', err);
+    const fallbackMsg = { sender: 'ai', text: 'Xin lỗi, hệ thống đang bận. Vui lòng thử lại sau.', type: 'text', timestamp: new Date().toISOString() };
+    return res.json({ success: true, data: { message: fallbackMsg, messages: [fallbackMsg] } });
   }
 }
 

@@ -7,6 +7,8 @@ import SaveIcon from '@mui/icons-material/Save'
 import { useNavigate } from 'react-router-dom'
 import { useMemo, useRef, useState, useEffect } from 'react'
 import { useUserData } from '../../services/userData.tsx'
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
+import { getFirebase } from '../../lib/firebase'
 
 // Mock level data - replace with real data from Firebase
 const LEVELS = [
@@ -19,6 +21,7 @@ const LEVELS = [
 export function PersonalInfo() {
   const navigate = useNavigate()
   const { data, save, loading } = useUserData()
+  const { db, auth } = getFirebase()
 
   // Avatar & cover state
   const [avatarUrl, setAvatarUrl] = useState<string>('')
@@ -32,12 +35,19 @@ export function PersonalInfo() {
   }, [])
 
   // Profile fields
-  const [editMode, setEditMode] = useState(false)
+  const [editMode, setEditMode] = useState(true)
   const [fullName, setFullName] = useState<string>('')
   const [email, setEmail] = useState<string>('')
   const [phone, setPhone] = useState<string>('')
   const [gender, setGender] = useState<'male'|'female'|'other'>('other')
   const [age, setAge] = useState<number>(25)
+  const [heightCm, setHeightCm] = useState<number | ''>('')
+  const [weightKg, setWeightKg] = useState<number | ''>('')
+  const [activityLevel, setActivityLevel] = useState<string>('')
+  const [dietType, setDietType] = useState<string>('')
+
+  // Survey data state
+  const [survey, setSurvey] = useState<any | null>(null)
 
   // Real stats from user data
   const [xp, setXp] = useState(0)
@@ -59,6 +69,42 @@ export function PersonalInfo() {
     }
   }, [data, loading])
 
+  // Load survey_data/{uid}
+  useEffect(() => {
+    let isMounted = true
+    const loadSurvey = async () => {
+      try {
+        const uid = auth.currentUser?.uid
+        if (!uid) { return }
+        const ref = doc(db, 'survey_data', uid)
+        const snap = await getDoc(ref)
+        if (!isMounted) return
+        if (snap.exists()) {
+          const d = snap.data() as any
+          setSurvey(d)
+          // Initialize editable states from survey
+          if (typeof d.age === 'number') setAge(d.age)
+          if (typeof d.height_cm === 'number') setHeightCm(d.height_cm)
+          if (typeof d.weight_kg === 'number') setWeightKg(d.weight_kg)
+          if (typeof d.activity_level === 'string') setActivityLevel(d.activity_level)
+          if (typeof d.diet_type === 'string') setDietType(d.diet_type)
+        } else {
+          setSurvey(null)
+          // Reset editable fields if no survey
+          setHeightCm('')
+          setWeightKg('')
+          setActivityLevel('')
+          setDietType('')
+        }
+      } catch (e) {
+        console.warn('Failed to load survey_data:', e)
+        setSurvey(null)
+      } finally {}
+    }
+    loadSurvey()
+    return () => { isMounted = false }
+  }, [db, auth])
+
   // Calculate current level
   const currentLevel = useMemo(() => {
     const sorted = [...LEVELS].reverse()
@@ -79,6 +125,51 @@ export function PersonalInfo() {
 
   const handleSave = async () => {
     try {
+      const uid = auth.currentUser?.uid
+      // Map English codes to Vietnamese for saving survey fields
+      const genderVi = ((): string | undefined => {
+        if (gender === 'male') return 'Nam'
+        if (gender === 'female') return 'Nữ'
+        if (gender === 'other') return 'Khác'
+        return undefined
+      })()
+      const activityMapToVi: Record<string, string> = {
+        'Ít vận động': 'Ít vận động', sedentary: 'Ít vận động',
+        'Vận động nhẹ': 'Vận động nhẹ', light: 'Vận động nhẹ',
+        'Vận động vừa': 'Vận động vừa', moderate: 'Vận động vừa',
+        'Vận động nhiều': 'Vận động nhiều', active: 'Vận động nhiều',
+        'Vận động rất nhiều': 'Vận động rất nhiều', very_active: 'Vận động rất nhiều'
+      }
+      const dietMapToVi: Record<string, string> = {
+        'Ăn bình thường': 'Ăn bình thường', normal: 'Ăn bình thường', standard: 'Ăn bình thường',
+        'Ăn chay': 'Ăn chay', vegetarian: 'Ăn chay',
+        'Thuần chay': 'Thuần chay', vegan: 'Thuần chay',
+        'Keto': 'Keto', keto: 'Keto',
+        'Ít tinh bột': 'Ít tinh bột', low_carb: 'Ít tinh bột', 'Low-carb': 'Ít tinh bột'
+      }
+      // Save to survey_data if logged in
+      if (uid) {
+        const surveyRef = doc(db, 'survey_data', uid)
+        await setDoc(surveyRef, {
+          userId: uid,
+          age: typeof age === 'number' ? age : undefined,
+          gender: genderVi,
+          height_cm: typeof heightCm === 'number' ? heightCm : undefined,
+          weight_kg: typeof weightKg === 'number' ? weightKg : undefined,
+          activity_level: activityLevel ? (activityMapToVi[activityLevel] || activityLevel) : undefined,
+          diet_type: dietType ? (dietMapToVi[dietType] || dietType) : undefined,
+          updatedAt: serverTimestamp()
+        }, { merge: true })
+        // Reflect back to local survey cache
+        setSurvey((prev: any) => ({ ...(prev || {}),
+          age: typeof age === 'number' ? age : (prev as any)?.age,
+          gender: genderVi || (prev as any)?.gender,
+          height_cm: typeof heightCm === 'number' ? heightCm : (prev as any)?.height_cm,
+          weight_kg: typeof weightKg === 'number' ? weightKg : (prev as any)?.weight_kg,
+          activity_level: activityLevel ? (activityMapToVi[activityLevel] || activityLevel) : (prev as any)?.activity_level,
+          diet_type: dietType ? (dietMapToVi[dietType] || dietType) : (prev as any)?.diet_type,
+        }))
+      }
       await save({
         fullName,
         name: fullName,
@@ -119,6 +210,46 @@ export function PersonalInfo() {
     }
   }
 
+  // lấy dữ liệu đã khảo sát sang giá trị phụ thuộc display
+  const genderMap: Record<string, string> = { male: 'Nam', female: 'Nữ', other: 'Khác', '♂️ Nam': 'Nam', '♀️ Nữ': 'Nữ', '⚧ Khác': 'Khác' }
+  const activityMap: Record<string, string> = {
+    sedentary: "Ít vận động",
+    light: "Vận động nhẹ",
+    moderate: "Vận động vừa",
+    active: "Vận động nhiều",
+    very_active: "Vận động rất nhiều",
+    'Ít vận động': 'Ít vận động',
+    'Vận động nhẹ': 'Vận động nhẹ',
+    'Vận động vừa': 'Vận động vừa',
+    'Vận động nhiều': 'Vận động nhiều',
+    'Vận động rất nhiều': 'Vận động rất nhiều',
+  }
+  const dietMap: Record<string,string> = {
+    standard: 'Ăn bình thường',
+    vegetarian: 'Ăn chay',
+    vegan: 'Thuần chay',
+    keto: 'Keto',
+    low_carb: 'Ít tinh bột',
+    'Ăn bình thường': 'Ăn bình thường', 'Ăn chay': 'Ăn chay', 'Thuần chay': 'Thuần chay', 'Keto': 'Keto', 'Ít tinh bột': 'Ít tinh bột'
+  }
+
+  const info = {
+    fullName: fullName,
+    age: survey?.age ?? age,
+    gender: genderMap[survey?.gender] || genderMap[gender] || '-',
+    height_cm: survey?.height_cm ?? '-',
+    weight_kg: survey?.weight_kg ?? '-',
+    activity_level: survey?.activity_level ? (activityMap[survey?.activity_level] || survey?.activity_level) : (activityLevel || '-'),
+    diet_type: survey?.diet_type ? (dietMap[survey?.diet_type] || survey?.diet_type) : (dietType || '-'),
+    eating_habits: Array.isArray(survey?.eating_habits) ? survey.eating_habits.join(', ') : '-',
+    food_allergies: survey?.food_allergies ?? '-',
+    goals: Array.isArray(survey?.goals) ? survey.goals.join(', ') : '-',
+    preferred_workout_days: survey?.preferred_workout_days || '-',
+    preferred_time: survey?.preferred_time || '-',
+    email: email,
+    phone: phone
+  }
+
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
       {/* Header */}
@@ -130,13 +261,13 @@ export function PersonalInfo() {
       </Stack>
 
       {/* Cover & Avatar Section */}
-      <Box sx={{ position: 'relative', mb: 10, px: 2 }}>
+      <Box sx={{ position: 'relative', mb: 10, px: 0 }}>
         {/* Cover Image */}
         <Box 
           sx={{ 
             position: 'relative',
             height: 200,
-            borderRadius: 4,
+            borderRadius: 1,
             overflow: 'hidden',
             background: coverUrl 
               ? `url(${coverUrl}) center/cover`
@@ -239,7 +370,7 @@ export function PersonalInfo() {
         </Box>
 
       {/* User Name & Level */}
-      <Box sx={{ textAlign: 'center', mb: 3, px: 2 }}>
+      <Box sx={{ textAlign: 'center', mb: 3, px: 0 }}>
         <Typography variant="h5" fontWeight={900} sx={{ mb: 1 }}>
           {fullName || 'Người dùng'}
         </Typography>
@@ -272,7 +403,7 @@ export function PersonalInfo() {
               value={levelProgress}
               sx={{ 
                 height: 8,
-                borderRadius: 4,
+                borderRadius: 2,
                 bgcolor: 'rgba(255,255,255,0.1)',
                 '& .MuiLinearProgress-bar': {
                   bgcolor: currentLevel.color,
@@ -288,11 +419,11 @@ export function PersonalInfo() {
       </Box>
 
       {/* Quick Stats */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 2, mb: 3, px: 2 }}>
+      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 2, mb: 3, px: 0 }}>
         <Paper 
           sx={{ 
             p: 2,
-            borderRadius: 3,
+            borderRadius: 1,
             textAlign: 'center',
             background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.15) 0%, rgba(239, 68, 68, 0.05) 100%)',
             border: '1px solid rgba(239, 68, 68, 0.3)'
@@ -309,7 +440,7 @@ export function PersonalInfo() {
         <Paper 
           sx={{ 
             p: 2,
-            borderRadius: 3,
+            borderRadius: 1,
             textAlign: 'center',
             background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.15) 0%, rgba(245, 158, 11, 0.05) 100%)',
             border: '1px solid rgba(245, 158, 11, 0.3)'
@@ -326,7 +457,7 @@ export function PersonalInfo() {
           <Paper 
           sx={{ 
             p: 2,
-            borderRadius: 3,
+            borderRadius: 1,
             textAlign: 'center',
             background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(16, 185, 129, 0.05) 100%)',
             border: '1px solid rgba(16, 185, 129, 0.3)'
@@ -342,7 +473,7 @@ export function PersonalInfo() {
       </Box>
 
       {/* Personal Information Section */}
-      <Box sx={{ px: 2 }}>
+      <Box sx={{ px: 0 }}>
         <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
           <Typography variant="h6" fontWeight={800}>
             Thông tin cơ bản
@@ -355,53 +486,45 @@ export function PersonalInfo() {
             }}
           >
             {editMode ? <SaveIcon /> : <EditIcon />}
-              </IconButton>
-            </Stack>
-
+          </IconButton>
+        </Stack>
         <Stack spacing={2}>
-          {/* Full Name */}
-          <Paper sx={{ p: 2, borderRadius: 3, bgcolor: 'rgba(255,255,255,0.05)' }}>
+          <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.05)' }}>
             <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>
               Họ và tên
             </Typography>
             {editMode ? (
               <TextField
                 fullWidth
-                value={fullName}
+                value={info.fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 variant="standard"
                 sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
               />
             ) : (
-              <Typography variant="body1" fontWeight={600}>
-                {fullName || '-'}
-              </Typography>
+              <Typography variant="body1" fontWeight={600}>{info.fullName || '-'}</Typography>
             )}
-              </Paper>
+          </Paper>
 
-          {/* Age & Gender */}
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
-            <Paper sx={{ p: 2, borderRadius: 3, bgcolor: 'rgba(255,255,255,0.05)' }}>
+            <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.05)' }}>
               <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>
                 Tuổi
               </Typography>
-              {editMode ? (
-                <TextField
-                  fullWidth
-                  type="number"
-                  value={age}
-                  onChange={(e) => setAge(Number(e.target.value))}
-                  variant="standard"
-                  sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
-                />
-              ) : (
-                <Typography variant="body1" fontWeight={600}>
-                  {age} tuổi
-                </Typography>
+          {editMode ? (
+            <TextField
+              fullWidth
+              type="number"
+              value={typeof age === 'number' ? age : ''}
+              onChange={(e) => setAge(e.target.value === '' ? 0 : Number(e.target.value))}
+              variant="standard"
+              sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
+            />
+          ) : (
+                <Typography variant="body1" fontWeight={600}>{info.age} tuổi</Typography>
               )}
-              </Paper>
-
-            <Paper sx={{ p: 2, borderRadius: 3, bgcolor: 'rgba(255,255,255,0.05)' }}>
+            </Paper>
+            <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.05)' }}>
               <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>
                 Giới tính
               </Typography>
@@ -413,51 +536,122 @@ export function PersonalInfo() {
                   fullWidth
                   sx={{ color: '#fff', fontWeight: 600 }}
                 >
-                  <MenuItem value="male">♂️ Nam</MenuItem>
-                  <MenuItem value="female">♀️ Nữ</MenuItem>
-                  <MenuItem value="other">⚧ Khác</MenuItem>
+                  <MenuItem value="male">Nam</MenuItem>
+                  <MenuItem value="female">Nữ</MenuItem>
+                  <MenuItem value="other">Khác</MenuItem>
                 </Select>
               ) : (
-                <Typography variant="body1" fontWeight={600}>
-                  {gender === 'male' ? '♂️ Nam' : gender === 'female' ? '♀️ Nữ' : '⚧ Khác'}
-                </Typography>
+                <Typography variant="body1" fontWeight={600}>{info.gender}</Typography>
               )}
-              </Paper>
+            </Paper>
           </Box>
-
-          {/* Email */}
-          <Paper sx={{ p: 2, borderRadius: 3, bgcolor: 'rgba(255,255,255,0.05)' }}>
-            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>
-              Email
-            </Typography>
-            <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>
-              {email || '-'}
-            </Typography>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+            <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.05)' }}>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Chiều cao (cm)</Typography>
+          {editMode ? (
+            <TextField
+              fullWidth
+              type="number"
+              value={heightCm}
+              onChange={(e) => setHeightCm(e.target.value === '' ? '' : Number(e.target.value))}
+              variant="standard"
+              sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
+            />
+          ) : (
+            <Typography variant="body1" fontWeight={600}>{info.height_cm}</Typography>
+          )}
+            </Paper>
+            <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.05)' }}>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Cân nặng (kg)</Typography>
+          {editMode ? (
+            <TextField
+              fullWidth
+              type="number"
+              value={weightKg}
+              onChange={(e) => setWeightKg(e.target.value === '' ? '' : Number(e.target.value))}
+              variant="standard"
+              sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
+            />
+          ) : (
+            <Typography variant="body1" fontWeight={600}>{info.weight_kg}</Typography>
+          )}
+            </Paper>
+          </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+            <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.05)' }}>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Mức độ hoạt động</Typography>
+          {editMode ? (
+            <Select
+              value={activityLevel}
+              onChange={(e) => setActivityLevel(e.target.value as string)}
+              variant="standard"
+              fullWidth
+              sx={{ color: '#fff', fontWeight: 600 }}
+            >
+              <MenuItem value="Ít vận động">Ít vận động</MenuItem>
+              <MenuItem value="Vận động nhẹ">Vận động nhẹ</MenuItem>
+              <MenuItem value="Vận động vừa">Vận động vừa</MenuItem>
+              <MenuItem value="Vận động nhiều">Vận động nhiều</MenuItem>
+              <MenuItem value="Vận động rất nhiều">Vận động rất nhiều</MenuItem>
+            </Select>
+          ) : (
+            <Typography variant="body1" fontWeight={600}>{info.activity_level}</Typography>
+          )}
+            </Paper>
+            <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.05)' }}>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Chế độ ăn</Typography>
+          {editMode ? (
+            <Select
+              value={dietType}
+              onChange={(e) => setDietType(e.target.value as string)}
+              variant="standard"
+              fullWidth
+              sx={{ color: '#fff', fontWeight: 600 }}
+            >
+              <MenuItem value="Ăn bình thường">Ăn bình thường</MenuItem>
+              <MenuItem value="Ăn chay">Ăn chay</MenuItem>
+              <MenuItem value="Thuần chay">Thuần chay</MenuItem>
+              <MenuItem value="Keto">Keto</MenuItem>
+              <MenuItem value="Ít tinh bột">Ít tinh bột</MenuItem>
+            </Select>
+          ) : (
+            <Typography variant="body1" fontWeight={600}>{info.diet_type}</Typography>
+          )}
+            </Paper>
+          </Box>
+          {/* Các trường bổ sung nếu muốn: Thói quen ăn uống, dị ứng, mục tiêu, ngày tập, giờ tập */}
+          <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.04)' }}>
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Thói quen ăn uống</Typography>
+            <Typography variant="body1" fontWeight={600}>{info.eating_habits}</Typography>
           </Paper>
-
-          {/* Phone */}
-          <Paper sx={{ p: 2, borderRadius: 3, bgcolor: 'rgba(255,255,255,0.05)' }}>
-            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>
-              Số điện thoại
-            </Typography>
-            {editMode ? (
-              <TextField
-                fullWidth
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                variant="standard"
-                placeholder="0912345678"
-                sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
-              />
-            ) : (
-              <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>
-                {phone || '-'}
-              </Typography>
-            )}
+          <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.04)' }}>
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Dị ứng thực phẩm</Typography>
+            <Typography variant="body1" fontWeight={600}>{info.food_allergies}</Typography>
+          </Paper>
+          <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.04)' }}>
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Mục tiêu sức khỏe</Typography>
+            <Typography variant="body1" fontWeight={600}>{info.goals}</Typography>
+          </Paper>
+          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
+            <Paper sx={{ p: 2, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.04)' }}>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Ngày tập ưa thích</Typography>
+              <Typography variant="body1" fontWeight={600}>{info.preferred_workout_days}</Typography>
+            </Paper>
+            <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.04)' }}>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Thời gian ưa thích</Typography>
+              <Typography variant="body1" fontWeight={600}>{info.preferred_time}</Typography>
+            </Paper>
+          </Box>
+          {/* Email, SĐT giữ nguyên, nếu muốn ẩn thì comment lại */}
+          <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.03)' }}>
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Email</Typography>
+            <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>{info.email || '-'}</Typography>
+          </Paper>
+          <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.03)' }}>
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Số điện thoại</Typography>
+            <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>{info.phone || '-'}</Typography>
           </Paper>
         </Stack>
-
-        {/* Save Button */}
         {editMode && (
           <Button 
             fullWidth
@@ -466,7 +660,7 @@ export function PersonalInfo() {
             sx={{
               mt: 3,
               py: 1.5,
-              borderRadius: 3,
+              borderRadius: 1,
               background: 'linear-gradient(135deg, #10b981, #14b8a6)',
               fontWeight: 700,
               fontSize: '1rem',
@@ -478,7 +672,7 @@ export function PersonalInfo() {
             💾 Lưu thay đổi
           </Button>
         )}
-    </Box>
+      </Box>
     </Container>
   )
 }

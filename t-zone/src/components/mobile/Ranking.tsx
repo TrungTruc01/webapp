@@ -3,6 +3,8 @@ import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useUserData } from '../../services/userData'
+import { collection, getDocs, query, where, Timestamp } from 'firebase/firestore';
+import { getFirebase } from '../../lib/firebase';
 
 type UserRank = { 
   id: string
@@ -35,17 +37,74 @@ export function Ranking() {
   async function loadRankings() {
     try {
       setLoading(true)
-      
-      // Fetch rankings from API
-      const response = await fetch(`http://localhost:5175/api/rankings?scope=${scope}`)
-      if (!response.ok) {
-        throw new Error('Failed to fetch rankings')
+      const { db } = getFirebase();
+
+      // Thời gian lọc theo scope (nếu có completedAt)
+      let qBase: any = collection(db, 'user_challenges');
+      const now = new Date();
+      let fromDate: Date | null = null;
+      if (scope === 'week') {
+        const d = new Date(now);
+        d.setDate(d.getDate() - 7);
+        fromDate = d;
+      } else if (scope === 'month') {
+        const d = new Date(now);
+        d.setMonth(d.getMonth() - 1);
+        fromDate = d;
       }
-      
-      const data = await response.json()
-      setRankings(data.rankings || [])
+
+      // Xây query cơ bản: ưu tiên completed/progress==100; nếu có completedAt thì lọc theo thời gian
+      const queries: any[] = [];
+      if (fromDate) {
+        // Lọc theo thời gian nếu có completedAt, nếu không có vẫn lấy tất cả rồi filter client
+        queries.push(query(qBase, where('completedAt', '>=', Timestamp.fromDate(fromDate))));
+      } else {
+        queries.push(query(qBase));
+      }
+
+      // Thu thập dữ liệu từ tất cả query (trong trường hợp nhiều phạm vi)
+      const docs: any[] = [];
+      for (const q of queries) {
+        const snap = await getDocs(q);
+        snap.forEach((d) => docs.push(d));
+      }
+
+      // Cộng dồn theo userId cho các bản ghi đã hoàn thành
+      const byUser = new Map<string, { id: string; username: string; name: string; points: number; avatar?: string; level?: string }>();
+
+      for (const docSnap of docs) {
+        const d = docSnap.data() as any;
+        const isDone = d?.progress === 100 || d?.completed === true;
+        if (!isDone) continue;
+
+        const userId: string = d.userId || d.uid || d.user_id;
+        if (!userId) continue;
+
+        const earned = Number(d.points ?? d.score ?? 0) || 0;
+        if (!byUser.has(userId)) {
+          byUser.set(userId, {
+            id: userId,
+            username: d.username || userId,
+            name: d.name || d.fullName || d.username || userId.slice(0, 6),
+            points: 0,
+            avatar: d.avatar || undefined,
+            level: d.level || undefined,
+          });
+        }
+        const agg = byUser.get(userId)!;
+        agg.points += earned;
+      }
+
+      // Chuyển sang mảng và sắp xếp
+      const items = Array.from(byUser.values())
+        .filter((u) => u.points > 0)
+        .sort((a, b) => b.points - a.points)
+        .slice(0, 100);
+
+      setRankings(items);
     } catch (error) {
-      console.error('Error loading rankings:', error)
+      console.error('Error loading rankings:', error);
+      setRankings([]);
     } finally {
       setLoading(false)
     }
@@ -92,7 +151,7 @@ export function Ranking() {
       </Stack>
 
       {/* Filter Tabs */}
-      <Box sx={{ mb: 3, px: 2 }}>
+      <Box sx={{ mb: 3, px: 0 }}>
         <ToggleButtonGroup 
           value={scope} 
           exclusive 
@@ -100,12 +159,12 @@ export function Ranking() {
           fullWidth
           sx={{ 
             bgcolor: 'rgba(255,255,255,0.05)',
-            borderRadius: 3,
+            borderRadius: 1,
             p: 0.5,
             border: '1px solid rgba(255,255,255,0.1)',
             '& .MuiToggleButton-root': {
               border: 'none',
-              borderRadius: 2.5,
+              borderRadius: 1,
               py: 1.5,
               fontWeight: 700,
               fontSize: '0.95rem',
@@ -126,8 +185,8 @@ export function Ranking() {
             }
           }}
         >
-          <ToggleButton value="week">📅 Tuần này</ToggleButton>
-          <ToggleButton value="month">📆 Tháng này</ToggleButton>
+          <ToggleButton value="week">📅 Tuần</ToggleButton>
+          <ToggleButton value="month">📆 Tháng</ToggleButton>
           <ToggleButton value="all">🌍 Tổng</ToggleButton>
         </ToggleButtonGroup>
       </Box>
@@ -143,7 +202,7 @@ export function Ranking() {
         <>
           {/* Top 3 Podium */}
           {podium.length === 3 && (
-            <Box sx={{ mb: 4, px: 2 }}>
+            <Box sx={{ mb: 4, px: 0 }}>
               {/* Title */}
               <Typography 
                 variant="subtitle2" 
@@ -316,7 +375,7 @@ export function Ranking() {
           )}
 
           {/* Rest of Rankings */}
-          <Box sx={{ px: 2 }}>
+          <Box sx={{ px: 0 }}>
             <Typography 
               variant="subtitle2" 
               sx={{ 

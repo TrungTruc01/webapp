@@ -184,33 +184,42 @@ export default function AIChat({ onAIReply }: AIChatProps) {
     try {
       const userMsg: AIMessage = { sender: 'user', text: value, type: 'text', timestamp: new Date().toISOString() }
       setMessages((prev) => [...prev, userMsg])
-      
-      const res = await sendAIMessage(value)
-      setMessages((prev) => {
-        const delta = res.messages && res.messages.length > 0 ? res.messages : (res.message ? [res.message] : [])
-        return [...prev, ...delta]
-      })
-      
-      // Save messages to Firestore
+
+      // Save user message immediately to Firestore
       if (chatId) {
         try {
           const ref = doc(db, 'ai_chat', chatId)
           await setDoc(ref, {
-            messages: (function(){
-              const delta = res.messages && res.messages.length > 0 ? res.messages : (res.message ? [res.message] : [])
-              // We cannot read latest state synchronously; derive based on previous local push
-              return [...messages, ...delta]
-            })(),
+            messages: [...messages, userMsg],
             userId: uid,
             updatedAt: new Date().toISOString()
           }, { merge: true })
-          console.log('💾 Saved AI chat messages to Firestore:', res.messages.length)
-        } catch (saveErr) {
-          console.warn('Failed to save AI chat messages:', saveErr)
+          console.log('💾 Saved user message to Firestore')
+        } catch (saveUserErr) {
+          console.warn('Failed to save user message:', saveUserErr)
         }
       }
-      
-      const last = res.messages[res.messages.length - 1]
+
+      const res = await sendAIMessage(value)
+      const delta = res.messages && res.messages.length > 0 ? res.messages : (res.message ? [res.message] : [])
+      setMessages((prev) => [...prev, ...delta])
+
+      // Append AI reply to Firestore
+      if (chatId) {
+        try {
+          const ref = doc(db, 'ai_chat', chatId)
+          await setDoc(ref, {
+            messages: [...messages, userMsg, ...delta],
+            userId: uid,
+            updatedAt: new Date().toISOString()
+          }, { merge: true })
+          console.log('💾 Saved AI reply to Firestore')
+        } catch (saveErr) {
+          console.warn('Failed to save AI reply:', saveErr)
+        }
+      }
+
+      const last = delta[delta.length - 1]
       if (last && last.sender === 'ai' && last.text) {
         onAIReply?.(last.text)
       }

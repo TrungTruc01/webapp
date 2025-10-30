@@ -24,7 +24,7 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     
-    // Users collection - users can read/write their own data, admins can read all
+    // Users collection - users can read/write their own profile (not challenge state)
     match /users/{username} {
       allow read: if isAuthenticated();
       allow write: if isAuthenticated() && (isSelf(username) || isAdmin());
@@ -34,6 +34,27 @@ service cloud.firestore {
       match /favorites/{favoriteId} {
         allow read, write: if isAuthenticated() && isSelf(username);
       }
+
+      // Survey data subcollection - users can read/write their own survey data
+      match /surveyData/{docId} {
+        allow read, write: if isAuthenticated() && isSelf(username);
+      }
+
+    }
+
+    // Top-level survey data: one document per user: survey_data/{uid}
+    // Read: allow any authenticated user to read for leaderboards
+    // Write: only the owner can write
+    match /survey_data/{uid} {
+      allow read: if isAuthenticated();
+      allow write: if isAuthenticated() && request.auth.uid == uid;
+    }
+
+    // Consolidated challenge state per user (top-level)
+    // user_challenge_state/{uid} contains all joined challenges and totalScore
+    match /user_challenge_state/{uid} {
+      allow read: if isAuthenticated() && (request.auth.uid == uid || isAdmin());
+      allow write: if isAuthenticated() && (request.auth.uid == uid || isAdmin());
     }
     
     // User stats - users can read/write their own stats, admins can read all
@@ -117,6 +138,13 @@ service cloud.firestore {
     // Workout sessions - users can create and manage their own
     match /workout_sessions/{sessionId} {
       allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
+    }
+
+    // User workouts (cards linked to challenges) - each user manages their own
+    match /user_workouts/{id} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
       allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
     }

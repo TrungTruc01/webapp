@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { verifyFirebaseAuth, FirebaseUserRequest } from '../middlewares/firebaseAuth';
 import { query } from '../config/db';
 import { getAdminApp } from '../utils';
+const cloudinary = require('../utils/cloudinary');
 
 const router = Router();
 
@@ -134,6 +135,52 @@ router.get('/me', verifyFirebaseAuth, async (req, res) => {
     // eslint-disable-next-line no-console
     console.error('GET /api/users/me failed:', err)
     return res.status(500).json({ message: 'Lỗi máy chủ', error: String(err) });
+  }
+});
+
+router.post('/:userId/avatar', verifyFirebaseAuth, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { file } = req.body; // file: base64, url local, ...
+    if (!file) return res.status(400).json({ message: 'Thiếu file avatar' });
+    // Upload avatar cloudinary folder riêng
+    const result = await cloudinary.uploader.upload(file, {
+      folder: `user_uploads/${userId}/avatar`,
+      use_filename: true,
+      unique_filename: false,
+      resource_type: 'auto'
+    });
+    const avatarUrl = result.secure_url;
+    // Update MySQL
+    await query('UPDATE users SET avatar_url = ? WHERE id = ?', [avatarUrl, userId]);
+    // Update Firestore nếu muốn
+    // const db = getAdminApp().firestore();
+    // await db.collection('users').doc(userId).update({ avatarUrl });
+    return res.json({ avatarUrl });
+  } catch (err) {
+    console.error('Lỗi upload avatar:', err);
+    return res.status(500).json({ error: String(err) });
+  }
+});
+
+router.post('/:userId/cover', verifyFirebaseAuth, async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const { file } = req.body;
+    if (!file) return res.status(400).json({ message: 'Thiếu file cover' });
+    const result = await cloudinary.uploader.upload(file, {
+      folder: `user_uploads/${userId}/cover`,
+      use_filename: true,
+      unique_filename: false,
+      resource_type: 'auto'
+    });
+    const coverUrl = result.secure_url;
+    await query('UPDATE users SET cover_url = ? WHERE id = ?', [coverUrl, userId]);
+    // Firestore sample cũng tương tự nếu cần
+    return res.json({ coverUrl });
+  } catch (err) {
+    console.error('Lỗi upload cover:', err);
+    return res.status(500).json({ error: String(err) });
   }
 });
 

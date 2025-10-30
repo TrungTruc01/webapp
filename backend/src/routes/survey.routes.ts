@@ -42,11 +42,17 @@ router.post('/sync', verifyFirebaseAuth, async (req: FirebaseUserRequest, res: R
     });
 
   } catch (error) {
-    console.error('Error syncing survey data:', error);
+    // Improve diagnostics for MySQL errors
+    const anyErr: any = error;
+    console.error('Error syncing survey data:', anyErr?.message || anyErr, anyErr);
     res.status(500).json({
       success: false,
       message: 'Internal server error',
-      error: error instanceof Error ? error.message : 'Unknown error'
+      error: anyErr?.message || 'Unknown error',
+      code: anyErr?.code,
+      errno: anyErr?.errno,
+      sqlState: anyErr?.sqlState,
+      sqlMessage: anyErr?.sqlMessage
     });
   }
 });

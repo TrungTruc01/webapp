@@ -1,6 +1,5 @@
 import {
   collection,
-  addDoc,
   query,
   where,
   orderBy,
@@ -9,7 +8,8 @@ import {
   updateDoc,
   doc,
   onSnapshot,
-  Timestamp
+  Timestamp,
+  setDoc
 } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 
@@ -33,15 +33,26 @@ class PlansService {
 
   async addPlan(userId: string, plan: Omit<PersonalPlan, 'id' | 'userId' | 'createdAt' | 'updatedAt'>): Promise<string> {
     try {
-      const docRef = await addDoc(collection(db, this.collectionName), {
+      // Tạo id ngắn gọn: user:<uid>:<slug>_<yyyymmdd>
+      const normalize = (s: string) => s
+        .toLowerCase()
+        .normalize('NFD').replace(/\p{Diacritic}/gu, '')
+        .replace(/[^\w]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .substring(0, 16)
+      const datePart = (plan.startDate || new Date().toISOString().split('T')[0]).replace(/-/g, '')
+      const shortId = `u${userId.slice(0,4)}:${normalize(plan.name || 'plan')}:${datePart}`
+      const planRef = doc(collection(db, this.collectionName), shortId)
+      await setDoc(planRef, {
         ...plan,
+        id: shortId,
         userId,
         startDate: plan.startDate,
         endDate: plan.endDate,
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now()
       })
-      return docRef.id
+      return shortId
     } catch (error) {
       console.error('Error adding plan:', error)
       throw error

@@ -147,6 +147,7 @@ const SurveyModal: React.FC<SurveyModalProps> = ({
     <AnimatePresence>
       <motion.div
         className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+        data-survey-modal="true"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -190,7 +191,10 @@ const SurveyModal: React.FC<SurveyModalProps> = ({
           </div>
 
           {/* Content */}
-          <div className="px-6 pb-6 max-h-[60vh] overflow-y-auto">
+          <div
+            className="px-6 pb-24 overflow-y-auto"
+            style={{ maxHeight: 'calc(90vh - 220px)', paddingBottom: 'max(6rem, env(safe-area-inset-bottom))' }}
+          >
             <AnimatePresence mode="wait">
               {!isAnimating && CurrentStepComponent && (
                 <CurrentStepComponent
@@ -202,44 +206,46 @@ const SurveyModal: React.FC<SurveyModalProps> = ({
                 />
               )}
             </AnimatePresence>
+
+            {/* Action buttons placed right under step content */}
+            {currentStep < 7 && (
+              <div className="mt-8 flex items-center justify-between border-t border-gray-700 pt-6">
+                <button
+                  onClick={handleSkip}
+                  className="text-gray-400 hover:text-white transition-colors"
+                >
+                  Bỏ qua tạm thời
+                </button>
+
+                <div className="flex items-center space-x-4">
+                  {currentStep > 1 && (
+                    <button
+                      onClick={handlePrevious}
+                      className="px-6 py-2 border border-gray-600 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors"
+                    >
+                      Quay lại
+                    </button>
+                  )}
+
+                  <button
+                    onClick={handleNext}
+                    disabled={!canProceed()}
+                    className={`
+                      px-6 py-2 rounded-lg font-medium transition-all duration-200
+                      ${canProceed()
+                        ? 'bg-mint-500 hover:bg-mint-600 text-white transform hover:scale-105'
+                        : 'bg-gray-700 text-gray-500 cursor-not-allowed'
+                      }
+                    `}
+                  >
+                    {currentStep === totalSteps - 1 ? 'Xem tóm tắt' : 'Tiếp tục'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* Footer */}
-          {currentStep < 7 && (
-            <div className="flex items-center justify-between p-6 border-t border-gray-700">
-              <button
-                onClick={handleSkip}
-                className="text-gray-400 hover:text-white transition-colors"
-              >
-                Bỏ qua tạm thời
-              </button>
-              
-              <div className="flex items-center space-x-4">
-                {currentStep > 1 && (
-                  <button
-                    onClick={handlePrevious}
-                    className="px-6 py-2 border border-gray-600 text-gray-300 rounded-lg hover:bg-gray-700 transition-colors"
-                  >
-                    Quay lại
-                  </button>
-                )}
-                
-                <button
-                  onClick={handleNext}
-                  disabled={!canProceed()}
-                  className={`
-                    px-6 py-2 rounded-lg font-medium transition-all duration-200
-                    ${canProceed()
-                      ? 'bg-mint-500 hover:bg-mint-600 text-white transform hover:scale-105'
-                      : 'bg-gray-700 text-gray-500 cursor-not-allowed'
-                    }
-                  `}
-                >
-                  {currentStep === totalSteps - 1 ? 'Xem tóm tắt' : 'Tiếp tục'}
-                </button>
-              </div>
-            </div>
-          )}
+          {/* Footer removed; actions now inside content */}
         </motion.div>
       </motion.div>
     </AnimatePresence>
