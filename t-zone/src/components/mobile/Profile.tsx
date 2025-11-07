@@ -9,6 +9,7 @@ import { PieChart, Pie, Cell } from 'recharts'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useUserProfile, useAuth } from '../../hooks/useFirebase'
+import { useUserData } from '../../services/userData'
 import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 
@@ -19,6 +20,7 @@ export function Profile() {
   const [plansOpen, setPlansOpen] = useState<boolean>(true)
   const { user } = useAuth()
   const { profile, loading } = useUserProfile()
+  const { data: userData } = useUserData()
   
   // Profile data from API
   const [profileData, setProfileData] = useState<any>(null)
@@ -335,16 +337,19 @@ export function Profile() {
             <Stack direction="row" alignItems="center" spacing={3}>
               {/* Large Avatar with Glow */}
               <Box sx={{ position: 'relative', flexShrink: 0 }}>
-                <Avatar sx={{ 
-                  width: 80, 
-                  height: 80,
-                  border: '4px solid rgba(16, 185, 129, 0.5)',
-                  boxShadow: '0 0 30px rgba(16, 185, 129, 0.6), 0 8px 24px rgba(0,0,0,0.4)',
-                  fontSize: '32px',
-                  fontWeight: 900,
-                  background: 'linear-gradient(135deg, #10b981, #14b8a6)'
-                }}>
-                  {(profile?.fullName || user?.displayName || 'T').charAt(0).toUpperCase()}
+                <Avatar 
+                  src={userData?.avatarUrl}
+                  sx={{ 
+                    width: 80, 
+                    height: 80,
+                    border: '4px solid rgba(16, 185, 129, 0.5)',
+                    boxShadow: '0 0 30px rgba(16, 185, 129, 0.6), 0 8px 24px rgba(0,0,0,0.4)',
+                    fontSize: '32px',
+                    fontWeight: 900,
+                    background: userData?.avatarUrl ? 'transparent' : 'linear-gradient(135deg, #10b981, #14b8a6)'
+                  }}
+                >
+                  {userData?.avatarUrl ? null : (profile?.fullName || user?.displayName || 'T').charAt(0).toUpperCase()}
                 </Avatar>
                 <Box sx={{
                   position: 'absolute',

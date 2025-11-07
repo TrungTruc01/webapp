@@ -315,7 +315,7 @@ export function RunActivity() {
       '& .leaflet-control-attribution': { display: 'none !important' }
     }}>
       {/* Background map */}
-      <Box sx={{ position: 'absolute', left: 0, right: 0, top: 0, height: '46vh', zIndex: 0, overflow: 'hidden' }}>
+      <Box sx={{ position: 'absolute', left: 0, right: 0, top: 0, height: '46vh', zIndex: 0, overflow: 'hidden', pointerEvents: 'auto' }}>
         <MapView
           key={sessionId ?? 'idle'}
           isRunning={isRunning}

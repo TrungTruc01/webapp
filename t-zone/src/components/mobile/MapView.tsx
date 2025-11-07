@@ -307,10 +307,75 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
   useEffect(() => {
     const map = mapRef.current
     if (!map || !onMapTap) return
-    const handler = (e: any) => onMapTap(e)
-    map.on('click', handler)
+    
+    // Track touch start position to detect taps vs drags
+    let touchStartPos: { x: number; y: number } | null = null
+    let touchMoved = false
+    
+    // Handle click events (works on desktop and mobile after touch)
+    const clickHandler = (e: any) => {
+      // Only trigger if it wasn't a drag
+      if (!touchMoved) {
+        onMapTap(e)
+      }
+      touchMoved = false
+      touchStartPos = null
+    }
+    
+    // For touch devices, track touch to distinguish tap from drag
+    const mapElement = map.getContainer()
+    const touchStartHandler = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        touchStartPos = { x: e.touches[0].clientX, y: e.touches[0].clientY }
+        touchMoved = false
+      }
+    }
+    
+    const touchMoveHandler = (e: TouchEvent) => {
+      if (touchStartPos && e.touches.length === 1) {
+        const dx = Math.abs(e.touches[0].clientX - touchStartPos.x)
+        const dy = Math.abs(e.touches[0].clientY - touchStartPos.y)
+        // If moved more than 10px, consider it a drag
+        if (dx > 10 || dy > 10) {
+          touchMoved = true
+        }
+      }
+    }
+    
+    const touchEndHandler = (e: TouchEvent) => {
+      // If it was a tap (not a drag), trigger the handler
+      if (!touchMoved && touchStartPos && e.changedTouches.length > 0) {
+        // Create a synthetic event for onMapTap
+        const touch = e.changedTouches[0]
+        const syntheticEvent = {
+          originalEvent: e,
+          latlng: map.containerPointToLatLng(map.mouseEventToContainerPoint({
+            clientX: touch.clientX,
+            clientY: touch.clientY
+          } as any))
+        }
+        onMapTap(syntheticEvent)
+      }
+      touchMoved = false
+      touchStartPos = null
+    }
+    
+    map.on('click', clickHandler)
+    
+    // Add touch event listeners for better mobile support
+    if (mapElement) {
+      mapElement.addEventListener('touchstart', touchStartHandler, { passive: true })
+      mapElement.addEventListener('touchmove', touchMoveHandler, { passive: true })
+      mapElement.addEventListener('touchend', touchEndHandler, { passive: true })
+    }
+    
     return () => {
-      map.off('click', handler)
+      map.off('click', clickHandler)
+      if (mapElement) {
+        mapElement.removeEventListener('touchstart', touchStartHandler)
+        mapElement.removeEventListener('touchmove', touchMoveHandler)
+        mapElement.removeEventListener('touchend', touchEndHandler)
+      }
     }
   }, [onMapTap])
 
@@ -336,13 +401,15 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
   }, [onViewChange])
 
   return (
-    <Box sx={{ height: '100%', width: '100%', position: 'relative' }}>
+    <Box sx={{ height: '100%', width: '100%', position: 'relative', touchAction: 'pan-x pan-y', pointerEvents: 'auto' }}>
       <MapContainer
         center={currentLocation ? [currentLocation.latitude, currentLocation.longitude] : [10.762622, 106.660172]}
         zoom={16}
-        style={{ height: '100%', width: '100%' }}
+        style={{ height: '100%', width: '100%', touchAction: 'pan-x pan-y' }}
         ref={mapRef}
         attributionControl={false}
+        touchZoom={true}
+        dragging={true}
       >
         {mapStyle === 'standard' ? (
           <TileLayer

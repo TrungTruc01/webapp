@@ -1,5 +1,6 @@
 import { AppBar, Avatar, BottomNavigation, BottomNavigationAction, Box, Container, IconButton, Stack, Typography } from '@mui/material'
 import { useUserProfile, useAuth } from '../../hooks/useFirebase'
+import { useUserData } from '../../services/userData'
 import { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import SearchIcon from '@mui/icons-material/Search'
@@ -35,6 +36,7 @@ export function Home() {
   const location = useLocation()
   const { user } = useAuth()
   const { profile } = useUserProfile()
+  const { data: userData } = useUserData()
   const isExplore = location.pathname.startsWith('/explore')
   const isChallenges = location.pathname.startsWith('/challenges')
   const isRanking = location.pathname.startsWith('/ranking')
@@ -87,14 +89,18 @@ export function Home() {
                   sx={{ cursor: 'pointer', transition: 'transform 0.2s', '&:hover': { transform: 'scale(1.02)' } }}
                 >
                   <Box sx={{ position: 'relative' }}>
-                    <Avatar sx={{ 
-                      width: 40, 
-                      height: 40, 
-                      border: '2px solid',
-                      borderColor: 'rgba(16, 185, 129, 0.5)',
-                      boxShadow: '0 0 15px rgba(16, 185, 129, 0.3)'
-                    }}>
-                      {(
+                    <Avatar 
+                      src={userData?.avatarUrl}
+                      sx={{ 
+                        width: 40, 
+                        height: 40, 
+                        border: '2px solid',
+                        borderColor: 'rgba(16, 185, 129, 0.5)',
+                        boxShadow: '0 0 15px rgba(16, 185, 129, 0.3)',
+                        bgcolor: userData?.avatarUrl ? 'transparent' : 'linear-gradient(135deg, #10b981, #14b8a6)'
+                      }}
+                    >
+                      {userData?.avatarUrl ? null : (
                         (profile?.username || (profile as any)?.name || profile?.fullName || user?.displayName || (user?.email?.[0]) || 'T')
                       ).toString().charAt(0).toUpperCase()}
                     </Avatar>
