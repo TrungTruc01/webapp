@@ -3,7 +3,7 @@ import { StatCard } from '../components/StatCard'
 import { LineArea, BarStack } from '../components/Chart'
 import { NotificationPanel } from '../components/NotificationPanel'
 import { db } from '../../../lib/firebase'
-import { collection, getDocs } from 'firebase/firestore'
+import { collection, getDocs, deleteDoc, doc, type DocumentData, type QuerySnapshot } from 'firebase/firestore'
 import { useNavigate } from 'react-router-dom'
 import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
@@ -43,7 +43,7 @@ export default function Dashboard() {
     supportRequestsTrend: -8.1
   })
   const [chartData, setChartData] = useState<{
-    trends: { totalMinutes: number }[]
+    trends: { month?: string; totalMinutes: number }[]
     weekly: { date: string; minutes: number }[]
     activities: { userName: string; activityType: string; duration: number; timeAgo: string }[]
     topUsers: { name: string; badge: string; totalMinutes: number }[]
@@ -61,286 +61,469 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+
   const loadDashboardData = useCallback(async () => {
+    if (!uid) {
+      setError('Bạn cần đăng nhập để xem dashboard')
+      setStats({
+        totalUsers: 0,
+        activeUsers: 0,
+        todayActivities: 0,
+        totalCalories: 0,
+        exercises: 0,
+        challenges: 0,
+        achievements: 0,
+        supportTickets: 0,
+        newUsersToday: 0,
+        completedChallenges: 0
+      })
+      setActivityStats({
+        running: { count: 0, trend: 0, label: 'hoạt động' },
+        meditation: { count: 0, trend: 0, label: 'phiên thiền' },
+        nutrition: { count: 0, trend: 0, label: 'bữa ăn' }
+      })
+      setChartData({
+        trends: [],
+        weekly: [],
+        activities: [],
+        topUsers: []
+      })
+      setTrends({
+        totalUsersTrend: 0,
+        activeUsersTrend: 0,
+        newUsersTrend: 0,
+        supportRequestsTrend: 0
+      })
+      setLoading(false)
+      return
+    }
+
     try {
       setError(null)
       setLoading(true)
-      
-      // Check if user is authenticated
-      if (!uid) {
-        setError('Bạn cần đăng nhập để xem dashboard')
-        setLoading(false)
-        return
+
+      const { auth } = getFirebase()
+      const currentUser = auth.currentUser
+      if (!currentUser || currentUser.isAnonymous) {
+        throw new Error('Không tìm thấy phiên đăng nhập hợp lệ')
       }
-      
-      // Try to get data from backend API first
-      try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-        if (API_BASE) {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          const response = await fetch(`${API_BASE}/api/admin-dashboard/dashboard`, {
-            mode: 'cors',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-          if (response.ok) {
-            const data = await response.json()
-            
-            setStats({
-              totalUsers: data.overview.totalUsers,
-              activeUsers: data.overview.activeUsers,
-              todayActivities: data.overview.todayActivities || 0,
-              totalCalories: data.overview.totalCalories || 0,
-              exercises: data.content.exercises,
-              challenges: data.content.challenges,
-              achievements: data.content.achievements,
-              supportTickets: data.overview.supportRequests,
-              newUsersToday: data.overview.newUsersToday,
-              completedChallenges: data.content.completedChallenges || 0
-            })
 
-            // Enrich counts from Firestore if backend returns zeros
-            try {
-              const needOverlay = !data.content?.exercises || !data.content?.challenges || !data.content?.achievements
-              const { auth } = getFirebase()
-              if (needOverlay && auth.currentUser && !auth.currentUser.isAnonymous) {
-                const [exSnap, chSnap, achSnap] = await Promise.all([
-                  getDocs(collection(db, 'exercises')),
-                  getDocs(collection(db, 'challenges')),
-                  getDocs(collection(db, 'achievements')),
-                ])
-                setStats((prev) => ({
-                  ...prev,
-                  exercises: exSnap.size || prev.exercises,
-                  challenges: chSnap.size || prev.challenges,
-                  achievements: achSnap.size || prev.achievements,
-                }))
-              }
-              // Overlay overview numbers as well when backend returns very low/zero values
-              const overlayOverview = (!data.overview?.totalUsers || data.overview?.totalUsers === 0)
-                || (!data.overview?.newUsersToday || data.overview?.newUsersToday === 0)
-                || (!data.overview?.supportRequests || data.overview?.supportRequests === 0)
-                || (!data.overview?.activeUsers || data.overview?.activeUsers === 0)
+      const fetchCollection = async (path: string): Promise<QuerySnapshot<DocumentData> | null> => {
+        try {
+          return await getDocs(collection(db, path))
+        } catch (err) {
+          console.warn(`[Dashboard] Không thể tải collection ${path}:`, err)
+          return null
+        }
+      }
 
-              if (overlayOverview && auth.currentUser && !auth.currentUser.isAnonymous) {
-                const now = new Date()
-                const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-                const [usersSnap, supportsSnap, activitiesSnap] = await Promise.all([
-                  getDocs(collection(db, 'users')),
-                  getDocs(collection(db, 'support_tickets')),
-                  getDocs(collection(db, 'activity_logs')),
-                ])
-
-                const totalUsersOverlay = usersSnap.size
-                const newUsersTodayOverlay = usersSnap.docs.filter(d => {
-                  const v: any = d.data()
-                  const t = v?.createdAt?.toDate ? v.createdAt.toDate() : (v?.createdAt ? new Date(v.createdAt) : null)
-                  return t ? t >= startOfDay : false
-                }).length
-                const supportPendingOverlay = supportsSnap.docs.filter(d => String((d.data() as any)?.status || 'new') !== 'resolved').length
-                // Distinct users with activity in last 7 days (capped by total users)
-                const sevenDaysAgoOv = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-                const distinctActiveOv = new Set<string>()
-                for (const ad of activitiesSnap.docs) {
-                  const a: any = ad.data()
-                  const when = a?.createdAt?.toDate ? a.createdAt.toDate() : (a?.createdAt ? new Date(a.createdAt) : new Date())
-                  if (when >= sevenDaysAgoOv) {
-                    const key = String(a.userId || a.username || a.user || a.userName || ad.id)
-                    distinctActiveOv.add(key)
-                  }
-                }
-                const activeUsersOverlay = Math.min(totalUsersOverlay, distinctActiveOv.size)
-
-                setStats((prev) => ({
-                  ...prev,
-                  totalUsers: totalUsersOverlay || prev.totalUsers,
-                  newUsersToday: newUsersTodayOverlay || prev.newUsersToday,
-                  supportTickets: supportPendingOverlay || prev.supportTickets,
-                  activeUsers: activeUsersOverlay || prev.activeUsers,
-                }))
-              }
-            } catch {}
-            
-            // Store trends data for use in StatCard components
-            setTrends(data.overview.trends || {
-              totalUsersTrend: 12.5,
-              activeUsersTrend: 5.2,
-              newUsersTrend: 15.3,
-              supportRequestsTrend: -8.1
-            })
-            
-            // Store chart data
-            setChartData({
-              trends: data.trends || [],
-              weekly: data.weekly || [],
-              activities: data.activities || [],
-              topUsers: data.topUsers || []
-            })
-            
-            // Store activity stats
-            setActivityStats(data.activityStats || {
-              running: { count: 0, trend: 0, label: 'hoạt động' },
-              meditation: { count: 0, trend: 0, label: 'phiên thiền' },
-              nutrition: { count: 0, trend: 0, label: 'bữa ăn ghi nhận' }
-            })
-            
-            setLoading(false)
-            return
-          } else {
-            throw new Error(`API returned ${response.status}: ${response.statusText}`)
+      const toDate = (value: any): Date | null => {
+        if (value === null || value === undefined) return null
+        if (value instanceof Date) {
+          return Number.isNaN(value.getTime()) ? null : value
+        }
+        if (typeof value === 'number') {
+          const date = new Date(value)
+          return Number.isNaN(date.getTime()) ? null : date
+        }
+        if (typeof value === 'string') {
+          const date = new Date(value)
+          return Number.isNaN(date.getTime()) ? null : date
+        }
+        if (typeof value === 'object' && typeof value?.toDate === 'function') {
+          try {
+            const date = value.toDate()
+            return Number.isNaN(date.getTime()) ? null : date
+          } catch {
+            return null
           }
         }
-      } catch (apiError) {
-        // In production without API base or API error, silently use Firestore as primary (no logging)
+        return null
       }
 
-      // Fallback to Firestore if backend API is not available
-      // Load real data from Firestore
-      const [usersSnap, exercisesSnap, challengesSnap, achievementsSnap, supportsSnap, activitiesSnap] = await Promise.all([
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'exercises')),
-        getDocs(collection(db, 'challenges')),
-        getDocs(collection(db, 'achievements')),
-        getDocs(collection(db, 'support_tickets')),
-        getDocs(collection(db, 'activity_logs'))
+      const toNumber = (value: any, fallback = 0): number => {
+        if (typeof value === 'number' && Number.isFinite(value)) return value
+        if (typeof value === 'string') {
+          const parsed = Number.parseFloat(value)
+          if (Number.isFinite(parsed)) return parsed
+        }
+        return fallback
+      }
+
+      const percentChange = (current: number, previous: number): number => {
+        if (!Number.isFinite(current)) current = 0
+        if (!Number.isFinite(previous)) previous = 0
+        if (previous === 0) {
+          return current === 0 ? 0 : 100
+        }
+        return ((current - previous) / Math.abs(previous)) * 100
+      }
+
+      const formatRelativeTime = (date: Date | null): string => {
+        if (!date) return '—'
+        const diffMs = Date.now() - date.getTime()
+        const minutes = Math.round(diffMs / 60000)
+        if (minutes <= 0) return 'Vừa xong'
+        if (minutes < 60) return `${minutes} phút trước`
+        const hours = Math.round(minutes / 60)
+        if (hours < 24) return `${hours} giờ trước`
+        const days = Math.round(hours / 24)
+        if (days < 7) return `${days} ngày trước`
+        const weeks = Math.round(days / 7)
+        if (weeks < 5) return `${weeks} tuần trước`
+        return date.toLocaleDateString('vi-VN')
+      }
+
+      const [
+        usersSnap,
+        adminsSnap,
+        runningSnap,
+        meditationSnap,
+        achievementsSnap,
+        challengesSnap,
+        exercisesSnap,
+        supportsSnap,
+        onlineSnap,
+        nutritionSnap
+      ] = await Promise.all([
+        fetchCollection('users'),
+        fetchCollection('admin'),
+        fetchCollection('running_sessions'),
+        fetchCollection('meditation_sessions'),
+        fetchCollection('achievements'),
+        fetchCollection('challenges'),
+        fetchCollection('exercises'),
+        fetchCollection('support_tickets'),
+        fetchCollection('online_users'),
+        fetchCollection('nutrition_logs')
       ])
 
-      const totalUsers = usersSnap.size
-
-      // Build activity aggregates from activity_logs
-      const activityDocs = activitiesSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) }))
+      const DAY_MS = 24 * 60 * 60 * 1000
       const now = new Date()
       const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      const startOfWeek = new Date(now.getTime() - 7 * DAY_MS)
+      const prevWeekStart = new Date(startOfWeek.getTime() - 7 * DAY_MS)
 
-      // Helper to parse date
-      const toDate = (v: any): Date => {
-        if (v?.toDate) return v.toDate()
-        if (typeof v === 'string' || typeof v === 'number') return new Date(v)
-        return new Date()
+      const getCreatedAt = (payload: any, docId: string): Date | null => {
+        const candidates = [
+          payload?.createdAt,
+          payload?.created_at,
+          payload?.createdOn,
+          payload?.created_on,
+          payload?.joinedAt,
+          payload?.registeredAt,
+          payload?.timestamp,
+          payload?.created,
+          payload?.dateCreated,
+          docId
+        ]
+        for (const candidate of candidates) {
+          const parsed = toDate(candidate)
+          if (parsed) return parsed
+        }
+        return null
       }
 
-      // Today activities count
-      const todayActivities = activityDocs.filter(a => {
-        const t = toDate(a.createdAt || a.timestamp || a.date)
-        return t >= startOfDay
+      type ActivityRecord = {
+        id: string
+        type: 'running' | 'meditation' | 'nutrition'
+        createdAt: Date
+        userId: string
+        username: string
+        fullName?: string | null
+        duration: number
+        calories: number
+        distance?: number
+      }
+
+      const userDocs = [
+        ...(usersSnap?.docs ?? []),
+        ...(adminsSnap?.docs ?? [])
+      ]
+
+      const totalUsers = (usersSnap?.size ?? 0) + (adminsSnap?.size ?? 0)
+
+      const newUsersToday = userDocs.filter(docSnap => {
+        const created = getCreatedAt(docSnap.data(), docSnap.id)
+        return created ? created >= startOfDay : false
       }).length
 
-      // Weekly minutes (last 7 days)
+      const newUsersThisWeek = userDocs.filter(docSnap => {
+        const created = getCreatedAt(docSnap.data(), docSnap.id)
+        return created ? created >= startOfWeek : false
+      }).length
+
+      const newUsersPrevWeek = userDocs.filter(docSnap => {
+        const created = getCreatedAt(docSnap.data(), docSnap.id)
+        return created ? created >= prevWeekStart && created < startOfWeek : false
+      }).length
+
+      const runningRecords: ActivityRecord[] = (runningSnap?.docs ?? []).map(docSnap => {
+        const payload = docSnap.data() as any
+        const createdAt = getCreatedAt(payload, docSnap.id) ?? startOfDay
+        const userId = String(payload?.userId ?? payload?.uid ?? payload?.user_id ?? payload?.ownerId ?? docSnap.id)
+        const username = String(payload?.userName ?? payload?.username ?? payload?.user ?? payload?.runnerName ?? userId)
+        return {
+          id: docSnap.id,
+          type: 'running' as const,
+          createdAt,
+          userId,
+          username,
+          fullName: payload?.fullName ?? payload?.name ?? payload?.displayName ?? null,
+          duration: toNumber(payload?.duration ?? payload?.totalDuration ?? payload?.summary?.duration ?? payload?.stats?.duration ?? 0),
+          calories: toNumber(payload?.calories ?? payload?.summary?.calories ?? payload?.stats?.calories ?? 0),
+          distance: toNumber(payload?.distance ?? payload?.totalDistance ?? payload?.summary?.distance ?? payload?.stats?.distance ?? 0)
+        }
+      }).filter(record => record.createdAt && !Number.isNaN(record.createdAt.getTime()))
+
+      const meditationRecords: ActivityRecord[] = (meditationSnap?.docs ?? []).map(docSnap => {
+        const payload = docSnap.data() as any
+        const createdAt = getCreatedAt(payload, docSnap.id) ?? startOfDay
+        const userId = String(payload?.userId ?? payload?.uid ?? payload?.user_id ?? docSnap.id)
+        const username = String(payload?.userName ?? payload?.username ?? payload?.user ?? userId)
+        return {
+          id: docSnap.id,
+          type: 'meditation' as const,
+          createdAt,
+          userId,
+          username,
+          fullName: payload?.fullName ?? payload?.name ?? payload?.displayName ?? null,
+          duration: toNumber(payload?.duration ?? payload?.minutes ?? payload?.length ?? payload?.sessionDuration ?? 0),
+          calories: toNumber(payload?.calories ?? payload?.burnedCalories ?? payload?.energy ?? 0)
+        }
+      }).filter(record => record.createdAt && !Number.isNaN(record.createdAt.getTime()))
+
+      const nutritionRecords: ActivityRecord[] = (nutritionSnap?.docs ?? [])
+        .map(docSnap => {
+          const payload = docSnap.data() as any
+          const createdAt = getCreatedAt(payload, docSnap.id)
+          if (!createdAt) return null
+          const userId = String(payload?.userId ?? payload?.uid ?? payload?.user_id ?? docSnap.id)
+          const username = String(payload?.userName ?? payload?.username ?? payload?.user ?? userId)
+          return {
+            id: docSnap.id,
+            type: 'nutrition' as const,
+            createdAt,
+            userId,
+            username,
+            fullName: payload?.fullName ?? payload?.name ?? null,
+            duration: toNumber(payload?.duration ?? payload?.minutes ?? 0),
+            calories: toNumber(payload?.calories ?? payload?.totalCalories ?? payload?.energy ?? 0)
+          } as ActivityRecord
+        })
+        .filter((record): record is ActivityRecord => record !== null)
+
+      const combinedActivities: ActivityRecord[] = [
+        ...runningRecords,
+        ...meditationRecords,
+        ...nutritionRecords
+      ]
+
+      const todayActivities = combinedActivities.filter(record => record.createdAt >= startOfDay).length
+      const totalCalories = Math.round(combinedActivities.reduce((sum, record) => sum + (Number.isFinite(record.calories) ? record.calories : 0), 0))
+
+      const runningThisWeek = runningRecords.filter(record => record.createdAt >= startOfWeek)
+      const runningPrevWeek = runningRecords.filter(record => record.createdAt >= prevWeekStart && record.createdAt < startOfWeek)
+
+      const meditationThisWeek = meditationRecords.filter(record => record.createdAt >= startOfWeek)
+      const meditationPrevWeek = meditationRecords.filter(record => record.createdAt >= prevWeekStart && record.createdAt < startOfWeek)
+
+      const nutritionThisWeek = nutritionRecords.filter(record => record.createdAt >= startOfWeek)
+      const nutritionPrevWeek = nutritionRecords.filter(record => record.createdAt >= prevWeekStart && record.createdAt < startOfWeek)
+
+      const distinctActiveThisWeek = new Set<string>()
+      const distinctActivePrevWeek = new Set<string>()
+      combinedActivities.forEach(record => {
+        if (record.createdAt >= startOfWeek) {
+          distinctActiveThisWeek.add(record.userId)
+        } else if (record.createdAt >= prevWeekStart && record.createdAt < startOfWeek) {
+          distinctActivePrevWeek.add(record.userId)
+        }
+      })
+
       const weeklyBuckets: { date: string; minutes: number }[] = []
       for (let i = 6; i >= 0; i--) {
-        const d = new Date(now)
-        d.setDate(now.getDate() - i)
-        const key = d.toISOString().slice(0,10)
-        const minutes = activityDocs
-          .filter(a => {
-            const t = toDate(a.createdAt || a.timestamp || a.date)
-            return t.toISOString().slice(0,10) === key
-          })
-          .reduce((sum, a) => sum + Number(a.duration || a.minutes || 0), 0)
+        const day = new Date(startOfDay.getTime() - i * DAY_MS)
+        const key = day.toISOString().slice(0, 10)
+        const minutes = combinedActivities
+          .filter(record => record.createdAt.toISOString().slice(0, 10) === key)
+          .reduce((sum, record) => sum + record.duration, 0)
         weeklyBuckets.push({ date: key, minutes })
       }
 
-      // 12-month trend (sum minutes per month)
       const trendsBuckets: { month: string; totalMinutes: number }[] = []
       for (let i = 11; i >= 0; i--) {
-        const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-        const ym = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`
-        const totalMinutes = activityDocs
-          .filter(a => {
-            const t = toDate(a.createdAt || a.timestamp || a.date)
-            const aYm = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}`
-            return aYm === ym
-          })
-          .reduce((sum, a) => sum + Number(a.duration || a.minutes || 0), 0)
-        trendsBuckets.push({ month: ym, totalMinutes })
+        const pivot = new Date(now.getFullYear(), now.getMonth() - i, 1)
+        const monthKey = `${pivot.getFullYear()}-${String(pivot.getMonth() + 1).padStart(2, '0')}`
+        const totalMinutes = combinedActivities
+          .filter(record => record.createdAt.getFullYear() === pivot.getFullYear() && record.createdAt.getMonth() === pivot.getMonth())
+          .reduce((sum, record) => sum + record.duration, 0)
+        trendsBuckets.push({ month: monthKey, totalMinutes })
       }
 
-      // Activity stats by type
-      const typeCounts: Record<string, { count: number, minutes: number }> = {}
-      for (const a of activityDocs) {
-        const t = String(a.activityType || a.type || 'other')
-        if (!typeCounts[t]) typeCounts[t] = { count: 0, minutes: 0 }
-        typeCounts[t].count += 1
-        typeCounts[t].minutes += Number(a.duration || a.minutes || 0)
-      }
-      const running = typeCounts['running'] || { count: 0, minutes: 0 }
-      const meditation = typeCounts['meditation'] || { count: 0, minutes: 0 }
-      const nutrition = typeCounts['nutrition'] || { count: 0, minutes: 0 }
-
-      // Top users by total minutes
-      const userMap: Record<string, { name: string, totalMinutes: number }> = {}
-      for (const a of activityDocs) {
-        const name = String(a.userName || a.username || a.user || a.userId || 'user')
-        if (!userMap[name]) userMap[name] = { name, totalMinutes: 0 }
-        userMap[name].totalMinutes += Number(a.duration || a.minutes || 0)
-      }
-      const topUsers = Object.values(userMap)
-        .sort((a, b) => b.totalMinutes - a.totalMinutes)
+      const activities = combinedActivities
+        .slice()
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
         .slice(0, 10)
-        .map(u => ({ name: u.name, badge: 'Năng động', totalMinutes: Math.round(u.totalMinutes) }))
-
-      // Recent activities
-      const activities = activityDocs
-        .sort((a, b) => toDate(b.createdAt || b.timestamp || b.date).getTime() - toDate(a.createdAt || a.timestamp || a.date).getTime())
-        .slice(0, 10)
-        .map(a => ({
-          userName: String(a.userName || a.username || a.user || 'user'),
-          activityType: String(a.activityType || a.type || 'activity'),
-          duration: Number(a.duration || a.minutes || 0),
-          timeAgo: toDate(a.createdAt || a.timestamp || a.date).toLocaleDateString('vi-VN')
+        .map(record => ({
+          userName: record.fullName || record.username || record.userId,
+          activityType: record.type,
+          duration: Math.round(record.duration),
+          timeAgo: formatRelativeTime(record.createdAt)
         }))
 
-      // Approx total calories if present
-      const totalCalories = activityDocs.reduce((sum, a) => sum + Number(a.calories || 0), 0)
-
-      // Active users (fallback): distinct users with activity in last 7 days
-      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
-      const distinctActive = new Set<string>()
-      for (const a of activityDocs) {
-        const when = toDate(a.createdAt || a.timestamp || a.date)
-        if (when >= sevenDaysAgo) {
-          const key = String(a.userId || a.username || a.user || a.userName || a.id)
-          distinctActive.add(key)
+      const userAggregates = new Map<string, { name: string; totalMinutes: number; totalDistance: number; totalCalories: number; count: number }>()
+      combinedActivities.forEach(record => {
+        const key = record.userId
+        const current = userAggregates.get(key) ?? {
+          name: record.fullName || record.username || key,
+          totalMinutes: 0,
+          totalDistance: 0,
+          totalCalories: 0,
+          count: 0
         }
+        current.name = record.fullName || record.username || current.name
+        current.totalMinutes += Number.isFinite(record.duration) ? record.duration : 0
+        current.totalCalories += Number.isFinite(record.calories) ? record.calories : 0
+        if (record.type === 'running') {
+          current.totalDistance += Number.isFinite(record.distance) ? record.distance ?? 0 : 0
+        }
+        current.count += 1
+        userAggregates.set(key, current)
+      })
+
+      const topUsers = Array.from(userAggregates.values())
+        .sort((a, b) => b.totalMinutes - a.totalMinutes)
+        .slice(0, 10)
+        .map(entry => ({
+          name: entry.name,
+          badge: entry.totalDistance >= 42 ? 'Chiến binh Marathon' : entry.count >= 5 ? 'Năng động' : 'Gắn bó',
+          totalMinutes: Math.round(entry.totalMinutes)
+        }))
+
+      const supportDocs = supportsSnap?.docs ?? []
+      const supportPending = supportDocs.filter(docSnap => {
+        const status = String((docSnap.data() as any)?.status ?? 'new').toLowerCase()
+        return !['resolved', 'closed', 'done', 'completed'].includes(status)
+      }).length
+
+      const supportThisWeek = supportDocs.filter(docSnap => {
+        const created = getCreatedAt(docSnap.data(), docSnap.id)
+        return created ? created >= startOfWeek : false
+      }).length
+
+      const supportPrevWeek = supportDocs.filter(docSnap => {
+        const created = getCreatedAt(docSnap.data(), docSnap.id)
+        return created ? created >= prevWeekStart && created < startOfWeek : false
+      }).length
+
+      const completedChallenges = (challengesSnap?.docs ?? []).reduce((sum, docSnap) => {
+        const payload = docSnap.data() as any
+        if (Number.isFinite(payload?.completedCount)) {
+          return sum + toNumber(payload.completedCount, 0)
+        }
+        const participants = toNumber(payload?.participants ?? payload?.totalParticipants ?? payload?.joinedCount ?? 0, 0)
+        const completionRate = Math.min(100, Math.max(0, toNumber(payload?.completionRate ?? payload?.progress ?? 0, 0)))
+        if (participants > 0 && completionRate > 0) {
+          return sum + Math.round((participants * completionRate) / 100)
+        }
+        return sum
+      }, 0)
+
+      const ONLINE_TIMEOUT_MS = 2 * 60 * 1000
+      const onlineRecords: Array<{ uid: string; username?: string | null; fullName?: string | null; docId: string }> = []
+      const staleOnlineIds: string[] = []
+
+      for (const docSnap of onlineSnap?.docs ?? []) {
+        const payload = docSnap.data() as any
+        const lastSeen = toDate(payload?.lastSeen ?? payload?.updatedAt ?? payload?.timestamp ?? payload?.connectedAt)
+        const status = String(payload?.status ?? 'online').toLowerCase()
+        const uidValue = String(payload?.uid ?? payload?.userId ?? (docSnap.id.includes('__') ? docSnap.id.split('__')[0] : docSnap.id))
+        if (status === 'offline' || !lastSeen || (now.getTime() - lastSeen.getTime()) > ONLINE_TIMEOUT_MS) {
+          staleOnlineIds.push(docSnap.id)
+          continue
+        }
+        onlineRecords.push({
+          uid: uidValue,
+          username: payload?.username ?? payload?.userName ?? null,
+          fullName: payload?.fullName ?? null,
+          docId: docSnap.id
+        })
       }
+
+      if (staleOnlineIds.length > 0) {
+        void Promise.allSettled(staleOnlineIds.map(id => deleteDoc(doc(db, 'online_users', id)))).catch(err => {
+          console.warn('[Dashboard] Cleanup online_users failed:', err)
+        })
+      }
+
+      const uniqueOnlineUsers = new Set<string>()
+      onlineRecords.forEach(entry => uniqueOnlineUsers.add(entry.uid))
+      const activeUsersOnline = uniqueOnlineUsers.size
+
+      const activeUsersDisplay = activeUsersOnline > 0 ? activeUsersOnline : distinctActiveThisWeek.size
+
+      const totalUsersTrend = percentChange(newUsersThisWeek, newUsersPrevWeek)
+      const activeUsersTrend = percentChange(distinctActiveThisWeek.size, distinctActivePrevWeek.size)
+      const newUsersTrend = totalUsersTrend
+      const supportRequestsTrend = percentChange(supportThisWeek, supportPrevWeek)
 
       setStats({
         totalUsers,
-        activeUsers: Math.min(totalUsers, distinctActive.size),
+        activeUsers: activeUsersDisplay,
         todayActivities,
         totalCalories,
-        exercises: exercisesSnap.size,
-        challenges: challengesSnap.size,
-        achievements: achievementsSnap.size,
-        supportTickets: supportsSnap.docs.filter(d => d.data().status === 'new').length,
-        newUsersToday: Math.max(0, usersSnap.docs.filter(d => {
-          const u = d.data() as any
-          const createdAt = u?.createdAt
-          const t = toDate(createdAt)
-          return t >= startOfDay
-        }).length),
-        completedChallenges: Math.floor(challengesSnap.size * 0.65)
+        exercises: exercisesSnap?.size ?? 0,
+        challenges: challengesSnap?.size ?? 0,
+        achievements: achievementsSnap?.size ?? 0,
+        supportTickets: supportPending,
+        newUsersToday,
+        completedChallenges
+      })
+
+      setTrends({
+        totalUsersTrend: Number.isFinite(totalUsersTrend) ? Number(totalUsersTrend.toFixed(1)) : 0,
+        activeUsersTrend: Number.isFinite(activeUsersTrend) ? Number(activeUsersTrend.toFixed(1)) : 0,
+        newUsersTrend: Number.isFinite(newUsersTrend) ? Number(newUsersTrend.toFixed(1)) : 0,
+        supportRequestsTrend: Number.isFinite(supportRequestsTrend) ? Number(supportRequestsTrend.toFixed(1)) : 0
       })
 
       setChartData({
-        trends: trendsBuckets.map(b => ({ totalMinutes: b.totalMinutes })),
+        trends: trendsBuckets,
         weekly: weeklyBuckets,
         activities,
         topUsers
       })
 
+      const runningTrend = percentChange(runningThisWeek.length, runningPrevWeek.length)
+      const meditationTrend = percentChange(meditationThisWeek.length, meditationPrevWeek.length)
+      const nutritionTrend = percentChange(nutritionThisWeek.length, nutritionPrevWeek.length)
+
       setActivityStats({
-        running: { count: running.count, trend: 0, label: 'hoạt động' },
-        meditation: { count: meditation.count, trend: 0, label: 'phiên thiền' },
-        nutrition: { count: nutrition.count, trend: 0, label: 'bữa ăn ghi nhận' }
+        running: {
+          count: runningRecords.length,
+          trend: Number.isFinite(runningTrend) ? Number(runningTrend.toFixed(1)) : 0,
+          label: 'hoạt động chạy'
+        },
+        meditation: {
+          count: meditationRecords.length,
+          trend: Number.isFinite(meditationTrend) ? Number(meditationTrend.toFixed(1)) : 0,
+          label: 'phiên thiền'
+        },
+        nutrition: {
+          count: nutritionRecords.length,
+          trend: Number.isFinite(nutritionTrend) ? Number(nutritionTrend.toFixed(1)) : 0,
+          label: 'bữa ăn ghi nhận'
+        }
       })
     } catch (error) {
       console.error('Error loading dashboard:', error)
-      setError('Có lỗi xảy ra khi tải dữ liệu dashboard')
+      setError('Có lỗi xảy ra khi tải dữ liệu dashboard từ Firebase')
     } finally {
       setLoading(false)
     }
   }, [uid])
+
 
   useEffect(() => {
     if (!authLoading) {

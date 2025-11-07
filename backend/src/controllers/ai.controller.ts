@@ -3,6 +3,7 @@ import { getAdminFirestore } from '../utils';
 import { query } from '../config/db';
 import { env } from '../config/env';
 import fetch from 'node-fetch';
+import { dualWrite } from '../services/dualStore';
 
 // Minimal provider wrapper using environment-configured endpoint/key later
 async function callAIProvider(prompt: string, context: any): Promise<string> {
@@ -72,35 +73,51 @@ export async function handleChatMessage(req: Request & { firebaseUser?: any }, r
 
     const messages = [...prev, userMsg, aiMsg].slice(-200); // cap history
 
-    // Persist if Firestore is available
-    if (chatRef) {
-      try {
-        await chatRef.set({ userId: uid, messages, lastInteraction: now }, { merge: true });
-      } catch (saveErr) {
-        // eslint-disable-next-line no-console
-        console.warn('[AI Chat] Failed to save messages to Firestore:', saveErr);
+    // Dual write: Firestore + MySQL with retry queue
+    await dualWrite({
+      id: `ai_chat:${uid}`,
+      firestore: chatRef
+        ? {
+            op: async () => {
+              await chatRef!.set({ userId: uid, messages, lastInteraction: now }, { merge: true });
+            },
+            description: 'Save AI chat messages',
+            serialize: {
+              type: 'firestore.set',
+              collection: 'ai_chat',
+              docId: uid,
+              data: { userId: uid, messages, lastInteraction: now.toISOString() },
+              merge: true
+            }
+          }
+        : undefined,
+      mysql: {
+        op: async () => {
+          await query(
+            `CREATE TABLE IF NOT EXISTS ai_chat_summary (
+              user_id VARCHAR(128) PRIMARY KEY,
+              total_messages INT NOT NULL DEFAULT 0,
+              last_activity DATETIME NULL,
+              ai_response_rate DECIMAL(5,2) NOT NULL DEFAULT 100.00
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+          );
+          await query(
+            `INSERT INTO ai_chat_summary (user_id, total_messages, last_activity)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE total_messages = VALUES(total_messages), last_activity = VALUES(last_activity)`,
+            [uid, messages.length, new Date()]
+          );
+        },
+        description: 'Update AI chat summary in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: `INSERT INTO ai_chat_summary (user_id, total_messages, last_activity)
+                 VALUES (?, ?, ?)
+                 ON DUPLICATE KEY UPDATE total_messages = VALUES(total_messages), last_activity = VALUES(last_activity)`,
+          params: [uid, messages.length, new Date().toISOString()]
+        }
       }
-    }
-
-    // Update MySQL summary
-    try {
-      await query(
-        `CREATE TABLE IF NOT EXISTS ai_chat_summary (
-          user_id VARCHAR(128) PRIMARY KEY,
-          total_messages INT NOT NULL DEFAULT 0,
-          last_activity DATETIME NULL,
-          ai_response_rate DECIMAL(5,2) NOT NULL DEFAULT 100.00
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
-      );
-      await query(
-        `INSERT INTO ai_chat_summary (user_id, total_messages, last_activity)
-         VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE total_messages = VALUES(total_messages), last_activity = VALUES(last_activity)`,
-        [uid, messages.length, new Date()]
-      );
-    } catch (e) {
-      // swallow summary errors
-    }
+    });
 
     return res.json({ success: true, data: { message: aiMsg, messages } });
   } catch (err) {

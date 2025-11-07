@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useUserData } from '../../../services/userData'
 import { getFirebase } from '../../../lib/firebase'
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
+import { db } from '../../../lib/firebase'
 
 type Settings = {
   siteName: string
@@ -54,7 +56,17 @@ export default function Settings() {
         setSettings(prev => ({ ...prev, ...(data.settings || {}) }))
         return
       }
-      // Fallback defaults (no Firebase usage)
+
+      const { auth } = getFirebase()
+      if (auth.currentUser && !auth.currentUser.isAnonymous) {
+        const settingsRef = doc(db, 'admin_settings', 'default')
+        const snap = await getDoc(settingsRef)
+        if (snap.exists()) {
+          const data = snap.data() as Partial<Settings>
+          setSettings(prev => ({ ...prev, ...data }))
+          return
+        }
+      }
     } catch (error) {
       console.error('Error loading settings:', error)
     } finally {
@@ -72,14 +84,36 @@ export default function Settings() {
     try {
       setSaving(true)
       const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-      const { auth } = getFirebase()
-      const token = await auth.currentUser?.getIdToken()
-      const res = await fetch(`${API_BASE}/api/admin-dashboard/settings`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-        body: JSON.stringify(settings),
-      })
-      if (!res.ok) throw new Error('Failed to save settings')
+      let savedViaApi = false
+      if (API_BASE) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const res = await fetch(`${API_BASE}/api/admin-dashboard/settings`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+            body: JSON.stringify(settings),
+          })
+          if (!res.ok) throw new Error(`API save failed ${res.status}`)
+          savedViaApi = true
+        } catch (apiError) {
+          console.warn('API settings save failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!savedViaApi) {
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          throw new Error('Bạn cần đăng nhập admin để lưu cài đặt')
+        }
+        const settingsRef = doc(db, 'admin_settings', 'default')
+        await setDoc(settingsRef, {
+          ...settings,
+          updatedAt: serverTimestamp(),
+          updatedBy: auth.currentUser.email || auth.currentUser.uid
+        }, { merge: true })
+      }
+
       alert('✅ Cài đặt đã được lưu thành công!')
     } catch (error) {
       console.error('Error saving settings:', error)

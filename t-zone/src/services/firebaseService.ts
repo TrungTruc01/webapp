@@ -19,6 +19,7 @@ import {
   getDocsFromServer
 } from 'firebase/firestore'
 import { User } from 'firebase/auth'
+import { sendAIMessage } from './aiChat'
 
 // ==================== INTERFACES ====================
 
@@ -80,6 +81,7 @@ export interface ActivityLog {
   date: Date
   duration?: number
   distance?: number
+  steps?: number
   calories?: number
   notes?: string
   createdAt: Date
@@ -415,24 +417,64 @@ class FirebaseService {
     })
   }
 
-  // Activity Logs methods
+  // Activity Logs methods (now includes running sessions as running activity logs)
   async getActivityLogs(userId: string, limitCount: number = 10): Promise<ActivityLog[]> {
-    const q = query(
+    // Base activity logs from consolidated collection
+    const qLogs = query(
       collection(db, 'activity_logs'),
       where('userId', '==', userId),
       limit(limitCount)
     )
-    const snapshot = await getDocs(q)
-    const logs = snapshot.docs.map(doc => ({ 
-      id: doc.id, 
-      ...doc.data(),
-      date: doc.data().date?.toDate() || new Date(),
-      createdAt: doc.data().createdAt?.toDate() || new Date(),
-      updatedAt: doc.data().updatedAt?.toDate() || new Date()
+    const [logsSnap, runsSnap] = await Promise.all([
+      getDocs(qLogs),
+      // Bring in completed running sessions and map them to ActivityLog shape
+      getDocs(
+        query(
+          collection(db, 'running_sessions'),
+          where('userId', '==', userId),
+          where('isCompleted', '==', true),
+          limit(Math.max(limitCount, 50))
+        )
+      )
+    ])
+
+    const logs = logsSnap.docs.map(d => ({
+      id: d.id,
+      ...d.data(),
+      date: d.data().date?.toDate?.() || new Date(),
+      createdAt: d.data().createdAt?.toDate?.() || new Date(),
+      updatedAt: d.data().updatedAt?.toDate?.() || new Date()
     } as ActivityLog))
-    
-    // Sort by date in descending order and limit
-    return logs.sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, limitCount)
+
+    // Map running_sessions to ActivityLog entries so Reports can include KM correctly
+    const runLogs: ActivityLog[] = runsSnap.docs.map(d => {
+      const data: any = d.data() || {}
+      const end = data.endTime?.toDate?.() || data.updatedAt?.toDate?.() || new Date()
+      const start = data.startTime?.toDate?.() || end
+      const durationSec = typeof data.duration === 'number' ? data.duration : Math.max(0, Math.floor((end.getTime() - start.getTime()) / 1000))
+      const stepsValue = typeof data.steps === 'number' ? data.steps : Math.max(0, Math.round((Number(data.distance || 0)) * 1300))
+      return {
+        id: d.id,
+        userId: String(data.userId || userId),
+        type: 'running',
+        title: String(data.notes || 'Chạy bộ'),
+        date: end,
+        duration: Math.round(durationSec / 60), // minutes
+        distance: Number(data.distance || 0),
+        steps: stepsValue,
+        calories: typeof data.calories === 'number' ? data.calories : undefined,
+        notes: data.notes,
+        createdAt: data.createdAt?.toDate?.() || start,
+        updatedAt: data.updatedAt?.toDate?.() || end,
+      }
+    })
+
+    // Merge, sort by date desc, and cap at limitCount
+    const merged = [...logs, ...runLogs]
+      .sort((a, b) => b.date.getTime() - a.date.getTime())
+      .slice(0, limitCount)
+
+    return merged
   }
 
   async addActivityLog(data: Omit<ActivityLog, 'id' | 'createdAt' | 'updatedAt'>): Promise<ActivityLog> {
@@ -533,6 +575,37 @@ class FirebaseService {
       updatedAt: new Date() 
     }
     const docRef = await addDoc(collection(db, 'meditation_sessions'), newSession)
+    // Fire-and-forget: create AI praise document
+    try {
+      const compact = { durationMin: newSession.duration, title: newSession.title }
+      const prompt = `Khen người dùng sau khi hoàn thành bài thiền bằng tiếng Việt, tối đa 24 từ, êm dịu và tích cực. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
+      let message = 'Tuyệt vời! Bạn vừa hoàn thành một bài thiền rất tốt 🧘'
+      try {
+        const res = await sendAIMessage(prompt)
+        const last = (res.messages && res.messages.length ? res.messages : [res.message]).slice(-1)[0]
+        const aiText = last?.text?.trim() || ''
+        // Chỉ sử dụng nếu không phải là thông báo lỗi
+        const isError = aiText.includes('lỗi') || 
+                       aiText.includes('Lỗi') || 
+                       aiText.includes('không tạo được') || 
+                       aiText.includes('Chi tiết:') ||
+                       aiText.includes('không thể kết nối') ||
+                       aiText.includes('Thiếu') ||
+                       aiText.includes('VITE_')
+        if (aiText && !isError) {
+          message = aiText
+        }
+      } catch {}
+      await addDoc(collection(db, 'ai_feedback'), {
+        userId: newSession.userId,
+        timestamp: new Date(),
+        type: 'khen',
+        message,
+        context: 'meditation_session',
+        autoGenerated: true,
+        read: false
+      })
+    } catch {}
     return { ...newSession, id: docRef.id }
   }
 
@@ -598,6 +671,26 @@ class FirebaseService {
     const shortId = `ws_${uidFrag}_${ts}`
     const ref = doc(db, 'workout_sessions', shortId)
     await setDoc(ref, newSession)
+    // Fire-and-forget: AI praise for workout
+    try {
+      const compact = { durationMin: Math.round(newSession.totalDuration / 60), calories: newSession.calories, type: newSession.workoutType }
+      const prompt = `Khen người dùng sau khi tập luyện (${newSession.workoutType}) bằng tiếng Việt, tối đa 24 từ, khỏe khoắn và động lực. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
+      let message = 'Tốt lắm! Buổi tập rất chất lượng, tiếp tục nhé 💪'
+      try {
+        const res = await sendAIMessage(prompt)
+        const last = (res.messages && res.messages.length ? res.messages : [res.message]).slice(-1)[0]
+        if (last?.text) message = last.text.trim()
+      } catch {}
+      await addDoc(collection(db, 'ai_feedback'), {
+        userId: newSession.userId,
+        timestamp: new Date(),
+        type: 'khen',
+        message,
+        context: 'workout_session',
+        autoGenerated: true,
+        read: false
+      })
+    } catch {}
     return { ...newSession, id: shortId }
   }
 

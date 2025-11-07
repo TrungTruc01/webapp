@@ -150,7 +150,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     const navigate = useNavigate()
     const { uid } = useUserData()
     const [userStats, setUserStats] = useState<any>(null)
-    const [todayActivities, setTodayActivities] = useState<any[]>([])
+    const [todaySessions, setTodaySessions] = useState<any[]>([])
 
     // Fetch user stats and today's activities
     useEffect(() => {
@@ -164,21 +164,24 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                     setUserStats(statsDoc.data())
                 }
                 
-                // Fetch today's activities
+                // Fetch today's running sessions (completed)
                 const today = new Date()
                 today.setHours(0, 0, 0, 0)
                 
-                const activitiesQuery = query(
-                    collection(db, 'activity_logs'),
+                const sessionsQuery = query(
+                    collection(db, 'running_sessions'),
                     where('userId', '==', uid),
-                    where('date', '>=', today)
+                    where('isCompleted', '==', true)
                 )
-                const activitiesSnapshot = await getDocs(activitiesQuery)
-                const activities = activitiesSnapshot.docs.map(doc => ({
-                    id: doc.id,
-                    ...doc.data()
-                }))
-                setTodayActivities(activities)
+                const sessionsSnapshot = await getDocs(sessionsQuery)
+                const sessionsAll = sessionsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }))
+                // Filter by startTime on client to avoid composite index requirement
+                const sessions = sessionsAll.filter((s: any) => {
+                    const ts = s.startTime
+                    const date = ts?.toDate ? ts.toDate() : new Date(ts)
+                    return date >= today
+                })
+                setTodaySessions(sessions)
             } catch (error) {
                 console.error('Error fetching user data:', error)
             }
@@ -188,12 +191,17 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     }, [uid])
 
     // Calculate today's stats
-    const todayCalories = todayActivities.reduce((sum, a) => sum + (a.calories || 0), 0)
-    const todayDistance = todayActivities
-        .filter(a => a.distance)
-        .reduce((sum, a) => sum + parseFloat(a.distance || 0), 0)
-        .toFixed(1)
-    const todaySteps = Math.round(parseFloat(todayDistance) * 1300) // Approximate: 1km ≈ 1300 steps
+    const todayCalories = 0
+    const todayDistance = todaySessions
+        .filter(s => typeof s.distance === 'number')
+        .reduce((sum, s) => sum + (s.distance || 0), 0)
+        .toFixed(0)
+    const todaySteps = todaySessions
+        .reduce((sum, s: any) => {
+            const hasSteps = typeof s.steps === 'number' && !isNaN(s.steps)
+            const steps = hasSteps ? s.steps : Math.round((s.distance || 0) * 1300)
+            return sum + (steps || 0)
+        }, 0)
     
     // Weekly progress percentage
     const weeklyPercent = userStats?.weeklyPercentage || 0
@@ -212,8 +220,8 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
         <div className="space-y-3">
             <ProgressRing percent={weeklyPercent} />
             <div className="grid grid-cols-2 gap-3">
-                <MiniCard title="Số bước" value={todaySteps > 0 ? todaySteps.toLocaleString() : '0'} icon="👣" />
-                <MiniCard title="Quãng đường" value={`${todayDistance} km`} icon="🏃" />
+                <MiniCard title="Số bước" value={String(Math.max(0, Math.round(todaySteps)))} icon="👣" />
+                <MiniCard title="Quãng đường" value={`${Math.round(parseFloat(todayDistance)).toString()} km`} icon="🏃" />
                 <MiniCard title="Calo" value={`${todayCalories} kcal`} icon="🔥" />
                 <MiniCard title="Nhịp tim" value="82 bpm" icon="❤️" />
             </div>

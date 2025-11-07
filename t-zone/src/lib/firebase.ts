@@ -2,11 +2,13 @@ import { initializeApp, getApps, type FirebaseApp } from 'firebase/app'
 import { getAuth, type Auth } from 'firebase/auth'
 import { getFirestore, type Firestore, initializeFirestore, memoryLocalCache, setLogLevel } from 'firebase/firestore'
 import { getAnalytics, type Analytics, isSupported } from 'firebase/analytics'
+import { getMessaging, type Messaging, type MessagePayload } from 'firebase/messaging'
 
 let app: FirebaseApp
 let auth: Auth
 let db: Firestore
 let analytics: Analytics | undefined
+let messaging: Messaging | undefined
 
 export function getFirebase() {
   if (!app) {
@@ -49,11 +51,20 @@ export function getFirebase() {
     void isSupported().then((ok) => {
       if (ok) analytics = getAnalytics(app)
     })
+    // Initialize Messaging only in browser environment
+    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+      try {
+        messaging = getMessaging(app)
+      } catch (err) {
+        console.warn('[Firebase] Messaging initialization failed:', err)
+      }
+    }
   }
 
-  return { app, auth, db, analytics }
+  return { app, auth, db, analytics, messaging }
 }
 
 // Export for convenience
-export { auth, db, app }
+export { auth, db, app, messaging }
 export type { FirebaseApp }
+export type { Messaging, MessagePayload }

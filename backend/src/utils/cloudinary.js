@@ -1,8 +1,11 @@
 const { v2: cloudinary } = require('cloudinary');
+const { env } = require('../config/env');
+
 cloudinary.config({
-  cloud_name: 'dkzirn7jd',
-  api_key: '213866779385455',
-  api_secret: 'LDKstzFmC-S7C-wnPaEt7b8ApFo',
+  cloud_name: env.cloudinary.cloudName,
+  api_key: env.cloudinary.apiKey,
+  api_secret: env.cloudinary.apiSecret,
   secure: true
 });
+
 module.exports = cloudinary;

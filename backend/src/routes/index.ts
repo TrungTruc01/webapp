@@ -18,6 +18,7 @@ import meditationRoutes from './meditation.routes';
 import meditationStatsRoutes from './meditationStats.routes';
 import surveyRoutes from './survey.routes';
 import aiRoutes from './ai.routes';
+import cloudinaryRoutes from './cloudinary.routes';
 
 const router = Router();
 
@@ -65,6 +66,7 @@ router.use('/meditations', meditationRoutes);
 router.use('/meditation-stats', meditationStatsRoutes);
 router.use('/survey', surveyRoutes);
 router.use('/ai', aiRoutes);
+router.use('/cloudinary', cloudinaryRoutes);
 
 export default router;
 

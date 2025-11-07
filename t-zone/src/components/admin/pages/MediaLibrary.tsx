@@ -1,10 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
-// Firebase removed for write paths; using backend API + mock fallback
 import { useUserData } from '../../../services/userData'
 import { getFirebase } from '../../../lib/firebase'
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
+import { db } from '../../../lib/firebase'
+import { uploadMedia } from '../../../services/cloudinaryService'
 
 type MediaItem = {
   id: string
+  docId?: string
+  source?: 'api' | 'firestore' | 'mock'
   title: string
   type: 'video' | 'audio' | 'image' | 'document'
   url: string
@@ -26,6 +30,9 @@ export default function MediaLibrary() {
   const [formData, setFormData] = useState<Partial<MediaItem>>({})
   const [searchTerm, setSearchTerm] = useState('')
   const [filterType, setFilterType] = useState<string>('all')
+  const [uploading, setUploading] = useState(false)
+  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [uploadProgress, setUploadProgress] = useState(0)
 
   const loadMedia = useCallback(async () => {
     if (!uid) return
@@ -47,28 +54,121 @@ export default function MediaLibrary() {
         }
         if (response && response.ok) {
           const data = await response.json()
-          setMedia(data.media || [])
-          return
+          const apiMedia = data.media || []
+          console.log('[MediaLibrary] Backend API returned', apiMedia.length, 'items')
+
+          if (Array.isArray(apiMedia) && apiMedia.length > 0) {
+            const formatted: MediaItem[] = apiMedia.map((item: any) => ({
+            id: String(item.id ?? item.mediaId ?? crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)),
+            docId: String(item.id ?? item.mediaId ?? ''),
+            source: 'api',
+            title: item.title || 'Media',
+            type: (item.type as MediaItem['type']) || 'video',
+            url: item.url || '',
+            description: item.description || '',
+            tags: Array.isArray(item.tags) ? item.tags : [],
+            category: item.category || 'general',
+            duration: typeof item.duration === 'number' ? item.duration : undefined,
+            size: typeof item.size === 'number' ? item.size : undefined,
+            uploadedBy: item.uploadedBy || item.createdBy || 'admin',
+            createdAt: item.createdAt ? new Date(item.createdAt) : new Date()
+          }))
+            setMedia(formatted)
+            setLoading(false)
+            return
+          }
+          console.log('[MediaLibrary] API empty, falling back to Firestore')
         }
       } catch (apiError) {
-        console.log('Backend API not available, using mock data instead of Firebase', apiError)
+        console.log('Backend API not available, falling back to Firebase', apiError)
       }
       
-      // Fallback to mock data to avoid Firebase permission errors
-      const mockData: MediaItem[] = Array.from({ length: 8 }).map((_, i) => ({
-        id: `mock-${i + 1}`,
-        title: ['Video hướng dẫn', 'Nhạc tập luyện', 'Hình ảnh động tác', 'Tài liệu PDF', 'Video yoga', 'Podcast sức khỏe', 'Infographic dinh dưỡng', 'Ebook fitness'][i],
-        type: ['video', 'audio', 'image', 'document', 'video', 'audio', 'image', 'document'][i] as MediaItem['type'],
-        url: `https://example.com/media${i + 1}.${['mp4', 'mp3', 'jpg', 'pdf', 'mp4', 'mp3', 'jpg', 'pdf'][i]}`,
-        description: `Mô tả cho ${['video', 'audio', 'hình ảnh', 'tài liệu', 'video', 'podcast', 'infographic', 'ebook'][i]} số ${i + 1}`,
-        tags: ['fitness', 'workout', 'health', 'tutorial'].slice(0, (i % 3) + 1),
-        category: ['tutorial', 'music', 'exercise', 'documentation', 'yoga', 'podcast', 'nutrition', 'ebook'][i],
-        duration: [300, 180, 0, 0, 600, 1200, 0, 0][i],
-        size: [50000000, 3000000, 2000000, 1000000, 80000000, 15000000, 500000, 2000000][i],
-        uploadedBy: 'admin',
-        createdAt: new Date(Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000)
-      }))
-      setMedia(mockData)
+      const { auth } = getFirebase()
+      if (!auth.currentUser || auth.currentUser.isAnonymous) {
+        setMedia([])
+        setLoading(false)
+        return
+      }
+
+      const toDate = (value: any): Date => {
+        if (!value) return new Date()
+        if (value instanceof Date) {
+          return Number.isNaN(value.getTime()) ? new Date() : value
+        }
+        if (typeof value === 'number') {
+          const date = new Date(value)
+          return Number.isNaN(date.getTime()) ? new Date() : date
+        }
+        if (typeof value === 'string') {
+          const parsed = new Date(value)
+          return Number.isNaN(parsed.getTime()) ? new Date() : parsed
+        }
+        if (value?.toDate) {
+          try {
+            const date = value.toDate()
+            return Number.isNaN(date.getTime()) ? new Date() : date
+          } catch {
+            return new Date()
+          }
+        }
+        return new Date()
+      }
+
+      const collectionNames = ['media_library', 'media', 'media_items', 'library_media']
+      const allDocs: Array<{ id: string; data: any }> = []
+
+      for (const collName of collectionNames) {
+        try {
+          const snapshot = await getDocs(collection(db, collName))
+          snapshot.docs.forEach(docSnap => {
+            allDocs.push({ id: docSnap.id, data: docSnap.data() })
+          })
+          if (snapshot.size > 0) {
+            console.log(`[MediaLibrary] Found ${snapshot.size} documents in '${collName}'`)
+          }
+        } catch (err: any) {
+          if (err?.code !== 'permission-denied') {
+            console.warn(`[MediaLibrary] Could not read collection '${collName}':`, err?.message || err)
+          }
+        }
+      }
+
+      if (allDocs.length === 0) {
+        console.log('[MediaLibrary] No media documents found in Firestore collections')
+        setMedia([])
+        setLoading(false)
+        return
+      }
+
+      const firestoreMedia: MediaItem[] = allDocs
+        .map(({ id, data }) => {
+          try {
+            const item: MediaItem = {
+              id,
+              docId: id,
+              source: 'firestore' as const,
+              title: String(data.title || data.name || 'Media'),
+              type: (data.type || data.mediaType || 'video') as MediaItem['type'],
+              url: String(data.url || data.link || data.path || ''),
+              description: String(data.description || data.desc || ''),
+              tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+              category: String(data.category || data.folder || 'general'),
+              duration: typeof data.duration === 'number' ? data.duration : (typeof data.duration === 'string' ? parseFloat(data.duration) : undefined),
+              size: typeof data.size === 'number' ? data.size : (typeof data.size === 'string' ? parseFloat(data.size) : undefined),
+              uploadedBy: String(data.uploadedBy || data.createdBy || auth.currentUser?.email || auth.currentUser?.uid || 'admin'),
+              createdAt: toDate(data.createdAt || data.created_at || data.timestamp)
+            }
+            return item
+          } catch (err) {
+            console.warn(`[MediaLibrary] Failed to normalize media ${id}:`, err)
+            return null
+          }
+        })
+        .filter((item): item is MediaItem => item !== null && item.docId !== undefined)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+
+      console.log('[MediaLibrary] Loaded', firestoreMedia.length, 'media items from Firestore')
+      setMedia(firestoreMedia)
     } catch (error) {
       console.error('Error loading media:', error)
     } finally {
@@ -103,71 +203,167 @@ export default function MediaLibrary() {
   }
 
   async function handleSave() {
-    if (!formData.title || !formData.url) {
-      alert('Vui lòng điền đầy đủ thông tin bắt buộc')
+    if (!formData.title) {
+      alert('Vui lòng điền tiêu đề')
+      return
+    }
+
+    if (!uploadFile && !formData.url) {
+      alert('Vui lòng chọn file để upload hoặc nhập URL')
       return
     }
 
     try {
-      // Try backend API first
-      const url = editingMedia 
-        ? `http://localhost:5175/api/admin-dashboard/media/${editingMedia.id}`
-        : 'http://localhost:5175/api/admin-dashboard/media'
-      
-      const method = editingMedia ? 'PUT' : 'POST'
-      
-      const response = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...formData,
-          uploadedBy: uid,
-          createdAt: new Date()
-        })
-      })
-      
-      if (response.ok) {
-        alert(editingMedia ? '✅ Cập nhật thành công!' : '✅ Thêm thành công!')
-        setShowModal(false)
-        loadMedia()
+      setUploading(true)
+      let finalUrl = formData.url
+
+      // Upload file to Cloudinary if file is selected
+      if (uploadFile) {
+        try {
+          setUploadProgress(10)
+          const category = formData.category || 'general'
+          const tags = Array.isArray(formData.tags) ? formData.tags : []
+          const result = await uploadMedia(uploadFile, category, tags)
+          finalUrl = result.secure_url
+          setUploadProgress(100)
+          
+          // Update formData with uploaded file info
+          setFormData({
+            ...formData,
+            url: finalUrl,
+            size: result.bytes,
+            duration: result.duration
+          })
+        } catch (uploadError) {
+          console.error('Upload error:', uploadError)
+          alert('❌ Lỗi khi upload file: ' + (uploadError instanceof Error ? uploadError.message : 'Unknown error'))
+          setUploading(false)
+          return
+        }
+      }
+
+      if (!finalUrl) {
+        alert('Vui lòng cung cấp URL hoặc file để upload')
+        setUploading(false)
         return
       }
-      
-      // Fallback to mock data (no Firebase to avoid permissions)
-      console.log('Backend API failed, using mock data')
+
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let savedViaApi = false
+      if (API_BASE) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const url = editingMedia 
+            ? `${API_BASE}/api/admin-dashboard/media/${editingMedia.id}`
+            : `${API_BASE}/api/admin-dashboard/media`
+          const method = editingMedia ? 'PUT' : 'POST'
+          const response = await fetch(url, {
+            method,
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({
+              ...formData,
+              url: finalUrl,
+              uploadedBy: uid,
+              createdAt: new Date()
+            })
+          })
+          if (response.ok) {
+            savedViaApi = true
+          }
+        } catch (apiError) {
+          console.warn('API save media failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!savedViaApi) {
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          throw new Error('Bạn cần đăng nhập admin để lưu media')
+        }
+
+        const tags = Array.isArray(formData.tags) ? formData.tags : []
+        if (editingMedia) {
+          if (!editingMedia.docId) {
+            throw new Error('Không thể cập nhật media này vì thiếu docId Firestore')
+          }
+          await updateDoc(doc(db, 'media_library', editingMedia.docId), {
+            title: formData.title,
+            type: formData.type,
+            url: formData.url,
+            description: formData.description || '',
+            tags,
+            category: formData.category || 'general',
+            duration: formData.duration ?? null,
+            size: formData.size ?? null,
+            uploadedBy: editingMedia.uploadedBy || auth.currentUser.email || auth.currentUser.uid,
+            updatedAt: serverTimestamp()
+          })
+        } else {
+          await addDoc(collection(db, 'media_library'), {
+            title: formData.title,
+            type: formData.type || 'video',
+            url: formData.url,
+            description: formData.description || '',
+            tags,
+            category: formData.category || 'general',
+            duration: formData.duration ?? null,
+            size: formData.size ?? null,
+            uploadedBy: auth.currentUser.email || auth.currentUser.uid || uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          })
+        }
+      }
+
       alert(editingMedia ? '✅ Cập nhật thành công!' : '✅ Thêm thành công!')
       setShowModal(false)
+      setUploadFile(null)
+      setUploadProgress(0)
       loadMedia()
     } catch (error) {
       console.error('Error saving media:', error)
       alert('❌ Lỗi khi lưu')
+    } finally {
+      setUploading(false)
+      setUploadProgress(0)
     }
   }
 
   async function handleDelete(id: string) {
     if (!confirm('Bạn có chắc muốn xóa media này?')) return
     try {
-      // Try backend API first
+      const item = media.find(m => m.id === id)
       const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-      let response: Response | undefined
+      let deletedViaApi = false
       if (API_BASE) {
-        const { auth } = getFirebase()
-        const token = await auth.currentUser?.getIdToken()
-        response = await fetch(`${API_BASE}/api/admin-dashboard/media/${id}`, {
-          method: 'DELETE',
-          mode: 'cors',
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        })
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/media/${id}`, {
+            method: 'DELETE',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+          if (response && response.ok) {
+            deletedViaApi = true
+          }
+        } catch (apiError) {
+          console.warn('API delete media failed, falling back to Firestore', apiError)
+        }
       }
-      
-      if (response && response.ok) {
-        alert('✅ Đã xóa')
-        loadMedia()
-        return
+
+      if (!deletedViaApi) {
+        if (!item?.docId) {
+          throw new Error('Không thể xóa media này vì thiếu docId Firestore')
+        }
+        await deleteDoc(doc(db, 'media_library', item.docId))
       }
-      
-      // Fallback to mock data (no Firebase to avoid permissions)
-      console.log('Backend API failed, using mock data')
+
       alert('✅ Đã xóa')
       loadMedia()
     } catch (error) {
@@ -338,13 +534,37 @@ export default function MediaLibrary() {
               </div>
 
               <div>
-                <label className="block text-sm mb-1">URL</label>
-                <input
-                  value={formData.url || ''}
-                  onChange={(e) => setFormData({...formData, url: e.target.value})}
-                  className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
-                  placeholder="https://example.com/media.mp4"
-                />
+                <label className="block text-sm mb-1">Upload File hoặc URL</label>
+                <div className="space-y-2">
+                  <input
+                    type="file"
+                    accept="image/*,video/*,audio/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      if (file) {
+                        setUploadFile(file)
+                        setFormData({...formData, url: '', type: file.type.startsWith('video/') ? 'video' : file.type.startsWith('audio/') ? 'audio' : 'image'})
+                      }
+                    }}
+                    className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none file:mr-4 file:py-1 file:px-2 file:rounded file:border-0 file:text-sm file:font-semibold file:bg-blue-500 file:text-white hover:file:bg-blue-600"
+                  />
+                  {uploadFile && (
+                    <div className="text-xs text-white/60">
+                      📎 {uploadFile.name} ({(uploadFile.size / 1024 / 1024).toFixed(2)} MB)
+                    </div>
+                  )}
+                  <div className="text-xs text-white/40">hoặc</div>
+                  <input
+                    type="text"
+                    value={formData.url || ''}
+                    onChange={(e) => {
+                      setFormData({...formData, url: e.target.value})
+                      setUploadFile(null)
+                    }}
+                    className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
+                    placeholder="https://example.com/media.mp4"
+                  />
+                </div>
               </div>
 
               <div>
@@ -369,11 +589,37 @@ export default function MediaLibrary() {
               </div>
             </div>
 
+            {uploading && (
+              <div className="mt-4">
+                <div className="flex items-center justify-between text-sm mb-2">
+                  <span className="text-white/70">Đang upload...</span>
+                  <span className="text-white/70">{uploadProgress}%</span>
+                </div>
+                <div className="w-full bg-white/10 rounded-full h-2">
+                  <div 
+                    className="bg-gradient-to-r from-orange-500 to-blue-800 h-2 rounded-full transition-all duration-300"
+                    style={{ width: `${uploadProgress}%` }}
+                  ></div>
+                </div>
+              </div>
+            )}
             <div className="flex gap-3 mt-6">
-              <button onClick={handleSave} className="flex-1 px-6 py-3 bg-gradient-to-r from-orange-500 to-blue-800 hover:opacity-90 rounded-lg font-semibold text-white transition-colors">
-                💾 Lưu Media
+              <button 
+                onClick={handleSave} 
+                disabled={uploading}
+                className="flex-1 px-6 py-3 bg-gradient-to-r from-orange-500 to-blue-800 hover:opacity-90 rounded-lg font-semibold text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {uploading ? '⏳ Đang upload...' : '💾 Lưu Media'}
               </button>
-              <button onClick={() => setShowModal(false)} className="px-6 py-3 bg-white/10 hover:bg-white/20 rounded-lg font-semibold text-white transition-colors">
+              <button 
+                onClick={() => {
+                  setShowModal(false)
+                  setUploadFile(null)
+                  setUploadProgress(0)
+                }} 
+                disabled={uploading}
+                className="px-6 py-3 bg-white/10 hover:bg-white/20 rounded-lg font-semibold text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
                 ❌ Hủy
               </button>
             </div>

@@ -1,6 +1,7 @@
 import { Box, Container, useMediaQuery } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom'
+import { useEffect, useState } from 'react'
 import { Header } from './components/Header'
 import { Footer } from './components/Footer'
 // import { Hero } from './components/Hero'
@@ -46,10 +47,13 @@ import { UserDataProvider } from './services/userData.tsx'
 import { useUserData } from './services/userData.tsx'
 import { MobileFirebaseProvider } from './components/MobileFirebaseIntegration'
 import GlobalAIChat from './components/GlobalAIChat'
+import { MessagingInitializer } from './components/MessagingInitializer'
 import AIBackground from './components/AIBackground'
+import AICompanion from './components/AICompanion'
 import SurveyDemo from './components/survey/SurveyDemo'
 import SurveyTestPage from './components/survey/SurveyTestPage'
 import SurveyIntegrationTest from './components/survey/SurveyIntegrationTest'
+import Intro from './components/Intro'
 
 function AppShell() {
   const theme = useTheme()
@@ -61,6 +65,16 @@ function AppShell() {
   const { uid, loading, data } = useUserData()
   const userRole = data?.role || 'user'
   const onHome = location.pathname === '/'
+  const [showIntro, setShowIntro] = useState(false)
+
+  useEffect(() => {
+    try {
+      const seen = localStorage.getItem('tz-intro-seen')
+      setShowIntro(!seen)
+    } catch {
+      setShowIntro(false)
+    }
+  }, [])
 
   // Debug logging
   if (uid && data) {
@@ -93,6 +107,9 @@ function AppShell() {
 
   return (
     <Box sx={{ minHeight: '100dvh', bgcolor: 'background.default' }}>
+      {showIntro ? <Intro onFinish={() => setShowIntro(false)} /> : null}
+      {/* Initialize Firebase Cloud Messaging for authenticated users */}
+      {uid && <MessagingInitializer />}
       {!isMobile && !isAuthRoute && !isAdminRoute && <Header />}
       <main>
         <Routes>
@@ -183,6 +200,8 @@ function AppShell() {
       {!isMobile && !isAuthRoute && !isAdminRoute && <Footer />}
       {/* Background AI connection across all routes */}
       <AIBackground />
+      {/* Global AI Companion bubble */}
+      {!isAuthRoute && !isAdminRoute ? <AICompanion /> : null}
       {/* Floating AI chat: only show on homepage */}
       {!isAuthRoute && onHome ? <GlobalAIChat /> : null}
     </Box>

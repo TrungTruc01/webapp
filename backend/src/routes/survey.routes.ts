@@ -3,6 +3,8 @@ import { Request, Response } from 'express';
 import { verifyFirebaseAuth, FirebaseUserRequest } from '../middlewares/firebaseAuth';
 import { SurveyData } from '../types/survey';
 import { mysqlSurveyService } from '../services/surveyService';
+import { getAdminFirestore } from '../utils';
+import { dualWrite } from '../services/dualStore';
 
 const router = express.Router();
 
@@ -27,8 +29,37 @@ router.post('/sync', verifyFirebaseAuth, async (req: FirebaseUserRequest, res: R
       });
     }
 
-    // Save to MySQL database
-    await mysqlSurveyService.saveSurveyData(userId, surveyData);
+    const db = getAdminFirestore();
+    // Dual write survey to Firestore and MySQL
+    await dualWrite({
+      id: `survey:${userId}`,
+      firestore: {
+        op: async () => {
+          await db.collection('user_surveys').doc(userId).set({ userId, ...surveyData, syncedAt: new Date().toISOString() }, { merge: true });
+        },
+        description: 'Save survey to Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'user_surveys',
+          docId: userId,
+          data: { userId, ...surveyData, syncedAt: new Date().toISOString() },
+          merge: true
+        }
+      },
+      mysql: {
+        op: async () => {
+          await mysqlSurveyService.saveSurveyData(userId, surveyData);
+        },
+        description: 'Save survey to MySQL',
+        serialize: {
+          // We do not serialize full SQL here because service contains multiple queries.
+          // Leave mysql serialization empty to re-run via resolver only if needed.
+          type: 'mysql.query',
+          sql: '/* surveyService.saveSurveyData */',
+          params: []
+        }
+      }
+    });
 
     res.json({
       success: true,
@@ -116,8 +147,34 @@ router.put('/:userId', verifyFirebaseAuth, async (req: FirebaseUserRequest, res:
       });
     }
 
-    // Update survey data in MySQL
-    await mysqlSurveyService.updateSurveyData(userId, surveyData);
+    const db = getAdminFirestore();
+    await dualWrite({
+      id: `survey:${userId}`,
+      firestore: {
+        op: async () => {
+          await db.collection('user_surveys').doc(userId).set({ userId, ...surveyData, updatedAt: new Date().toISOString() }, { merge: true });
+        },
+        description: 'Update survey in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'user_surveys',
+          docId: userId,
+          data: { userId, ...surveyData, updatedAt: new Date().toISOString() },
+          merge: true
+        }
+      },
+      mysql: {
+        op: async () => {
+          await mysqlSurveyService.updateSurveyData(userId, surveyData);
+        },
+        description: 'Update survey in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: '/* surveyService.updateSurveyData */',
+          params: []
+        }
+      }
+    });
 
     res.json({
       success: true,

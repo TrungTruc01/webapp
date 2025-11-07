@@ -203,6 +203,14 @@ service cloud.firestore {
                                (request.auth.uid == resource.data.userId || isAdmin());
     }
 
+    // Nutrition logs - users can read/write their own nutrition data
+    match /nutrition_logs/{logId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() &&
+                               (request.auth.uid == resource.data.userId || isAdmin());
+    }
+
     // AI Chat - user can read/write only their own chat document
     // Allow when:
     // - document ID equals uid, or
@@ -220,6 +228,51 @@ service cloud.firestore {
     match /ai_quick_actions/{actionId} {
       allow read: if true; // readable without auth for faster load
       allow write: if isAdmin();
+    }
+
+    // AI Feedback - users can create and read their own AI companion messages
+    match /ai_feedback/{feedbackId} {
+      allow create: if isAuthenticated() && 
+                      request.resource.data.userId == request.auth.uid;
+      allow read: if isAuthenticated() && 
+                     (request.auth.uid == resource.data.userId || isAdmin());
+      allow update, delete: if false; // AI feedback is immutable once created
+    }
+
+    // Online users presence tracking - users can manage their own presence, admins can read all
+    match /online_users/{presenceId} {
+      // Allow read for all authenticated users (for dashboard to show online users)
+      allow read: if isAuthenticated();
+      // Allow create if the document's uid field matches the authenticated user's UID
+      allow create: if isAuthenticated() && 
+                      request.resource.data.uid == request.auth.uid;
+      // Allow update if:
+      // - The payload has uid matching auth.uid (works for both new and existing docs with merge:true), OR
+      // - The existing document's uid matches auth.uid
+      allow update: if isAuthenticated() && 
+                      (request.resource.data.uid == request.auth.uid ||
+                       (resource != null && resource.data.uid == request.auth.uid));
+      // Allow delete if the document belongs to the user or if user is admin
+      allow delete: if isAuthenticated() && 
+                      (resource != null && (resource.data.uid == request.auth.uid || isAdmin()));
+    }
+
+    // FCM tokens - users can manage their own tokens, admins can read all
+    match /fcm_tokens/{tokenId} {
+      allow read: if isAuthenticated() && (request.auth.uid == resource.data.userId || isAdmin());
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && 
+                      (request.resource.data.userId == request.auth.uid ||
+                       (resource != null && resource.data.userId == request.auth.uid));
+      allow delete: if isAuthenticated() && 
+                      (resource != null && (resource.data.userId == request.auth.uid || isAdmin()));
+    }
+
+    // FCM notification requests - admins can create, system can read
+    match /fcm_notification_requests/{requestId} {
+      allow read: if isAuthenticated();
+      allow create: if isAdmin();
+      allow update, delete: if isAdmin();
     }
 
     // Any other collections - deny by default for security

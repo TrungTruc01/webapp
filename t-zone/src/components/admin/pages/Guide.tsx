@@ -1,11 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
-// Firebase removed from Guide admin write paths; using backend API + mock fallback
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
 import { getFirebase } from '../../../lib/firebase'
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
+import { db } from '../../../lib/firebase'
 
 type Guide = {
   id: string
+  docId?: string
+  source?: 'api' | 'firestore' | 'mock'
   title: string
   description: string
   category: 'getting-started' | 'workout' | 'nutrition' | 'meditation' | 'features' | 'faq'
@@ -78,18 +81,35 @@ export default function Guide() {
         }
         if (response && response.ok) {
           const data = await response.json()
-          console.log('Backend API data received:', data.guides?.length || 0, 'guides')
-          // Ensure dates are properly formatted
-          const formattedGuides: Guide[] = (data.guides || []).map((guide: any) => ({
-            ...guide,
-            createdAt: guide.createdAt ? new Date(guide.createdAt) : new Date(),
-            updatedAt: guide.updatedAt ? new Date(guide.updatedAt) : new Date(),
-            order: typeof guide.order === 'number' ? guide.order : 0,
-            views: typeof guide.views === 'number' ? guide.views : 0,
-            isPublished: typeof guide.isPublished === 'boolean' ? guide.isPublished : true
-          }))
-          setGuides(formattedGuides.sort((a: Guide, b: Guide) => a.order - b.order))
-          return
+          const apiGuides = data.guides || []
+          console.log('Backend API data received:', apiGuides.length, 'guides')
+          
+          // If API returns empty array, fallback to Firestore
+          if (Array.isArray(apiGuides) && apiGuides.length > 0) {
+            // Ensure dates are properly formatted
+            const formattedGuides: Guide[] = apiGuides.map((guide: any) => ({
+              id: String(guide.id ?? guide.guideId ?? crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)),
+              docId: String(guide.id ?? guide.guideId ?? ''),
+              source: 'api',
+              title: guide.title || 'Hướng dẫn',
+              description: guide.description || '',
+              category: (guide.category as Guide['category']) || 'getting-started',
+              content: guide.content || '',
+              videoUrl: guide.videoUrl || guide.videoURL || '',
+              imageUrl: guide.imageUrl || guide.imageURL || '',
+              tags: Array.isArray(guide.tags) ? guide.tags : [],
+              createdAt: guide.createdAt ? new Date(guide.createdAt) : new Date(),
+              updatedAt: guide.updatedAt ? new Date(guide.updatedAt) : new Date(),
+              order: typeof guide.order === 'number' ? guide.order : 0,
+              views: typeof guide.views === 'number' ? guide.views : 0,
+              isPublished: typeof guide.isPublished === 'boolean' ? guide.isPublished : true
+            }))
+            setGuides(formattedGuides.sort((a: Guide, b: Guide) => a.order - b.order))
+            setLoading(false)
+            return
+          } else {
+            console.log('Backend API returned empty array, falling back to Firestore')
+          }
         } else if (response) {
           console.log(`Backend API returned ${response.status}, falling back to mock data`)
           const errorText = await response.text()
@@ -99,24 +119,98 @@ export default function Guide() {
         console.log('Backend API not available, falling back to mock data:', apiError)
       }
       
-      // Fallback to mock data instead of Firebase
-      console.log('Backend API failed, using mock data...')
-      const mockData: Guide[] = Array.from({ length: 8 }).map((_, i) => ({
-        id: `mock-${i}`,
-        title: ['Hướng dẫn bắt đầu', 'Tập luyện hiệu quả', 'Dinh dưỡng cân bằng', 'Thiền định cơ bản', 'Tính năng nâng cao', 'Câu hỏi thường gặp', 'Lịch trình tập', 'Mục tiêu cá nhân'][i],
-        description: ['Hướng dẫn chi tiết cho người mới bắt đầu', 'Các bài tập phù hợp với mọi trình độ', 'Chế độ ăn uống lành mạnh', 'Kỹ thuật thiền cơ bản', 'Khám phá các tính năng', 'Giải đáp thắc mắc', 'Lập kế hoạch tập luyện', 'Đặt mục tiêu phù hợp'][i],
-        category: ['getting-started', 'workout', 'nutrition', 'meditation', 'features', 'faq', 'workout', 'getting-started'][i] as Guide['category'],
-        content: `Nội dung hướng dẫn chi tiết cho ${['người mới', 'tập luyện', 'dinh dưỡng', 'thiền', 'tính năng', 'FAQ', 'lịch trình', 'mục tiêu'][i]}`,
-        videoUrl: `https://example.com/video${i + 1}`,
-        imageUrl: `https://example.com/image${i + 1}.jpg`,
-        tags: ['hướng dẫn', 'cơ bản', 'nâng cao'].slice(0, (i % 3) + 1),
-        order: i,
-        isPublished: true,
-        views: Math.floor(Math.random() * 1000),
-        createdAt: new Date(Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000),
-        updatedAt: new Date(Date.now() - Math.random() * 7 * 24 * 60 * 60 * 1000)
-      }))
-      setGuides(mockData)
+      console.log('Backend API failed or empty, loading guides from Firestore...')
+      const { auth } = getFirebase()
+      if (!auth.currentUser || auth.currentUser.isAnonymous) {
+        console.warn('[Guide] No authenticated user, skipping Firestore load')
+        setGuides([])
+        setLoading(false)
+        return
+      }
+
+      const toDate = (value: any): Date => {
+        if (!value) return new Date()
+        if (value instanceof Date) {
+          return Number.isNaN(value.getTime()) ? new Date() : value
+        }
+        if (typeof value === 'number') {
+          const date = new Date(value)
+          return Number.isNaN(date.getTime()) ? new Date() : date
+        }
+        if (typeof value === 'string') {
+          const parsed = new Date(value)
+          return Number.isNaN(parsed.getTime()) ? new Date() : parsed
+        }
+        if (value?.toDate) {
+          try {
+            const date = value.toDate()
+            return Number.isNaN(date.getTime()) ? new Date() : date
+          } catch {
+            return new Date()
+          }
+        }
+        return new Date()
+      }
+
+      const collectionNames = ['guides', 'guide', 'user_guides', 'guide_content']
+      const allDocs: Array<{ id: string; data: any }> = []
+
+      // Try all possible collection names
+      for (const collName of collectionNames) {
+        try {
+          const snapshot = await getDocs(collection(db, collName))
+          snapshot.docs.forEach(d => {
+            allDocs.push({ id: d.id, data: d.data() })
+          })
+          if (snapshot.size > 0) {
+            console.log(`[Guide] Found ${snapshot.size} guides in collection '${collName}'`)
+          }
+        } catch (err: any) {
+          // Collection might not exist or no permission - skip silently
+          if (err?.code !== 'permission-denied') {
+            console.warn(`[Guide] Could not read collection '${collName}':`, err?.message || err)
+          }
+        }
+      }
+
+      if (allDocs.length === 0) {
+        console.log('[Guide] No guides found in any Firestore collection')
+        setGuides([])
+        setLoading(false)
+        return
+      }
+
+      const firestoreGuides: Guide[] = allDocs
+        .map(({ id, data }) => {
+          try {
+            const guide: Guide = {
+              id,
+              docId: id,
+              source: 'firestore' as const,
+              title: String(data.title || data.name || 'Hướng dẫn'),
+              description: String(data.description || data.desc || ''),
+              category: (data.category || 'getting-started') as Guide['category'],
+              content: String(data.content || data.body || data.text || ''),
+              videoUrl: String(data.videoUrl || data.videoURL || data.video || ''),
+              imageUrl: String(data.imageUrl || data.imageURL || data.image || ''),
+              tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+              order: typeof data.order === 'number' ? data.order : (typeof data.order === 'string' ? parseInt(data.order, 10) || 0 : 0),
+              isPublished: data.isPublished !== false && data.isPublished !== 'false' && data.published !== false,
+              views: typeof data.views === 'number' ? data.views : (typeof data.views === 'string' ? parseInt(data.views, 10) || 0 : 0),
+              createdAt: toDate(data.createdAt || data.created_at || data.createdOn || data.timestamp),
+              updatedAt: toDate(data.updatedAt || data.updated_at || data.updatedOn || data.modifiedAt || data.createdAt || data.created_at)
+            }
+            return guide
+          } catch (err) {
+            console.warn(`[Guide] Failed to normalize guide ${id}:`, err)
+            return null
+          }
+        })
+        .filter((g): g is Guide => g !== null && g.docId !== undefined)
+        .sort((a, b) => a.order - b.order)
+
+      console.log(`[Guide] Loaded ${firestoreGuides.length} guides from Firestore`)
+      setGuides(firestoreGuides)
     } catch (error) {
       console.error('Error loading guides:', error)
       toast.error('Không thể tải hướng dẫn')
@@ -143,6 +237,7 @@ export default function Guide() {
     e.preventDefault()
     
     try {
+      const tags = formData.tags.split(',').map(s => s.trim()).filter(Boolean)
       const guideData = {
         title: formData.title,
         description: formData.description,
@@ -150,23 +245,57 @@ export default function Guide() {
         content: formData.content,
         videoUrl: formData.videoUrl,
         imageUrl: formData.imageUrl,
-        tags: formData.tags.split(',').map(s => s.trim()).filter(Boolean),
+        tags,
         order: Number(formData.order),
         isPublished: formData.isPublished,
         views: 0,
         updatedAt: new Date()
       }
 
-      // Use backend API for create/update (no Firebase)
       const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-      const url = editingGuide 
-        ? `${API_BASE}/api/admin-dashboard/guides/${editingGuide.id}`
-        : `${API_BASE}/api/admin-dashboard/guides`
-      const method = editingGuide ? 'PUT' : 'POST'
-      const { auth } = getFirebase()
-      const token = await auth.currentUser?.getIdToken()
-      const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(guideData) })
-      if (!res.ok) throw new Error('Failed to save guide')
+      let savedViaApi = false
+      if (API_BASE) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const url = editingGuide 
+            ? `${API_BASE}/api/admin-dashboard/guides/${editingGuide.id}`
+            : `${API_BASE}/api/admin-dashboard/guides`
+          const method = editingGuide ? 'PUT' : 'POST'
+          const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(guideData) })
+          if (!res.ok) {
+            throw new Error(`API save failed: ${res.status}`)
+          }
+          savedViaApi = true
+        } catch (apiError) {
+          console.warn('API guide save failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!savedViaApi) {
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          throw new Error('Bạn cần đăng nhập admin để lưu hướng dẫn')
+        }
+
+        if (editingGuide) {
+          if (!editingGuide.docId) throw new Error('Không thể cập nhật hướng dẫn này vì thiếu docId Firestore')
+          await updateDoc(doc(db, 'guides', editingGuide.docId), {
+            ...guideData,
+            tags,
+            updatedAt: serverTimestamp()
+          })
+        } else {
+          await addDoc(collection(db, 'guides'), {
+            ...guideData,
+            tags,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            createdBy: auth.currentUser.email || auth.currentUser.uid
+          })
+        }
+      }
+
       toast.success(editingGuide ? '✅ Đã cập nhật hướng dẫn' : '✅ Đã thêm hướng dẫn mới')
 
       setShowModal(false)
@@ -198,11 +327,26 @@ export default function Guide() {
     if (!confirm('Bạn có chắc muốn xóa hướng dẫn này?')) return
     
     try {
+      const guide = guides.find(g => g.id === id)
       const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-      const { auth } = getFirebase()
-      const token = await auth.currentUser?.getIdToken()
-      const res = await fetch(`${API_BASE}/api/admin-dashboard/guides/${id}`, { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : undefined })
-      if (!res.ok) throw new Error('Failed to delete guide')
+      let deletedViaApi = false
+      if (API_BASE) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const res = await fetch(`${API_BASE}/api/admin-dashboard/guides/${id}`, { method: 'DELETE', headers: token ? { Authorization: `Bearer ${token}` } : undefined })
+          if (!res.ok) throw new Error(`API delete failed ${res.status}`)
+          deletedViaApi = true
+        } catch (apiError) {
+          console.warn('API guide delete failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!deletedViaApi) {
+        if (!guide?.docId) throw new Error('Không thể xóa hướng dẫn này vì thiếu docId Firestore')
+        await deleteDoc(doc(db, 'guides', guide.docId))
+      }
+
       toast.success('✅ Đã xóa hướng dẫn')
       loadGuides()
     } catch (error) {

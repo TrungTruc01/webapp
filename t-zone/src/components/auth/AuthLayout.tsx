@@ -20,7 +20,7 @@ export function AuthLayout({ title, subtitle, children, bottomText }: AuthLayout
         />
         <div className="absolute inset-0 bg-gradient-to-br from-tz-brandBlue/60 via-transparent to-black/40" />
         <div className="absolute top-6 left-6 flex items-center gap-3">
-          <img src="/icon.svg" alt="T-Zone" className="h-10 w-10" />
+          <img src="/logo/logo.jpeg" alt="T-Zone" className="h-10 w-10" />
           <span className="text-white font-semibold tracking-wide">T-Zone</span>
         </div>
         <div className="absolute bottom-8 left-8 text-white/80 max-w-md">
@@ -32,7 +32,7 @@ export function AuthLayout({ title, subtitle, children, bottomText }: AuthLayout
       <div className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-md">
           <div className="mb-8 lg:hidden flex items-center justify-center gap-3">
-            <img src="/icon.svg" alt="T-Zone" className="h-10 w-10" />
+            <img src="/logo/logo.jpeg" alt="T-Zone" className="h-10 w-10" />
             <span className="text-white font-semibold tracking-wide">T-Zone</span>
           </div>
           <h1 className="text-2xl font-bold text-white">{title}</h1>

@@ -1,9 +1,9 @@
 import { Box, Container, IconButton, Paper, Stack, Typography, ToggleButtonGroup, ToggleButton, LinearProgress } from '@mui/material'
 import IosShareIcon from '@mui/icons-material/IosShare'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
-import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, BarChart, Bar, Tooltip, CartesianGrid } from 'recharts'
+import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, BarChart, Bar, Tooltip, CartesianGrid, Brush } from 'recharts'
 import { motion } from 'framer-motion'
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useActivityLogs } from '../../hooks/useFirebase'
 import jsPDF from 'jspdf'
@@ -54,7 +54,7 @@ export function Reports() {
 
       return {
         date: labels[i],
-        steps: dayLogs.reduce((sum, log) => sum + (log.distance ? Math.round(log.distance * 1000) : 0), 0),
+        steps: dayLogs.reduce((sum, log: any) => sum + (typeof log.steps === 'number' ? log.steps : (log.distance ? Math.round(Number(log.distance) * 1300) : 0)), 0),
         distance: dayLogs.reduce((sum, log) => sum + (log.distance || 0), 0),
         time: dayLogs.reduce((sum, log) => sum + (log.duration || 0), 0),
         calories: dayLogs.reduce((sum, log) => sum + (log.calories || 0), 0),
@@ -64,28 +64,32 @@ export function Reports() {
   }, [activityLogs])
 
   const monthData = useMemo(() => {
-    if (!activityLogs.length) return []
-    
-    const last30Days = Array.from({ length: 30 }, (_, i) => {
-      const date = new Date()
-      date.setDate(date.getDate() - i)
-      return date.toISOString().split('T')[0]
-    }).reverse()
+    // Build data for the current calendar month in ascending day order (1..N)
+    const now = new Date()
+    const year = now.getFullYear()
+    const month = now.getMonth() // 0-based
+    const daysInMonth = new Date(year, month + 1, 0).getDate()
 
-    return last30Days.map(date => {
-      const dayLogs = activityLogs.filter(log => 
-        log.date && new Date(log.date).toISOString().split('T')[0] === date
-      )
-      
+    const dataByDay = Array.from({ length: daysInMonth }, (_, i) => {
+      const day = i + 1
+
+      const dayLogs = activityLogs.filter(log => {
+        if (!log.date) return false
+        const d = new Date(log.date)
+        return d.getFullYear() === year && d.getMonth() === month && d.getDate() === day
+      })
+
       return {
-        date: new Date(date).getDate(),
-        steps: dayLogs.reduce((sum, log) => sum + (log.distance ? Math.round(log.distance * 1000) : 0), 0),
+        date: day, // show day number 1..N on x-axis
+        steps: dayLogs.reduce((sum, log: any) => sum + (typeof log.steps === 'number' ? log.steps : (log.distance ? Math.round(Number(log.distance) * 1300) : 0)), 0),
         distance: dayLogs.reduce((sum, log) => sum + (log.distance || 0), 0),
         time: dayLogs.reduce((sum, log) => sum + (log.duration || 0), 0),
         calories: dayLogs.reduce((sum, log) => sum + (log.calories || 0), 0),
         sessions: dayLogs.length
       }
     })
+
+    return dataByDay
   }, [activityLogs])
 
   const goals = {
@@ -176,8 +180,86 @@ export function Reports() {
     setTip({ text: tipText, icon: tipIcon })
   }, [weekData, monthData, scope, totals])
 
+  // Pinch/zoom + pan state (month only)
+  const [range, setRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
+  const monthLength = monthData.length
+  useEffect(() => {
+    if (scope === 'month') {
+      setRange({ start: 0, end: Math.max(0, monthLength - 1) })
+    }
+  }, [scope, monthLength])
+
+  const clampRange = (start: number, end: number) => {
+    if (monthLength === 0) return { start: 0, end: 0 }
+    const s = Math.max(0, Math.min(start, monthLength - 1))
+    const e = Math.max(s, Math.min(end, monthLength - 1))
+    return { start: s, end: e }
+  }
+
+  const zoomAround = (centerIdx: number, factor: number) => {
+    const length = range.end - range.start + 1
+    const newLength = Math.max(5, Math.min(monthLength, Math.round(length / factor)))
+    const half = Math.floor(newLength / 2)
+    const s = centerIdx - half
+    const e = s + newLength - 1
+    setRange(clampRange(s, e))
+  }
+
+  const panBy = (deltaIdx: number) => {
+    setRange(prev => clampRange(prev.start + deltaIdx, prev.end + deltaIdx))
+  }
+
+  const touchRef = useRef({ lastX: 0, lastDist: 0, mode: 'none' as 'none' | 'pan' | 'pinch' })
+
+  const onWheel = (e: any) => {
+    if (scope !== 'month' || monthLength === 0) return
+    const direction = e.deltaY > 0 ? 1 : -1
+    const center = Math.round((range.start + range.end) / 2)
+    zoomAround(center, direction > 0 ? 0.9 : 1.1)
+  }
+
+  const onTouchStart = (e: any) => {
+    if (scope !== 'month') return
+    if (e.touches.length === 1) {
+      touchRef.current.mode = 'pan'
+      touchRef.current.lastX = e.touches[0].clientX
+    } else if (e.touches.length === 2) {
+      touchRef.current.mode = 'pinch'
+      const dx = e.touches[0].clientX - e.touches[1].clientX
+      const dy = e.touches[0].clientY - e.touches[1].clientY
+      touchRef.current.lastDist = Math.hypot(dx, dy)
+    }
+  }
+
+  const onTouchMove = (e: any) => {
+    if (scope !== 'month') return
+    if (touchRef.current.mode === 'pan' && e.touches.length === 1) {
+      const x = e.touches[0].clientX
+      const deltaPx = x - touchRef.current.lastX
+      touchRef.current.lastX = x
+      if (Math.abs(deltaPx) > 8) panBy(deltaPx > 0 ? -1 : 1)
+    } else if (touchRef.current.mode === 'pinch' && e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX
+      const dy = e.touches[0].clientY - e.touches[1].clientY
+      const dist = Math.hypot(dx, dy)
+      const factor = dist / (touchRef.current.lastDist || dist)
+      touchRef.current.lastDist = dist
+      const center = Math.round((range.start + range.end) / 2)
+      zoomAround(center, factor)
+    }
+  }
+
+  const onTouchEnd = () => {
+    touchRef.current.mode = 'none'
+  }
+
   // Common helpers for chart
-  const currentData = useMemo(() => (scope === 'week' ? weekData : monthData), [scope, weekData, monthData])
+  const currentData = useMemo(() => {
+    if (scope === 'week') return weekData
+    if (monthData.length === 0) return monthData
+    const { start, end } = range
+    return monthData.slice(start, end + 1)
+  }, [scope, weekData, monthData, range])
   const maxSteps = useMemo(() => currentData.reduce((m, d) => Math.max(m, d.steps || 0), 0), [currentData])
 
   const CustomTooltip = ({ active, payload, label }: any) => {
@@ -448,7 +530,7 @@ export function Reports() {
               </ToggleButtonGroup>
             </Stack>
           </Stack>
-          <Box sx={{ height: 220 }}>
+          <Box sx={{ height: 220, overflow: 'hidden', overscrollBehavior: 'contain', touchAction: 'none' }} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
             <ResponsiveContainer width="100%" height="100%">
               {chartType === 'line' ? (
                 <LineChart data={currentData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
@@ -459,11 +541,14 @@ export function Reports() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-                  <XAxis dataKey="date" type="category" scale="band" padding={{ left: 0, right: 0 }} interval={0} allowDuplicatedCategory={false} tickMargin={6} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
+                  <XAxis dataKey="date" type="category" scale="band" padding={{ left: 0, right: 0 }} interval={scope==='month' ? 'preserveStartEnd' : 0} allowDuplicatedCategory={false} tickMargin={6} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
                   <YAxis width={28} tickMargin={0} allowDecimals={metric !== 'distance'} tickFormatter={(v)=> metric==='distance'? `${Number(v).toFixed(1)}`: `${v}`} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
                   <Tooltip content={<CustomTooltip />} cursor={{ stroke: 'rgba(255,255,255,0.15)' }} />
                   <Line type="monotone" dataKey={metric} stroke="url(#lineGradient)" strokeWidth={3} dot={{ r: 3, strokeWidth: 0 }} activeDot={{ r: 5 }} isAnimationActive animationDuration={600} />
                   <Line type="monotone" dataKey={metric} stroke="#0000" dot={<HighlightDot />} />
+                  {scope==='month' && (
+                    <Brush dataKey="date" height={14} stroke="#22c55e" travellerWidth={10} />
+                  )}
                 </LineChart>
               ) : (
                 <BarChart data={currentData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
@@ -474,10 +559,13 @@ export function Reports() {
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" />
-                  <XAxis dataKey="date" scale="band" interval={0} allowDuplicatedCategory={false} tickMargin={6} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
+                  <XAxis dataKey="date" scale="band" interval={scope==='month' ? 'preserveStartEnd' : 0} allowDuplicatedCategory={false} tickMargin={6} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
                   <YAxis width={28} tickMargin={0} allowDecimals={metric !== 'distance'} tickFormatter={(v)=> metric==='distance'? `${Number(v).toFixed(1)}`: `${v}`} tick={{ fontSize: 12, fill: 'rgba(255,255,255,0.7)' }} axisLine={{ stroke: 'rgba(255,255,255,0.2)' }} />
                   <Tooltip content={<CustomTooltip />} cursor={{ fill: 'rgba(255,255,255,0.04)' }} />
                   <Bar dataKey={metric} fill="url(#barGradient)" radius={[8, 8, 4, 4]} isAnimationActive animationDuration={600} />
+                  {scope==='month' && (
+                    <Brush dataKey="date" height={14} stroke="#22c55e" travellerWidth={10} />
+                  )}
                 </BarChart>
               )}
             </ResponsiveContainer>

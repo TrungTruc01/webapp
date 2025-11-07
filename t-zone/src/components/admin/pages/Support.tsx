@@ -1,11 +1,14 @@
 import { useState, useEffect, useCallback } from 'react'
-// Firebase removed from Support admin; using backend API + mock fallback
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
 import { getFirebase } from '../../../lib/firebase'
+import { collection, getDocs, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
+import { db } from '../../../lib/firebase'
 
 type SupportTicket = {
   id: string
+  docId?: string
+  source?: 'api' | 'firestore' | 'mock'
   userId: string
   username: string
   userEmail: string
@@ -81,46 +84,131 @@ export default function Support() {
         }
         if (response && response.ok) {
           const data = await response.json()
-          const rows: SupportTicket[] = (data.tickets || []).map((t: any) => ({
-            id: String(t.id || ''),
-            userId: String(t.userId || ''),
-            username: t.username || 'user',
-            userEmail: t.userEmail || '',
-            subject: t.subject || '',
-            message: t.message || '',
-            category: t.category || 'other',
-            priority: t.priority || 'medium',
-            status: t.status || 'new',
-            response: t.response || undefined,
-            respondedBy: t.respondedBy || undefined,
-            respondedAt: t.respondedAt ? new Date(t.respondedAt) : undefined,
-            createdAt: t.createdAt ? new Date(t.createdAt) : new Date(),
-            updatedAt: t.updatedAt ? new Date(t.updatedAt) : new Date(),
-          }))
-          setTickets(rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()))
-          return
+          const apiTickets = data.tickets || []
+          console.log('[Support] Backend API returned', apiTickets.length, 'tickets')
+
+          if (Array.isArray(apiTickets) && apiTickets.length > 0) {
+            const rows: SupportTicket[] = apiTickets.map((t: any) => ({
+              id: `api:${t.id ?? crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`,
+              docId: String(t.id || ''),
+              source: 'api',
+              userId: String(t.userId || ''),
+              username: t.username || 'user',
+              userEmail: t.userEmail || '',
+              subject: t.subject || '',
+              message: t.message || '',
+              category: t.category || 'other',
+              priority: t.priority || 'medium',
+              status: t.status || 'new',
+              response: t.response || undefined,
+              respondedBy: t.respondedBy || undefined,
+              respondedAt: t.respondedAt ? new Date(t.respondedAt) : undefined,
+              createdAt: t.createdAt ? new Date(t.createdAt) : new Date(),
+              updatedAt: t.updatedAt ? new Date(t.updatedAt) : new Date(),
+            }))
+            setTickets(rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()))
+            setLoading(false)
+            return
+          }
+          console.log('[Support] API empty, falling back to Firestore')
         }
       } catch (apiError) {
-        console.log('Backend not available, using mock')
+        console.log('[Support] Backend API not available, falling back to Firestore', apiError)
       }
 
-      // Fallback to mock data instead of Firebase
-      const mock: SupportTicket[] = Array.from({ length: 8 }).map((_, i) => ({
-        id: `mock-${i}`,
-        userId: `user-${i}`,
-        username: ['Nguyễn Văn A','Trần Thị B','Lê Văn C','Phạm Thị D'][i%4],
-        userEmail: `user${i}@example.com`,
-        subject: ['Lỗi đăng nhập','Đề xuất tính năng','Vấn đề thanh toán','Hỗ trợ tài khoản'][i%4],
-        message: 'Nội dung chi tiết người dùng gửi hỗ trợ...',
-        category: ['account','feature','payment','other'][i%4] as SupportTicket['category'],
-        priority: ['low','medium','high','urgent'][i%4] as SupportTicket['priority'],
-        status: ['new','in-progress','waiting','resolved'][i%4] as SupportTicket['status'],
-        createdAt: new Date(Date.now() - i * 7200_000),
-        updatedAt: new Date(),
-      }))
-      setTickets(mock)
+      // Fallback to Firebase support_tickets collection
+      const { auth } = getFirebase()
+      if (!auth.currentUser || auth.currentUser.isAnonymous) {
+        console.log('[Support] No authenticated admin user, returning empty tickets list')
+        setTickets([])
+        setLoading(false)
+        return
+      }
+
+      const toDate = (value: any): Date => {
+        if (!value) return new Date()
+        if (value instanceof Date) {
+          return Number.isNaN(value.getTime()) ? new Date() : value
+        }
+        if (typeof value === 'number') {
+          const date = new Date(value)
+          return Number.isNaN(date.getTime()) ? new Date() : date
+        }
+        if (typeof value === 'string') {
+          const parsed = new Date(value)
+          return Number.isNaN(parsed.getTime()) ? new Date() : parsed
+        }
+        if (value?.toDate) {
+          try {
+            const date = value.toDate()
+            return Number.isNaN(date.getTime()) ? new Date() : date
+          } catch {
+            return new Date()
+          }
+        }
+        return new Date()
+      }
+
+      const collectionNames = ['support_tickets', 'support', 'tickets', 'user_support', 'help_tickets']
+      const allDocs: Array<{ id: string; data: any }> = []
+
+      for (const collName of collectionNames) {
+        try {
+          const snap = await getDocs(collection(db, collName))
+          snap.docs.forEach(docSnap => {
+            allDocs.push({ id: docSnap.id, data: docSnap.data() })
+          })
+          if (snap.size > 0) {
+            console.log(`[Support] Found ${snap.size} documents in '${collName}'`)
+          }
+        } catch (err: any) {
+          if (err?.code !== 'permission-denied') {
+            console.warn(`[Support] Could not read collection '${collName}':`, err?.message || err)
+          }
+        }
+      }
+
+      if (allDocs.length === 0) {
+        console.log('[Support] No tickets found in Firestore collections')
+        setTickets([])
+        setLoading(false)
+        return
+      }
+
+      const firestoreTickets: SupportTicket[] = allDocs
+        .map(({ id, data }) => {
+          try {
+            const ticket: SupportTicket = {
+              id: `firestore:${id}`,
+              docId: id,
+              source: 'firestore' as const,
+              userId: String(data.userId ?? data.uid ?? data.user_id ?? ''),
+              username: String(data.username || data.userName || data.name || 'user'),
+              userEmail: String(data.userEmail || data.email || data.user_email || ''),
+              subject: String(data.subject || data.title || data.topic || 'Yêu cầu hỗ trợ'),
+              message: String(data.message || data.content || data.body || data.text || ''),
+              category: (data.category || data.type || 'other') as SupportTicket['category'],
+              priority: (data.priority || data.level || 'medium') as SupportTicket['priority'],
+              status: (data.status || data.state || 'new') as SupportTicket['status'],
+              response: data.response ? String(data.response) : undefined,
+              respondedBy: data.respondedBy ? String(data.respondedBy) : (data.responder ? String(data.responder) : undefined),
+              respondedAt: data.respondedAt ? toDate(data.respondedAt) : undefined,
+              createdAt: toDate(data.createdAt || data.created_at || data.timestamp || data.dateCreated),
+              updatedAt: toDate(data.updatedAt || data.updated_at || data.modifiedAt || data.createdAt || new Date()),
+            }
+            return ticket
+          } catch (err) {
+            console.warn(`[Support] Failed to normalize ticket ${id}:`, err)
+            return null
+          }
+        })
+        .filter((t): t is SupportTicket => t !== null && t.docId !== undefined)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+
+      console.log('[Support] Loaded', firestoreTickets.length, 'tickets from Firestore')
+      setTickets(firestoreTickets)
     } catch (error) {
-      console.error('Error loading tickets:', error)
+      console.error('[Support] Error loading tickets:', error)
       toast.error('Không thể tải dữ liệu hỗ trợ')
     } finally {
       setLoading(false)
@@ -154,18 +242,50 @@ export default function Support() {
     if (!selectedTicket) return
 
     try {
-      // Use backend API for responding to tickets
-      const response = await fetch(`http://localhost:5175/api/admin-dashboard/support-tickets/${selectedTicket.id}/respond`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let respondedViaApi = false
+
+      if (API_BASE && selectedTicket.source === 'api') {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${selectedTicket.docId || selectedTicket.id}/respond`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            mode: 'cors',
+            body: JSON.stringify({
+              response: responseText,
+              respondedBy: 'admin',
+              status: 'resolved'
+            })
+          })
+          if (response.ok) {
+            respondedViaApi = true
+          }
+        } catch (apiError) {
+          console.warn('API respond ticket failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!respondedViaApi) {
+        if (!selectedTicket.docId) {
+          throw new Error('Không thể xác định yêu cầu hỗ trợ để cập nhật')
+        }
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          throw new Error('Bạn cần đăng nhập admin để phản hồi')
+        }
+        await updateDoc(doc(db, 'support_tickets', selectedTicket.docId), {
           response: responseText,
-          respondedBy: 'admin',
-          status: 'resolved'
+          respondedBy: auth.currentUser.email || auth.currentUser.uid || 'admin',
+          respondedAt: serverTimestamp(),
+          status: 'resolved',
+          updatedAt: serverTimestamp()
         })
-      })
-      
-      if (!response.ok) throw new Error('Failed to respond to ticket')
+      }
 
       toast.success('✅ Đã gửi phản hồi')
       setShowModal(false)
@@ -178,16 +298,41 @@ export default function Support() {
     }
   }
 
-  const handleUpdateStatus = async (ticketId: string, newStatus: SupportTicket['status']) => {
+  const handleUpdateStatus = async (ticket: SupportTicket, newStatus: SupportTicket['status']) => {
     try {
-      // Use backend API for updating ticket status
-      const response = await fetch(`http://localhost:5175/api/admin-dashboard/support-tickets/${ticketId}/status`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus })
-      })
-      
-      if (!response.ok) throw new Error('Failed to update ticket status')
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let updatedViaApi = false
+
+      if (API_BASE && ticket.source === 'api') {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${ticket.docId || ticket.id}/status`, {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            mode: 'cors',
+            body: JSON.stringify({ status: newStatus })
+          })
+          if (response.ok) {
+            updatedViaApi = true
+          }
+        } catch (apiError) {
+          console.warn('API update ticket status failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!updatedViaApi) {
+        if (!ticket.docId) {
+          throw new Error('Không thể xác định yêu cầu hỗ trợ để cập nhật')
+        }
+        await updateDoc(doc(db, 'support_tickets', ticket.docId), {
+          status: newStatus,
+          updatedAt: serverTimestamp()
+        })
+      }
       
       toast.success('✅ Đã cập nhật trạng thái')
       loadTickets()
@@ -197,16 +342,36 @@ export default function Support() {
     }
   }
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (ticket: SupportTicket) => {
     if (!confirm('Bạn có chắc muốn xóa yêu cầu này?')) return
     
     try {
-      // Use backend API for deleting tickets
-      const response = await fetch(`http://localhost:5175/api/admin-dashboard/support-tickets/${id}`, {
-        method: 'DELETE'
-      })
-      
-      if (!response.ok) throw new Error('Failed to delete ticket')
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let deletedViaApi = false
+
+      if (API_BASE && ticket.source === 'api') {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${ticket.docId || ticket.id}`, {
+            method: 'DELETE',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            mode: 'cors'
+          })
+          if (response.ok) {
+            deletedViaApi = true
+          }
+        } catch (apiError) {
+          console.warn('API delete ticket failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!deletedViaApi) {
+        if (!ticket.docId) {
+          throw new Error('Không thể xác định yêu cầu hỗ trợ để xóa')
+        }
+        await deleteDoc(doc(db, 'support_tickets', ticket.docId))
+      }
       
       toast.success('✅ Đã xóa yêu cầu')
       loadTickets()
@@ -353,8 +518,8 @@ export default function Support() {
                         💬 Phản hồi
                       </button>
                       {ticket.status !== 'in-progress' && (
-                        <button
-                          onClick={() => handleUpdateStatus(ticket.id, 'in-progress')}
+                      <button
+                        onClick={() => handleUpdateStatus(ticket, 'in-progress')}
                           className="px-3 py-1.5 bg-yellow-500/20 hover:bg-yellow-500/30 text-yellow-300 rounded-lg transition-colors text-sm"
                         >
                           ⏳ Đang xử lý
@@ -362,7 +527,7 @@ export default function Support() {
                       )}
                       {ticket.status !== 'resolved' && (
                         <button
-                          onClick={() => handleUpdateStatus(ticket.id, 'resolved')}
+                        onClick={() => handleUpdateStatus(ticket, 'resolved')}
                           className="px-3 py-1.5 bg-green-500/20 hover:bg-green-500/30 text-green-300 rounded-lg transition-colors text-sm"
                         >
                           ✅ Đã giải quyết
@@ -370,14 +535,14 @@ export default function Support() {
                       )}
                       {ticket.status !== 'closed' && (
                         <button
-                          onClick={() => handleUpdateStatus(ticket.id, 'closed')}
+                        onClick={() => handleUpdateStatus(ticket, 'closed')}
                           className="px-3 py-1.5 bg-gray-500/20 hover:bg-gray-500/30 text-gray-300 rounded-lg transition-colors text-sm"
                         >
                           🔒 Đóng
                         </button>
                       )}
                       <button
-                        onClick={() => handleDelete(ticket.id)}
+                        onClick={() => handleDelete(ticket)}
                         className="px-3 py-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-300 rounded-lg transition-colors text-sm"
                       >
                         🗑️ Xóa

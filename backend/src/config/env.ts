@@ -18,6 +18,7 @@ const envSchema = z.object({
   ADMIN_USERNAME: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   AI_MODEL: z.string().default('gemini-2.5-flash'),
+  CLOUDINARY_URL: z.string().optional(),
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
@@ -54,11 +55,29 @@ export const env = {
     geminiApiKey: parsed.data.GEMINI_API_KEY || 'AIzaSyBestYdyavV97-e3ZKWJmPrHHQgVva0fK0',
     model: parsed.data.AI_MODEL
   },
-  cloudinary: {
-    cloudName: parsed.data.CLOUDINARY_CLOUD_NAME || 'dkzirn7jd',
-    apiKey: parsed.data.CLOUDINARY_API_KEY || '213866779385455',
-    apiSecret: parsed.data.CLOUDINARY_API_SECRET || 'LDKstzFmC-S7C-wnPaEt7b8ApFo',
-  },
+  cloudinary: (() => {
+    // Parse CLOUDINARY_URL if provided: cloudinary://api_key:api_secret@cloud_name
+    if (parsed.data.CLOUDINARY_URL) {
+      try {
+        const url = new URL(parsed.data.CLOUDINARY_URL);
+        const apiKey = url.username;
+        const apiSecret = url.password;
+        const cloudName = url.hostname;
+        return {
+          cloudName: cloudName || parsed.data.CLOUDINARY_CLOUD_NAME || 'dkzirn7jd',
+          apiKey: apiKey || parsed.data.CLOUDINARY_API_KEY || '213866779385455',
+          apiSecret: apiSecret || parsed.data.CLOUDINARY_API_SECRET || 'LDKstzFmC-S7C-wnPaEt7b8ApFo',
+        };
+      } catch (e) {
+        console.warn('Failed to parse CLOUDINARY_URL, using individual env vars or defaults');
+      }
+    }
+    return {
+      cloudName: parsed.data.CLOUDINARY_CLOUD_NAME || 'dkzirn7jd',
+      apiKey: parsed.data.CLOUDINARY_API_KEY || '213866779385455',
+      apiSecret: parsed.data.CLOUDINARY_API_SECRET || 'LDKstzFmC-S7C-wnPaEt7b8ApFo',
+    };
+  })(),
 };
 
 export type AppEnv = typeof env;

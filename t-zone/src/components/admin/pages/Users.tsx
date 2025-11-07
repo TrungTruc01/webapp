@@ -5,6 +5,7 @@ import { useUserData } from '../../../services/userData'
 
 type User = {
   id: string
+  collection: 'users' | 'admin'
   username: string
   fullName: string
   email: string
@@ -59,8 +60,12 @@ export default function Users() {
         }
         if (response && response.ok) {
           const data = await response.json()
-          setUsers(data.users || [])
-          return
+          if (Array.isArray(data.users) && data.users.length > 0) {
+            setUsers(data.users)
+            setFilteredUsers(data.users)
+            return
+          }
+          console.log('Admin users API empty, using Firestore fallback')
         }
       } catch (apiError) {
         console.log('Backend API not available, falling back to Firebase')
@@ -74,9 +79,12 @@ export default function Users() {
       const allUsers: User[] = []
       
       usersSnap.docs.forEach(doc => {
-        const data = doc.data()
+        const data = doc.data() as any
+        const createdAtRaw = data.createdAt
+        const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
         allUsers.push({
           id: doc.id,
+          collection: 'users',
           username: data.username || doc.id,
           fullName: data.fullName || '',
           email: data.email || '',
@@ -84,14 +92,17 @@ export default function Users() {
           gender: data.gender,
           role: data.role || 'user',
           acceptedTerms: data.acceptedTerms,
-          createdAt: data.createdAt
+          createdAt
         })
       })
       
       adminsSnap.docs.forEach(doc => {
-        const data = doc.data()
+        const data = doc.data() as any
+        const createdAtRaw = data.createdAt
+        const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
         allUsers.push({
           id: doc.id,
+          collection: 'admin',
           username: data.username || doc.id,
           fullName: data.fullName || '',
           email: data.email || '',
@@ -99,7 +110,7 @@ export default function Users() {
           gender: data.gender,
           role: 'admin',
           acceptedTerms: data.acceptedTerms,
-          createdAt: data.createdAt
+          createdAt
         })
       })
       
@@ -140,8 +151,21 @@ export default function Users() {
         return
       }
 
-      const userCollection = formData.role === 'admin' ? 'admin' : 'users'
-      const userRef = doc(db, userCollection, formData.username)
+      const targetCollection = (formData.role === 'admin' ? 'admin' : 'users') as 'users' | 'admin'
+      let userRef
+
+      if (editingUser) {
+        const originalCollection = editingUser.collection
+        if (originalCollection !== targetCollection) {
+          // Move document between collections when role changes
+          await deleteDoc(doc(db, originalCollection, editingUser.id))
+          userRef = doc(db, targetCollection, formData.username)
+        } else {
+          userRef = doc(db, originalCollection, editingUser.id)
+        }
+      } else {
+        userRef = doc(db, targetCollection, formData.username)
+      }
 
       const dataToSave: any = {
         username: formData.username,

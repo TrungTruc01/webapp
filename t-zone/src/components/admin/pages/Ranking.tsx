@@ -54,19 +54,30 @@ export default function Ranking() {
       // In real app, you'd filter by timePeriod in the query
       const snapshot = await getDocs(collection(db, 'users'))
       const data = snapshot.docs.map(doc => {
-        const d = doc.data()
+        const d = doc.data() as any
+        const statsSource = (d.stats && typeof d.stats === 'object') ? d.stats : {}
+
+        const toNumber = (value: any, fallback = 0): number => {
+          if (typeof value === 'number' && Number.isFinite(value)) return value
+          if (typeof value === 'string') {
+            const parsed = Number.parseFloat(value)
+            if (Number.isFinite(parsed)) return parsed
+          }
+          return fallback
+        }
+
         return {
           id: doc.id,
           username: d.username || doc.id,
           fullName: d.fullName || d.username || 'Unknown',
           avatar: d.avatar,
           stats: {
-            totalPoints: d.totalPoints || Math.floor(Math.random() * 10000),
-            totalDistance: d.totalDistance || Math.floor(Math.random() * 500),
-            totalWorkouts: d.totalWorkouts || Math.floor(Math.random() * 200),
-            totalChallenges: d.totalChallenges || Math.floor(Math.random() * 50),
-            streak: d.streak || Math.floor(Math.random() * 30),
-            achievements: d.achievements || Math.floor(Math.random() * 20)
+            totalPoints: toNumber(d.totalPoints ?? statsSource.totalPoints, 0),
+            totalDistance: toNumber(d.totalDistance ?? statsSource.totalDistance, 0),
+            totalWorkouts: toNumber(d.totalWorkouts ?? statsSource.totalWorkouts, 0),
+            totalChallenges: toNumber(d.totalChallenges ?? statsSource.totalChallenges, 0),
+            streak: toNumber(d.streak ?? statsSource.streak, 0),
+            achievements: toNumber(d.achievements ?? statsSource.achievements ?? (Array.isArray(d.badges) ? d.badges.length : 0), 0)
           }
         } as RankingUser
       })

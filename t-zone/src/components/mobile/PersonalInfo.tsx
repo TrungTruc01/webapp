@@ -9,6 +9,7 @@ import { useMemo, useRef, useState, useEffect } from 'react'
 import { useUserData } from '../../services/userData.tsx'
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
 import { getFirebase } from '../../lib/firebase'
+import { uploadAvatar, uploadCover } from '../../services/cloudinaryService'
 
 // Mock level data - replace with real data from Firebase
 const LEVELS = [
@@ -66,6 +67,10 @@ export function PersonalInfo() {
       setPhone(data?.phone || '')
       setGender((data?.gender as any) || 'other')
       setAge(data?.age || 25)
+      
+      // Load avatar and cover URLs
+      if (data?.avatarUrl) setAvatarUrl(data.avatarUrl)
+      if (data?.coverUrl) setCoverUrl(data.coverUrl)
     }
   }, [data, loading])
 
@@ -186,27 +191,89 @@ export function PersonalInfo() {
     }
   }
 
-  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (file) {
+    if (!file) return
+    
+    if (!auth.currentUser?.uid) {
+      alert('Vui lòng đăng nhập để upload avatar')
+      return
+    }
+
+    // Validate file type
+    if (!file.type.startsWith('image/')) {
+      alert('Vui lòng chọn file ảnh')
+      return
+    }
+
+    // Validate file size (max 5MB)
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Kích thước file không được vượt quá 5MB')
+      return
+    }
+
+    try {
+      // Show preview immediately
       const reader = new FileReader()
       reader.onloadend = () => {
         setAvatarUrl(reader.result as string)
-        // TODO: Upload to Firebase Storage
       }
       reader.readAsDataURL(file)
+
+      // Upload to Cloudinary
+      const uploadedUrl = await uploadAvatar(file, auth.currentUser.uid)
+      setAvatarUrl(uploadedUrl)
+      
+      // Update user data
+      await save({ avatarUrl: uploadedUrl })
+      
+      alert('✅ Upload avatar thành công!')
+    } catch (error) {
+      console.error('Error uploading avatar:', error)
+      alert('❌ Lỗi khi upload avatar: ' + (error instanceof Error ? error.message : 'Unknown error'))
     }
   }
 
-  const handleCoverChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCoverChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (file) {
+    if (!file) return
+    
+    if (!auth.currentUser?.uid) {
+      alert('Vui lòng đăng nhập để upload cover')
+      return
+    }
+
+    // Validate file type
+    if (!file.type.startsWith('image/')) {
+      alert('Vui lòng chọn file ảnh')
+      return
+    }
+
+    // Validate file size (max 10MB for cover)
+    if (file.size > 10 * 1024 * 1024) {
+      alert('Kích thước file không được vượt quá 10MB')
+      return
+    }
+
+    try {
+      // Show preview immediately
       const reader = new FileReader()
       reader.onloadend = () => {
         setCoverUrl(reader.result as string)
-        // TODO: Upload to Firebase Storage
       }
       reader.readAsDataURL(file)
+
+      // Upload to Cloudinary
+      const uploadedUrl = await uploadCover(file, auth.currentUser.uid)
+      setCoverUrl(uploadedUrl)
+      
+      // Update user data
+      await save({ coverUrl: uploadedUrl })
+      
+      alert('✅ Upload cover thành công!')
+    } catch (error) {
+      console.error('Error uploading cover:', error)
+      alert('❌ Lỗi khi upload cover: ' + (error instanceof Error ? error.message : 'Unknown error'))
     }
   }
 

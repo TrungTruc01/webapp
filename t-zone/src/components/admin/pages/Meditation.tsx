@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from 'react'
 import { MeditationChart } from '../components/MeditationChart'
 import meditationService, { type Meditation, type CreateMeditationData, type UpdateMeditationData, type MeditationFilters } from '../../../services/meditationService'
 import meditationStatsService, { type WeeklyStats, type OverallStats } from '../../../services/meditationStatsService'
+import { collection, getDocs } from 'firebase/firestore'
+import { getFirebase } from '../../../lib/firebase'
 
 // Default data (will be replaced by real data)
 const defaultWeek = [
@@ -84,32 +86,183 @@ export default function Meditation() {
 
   // Load statistics from API
   const loadStatistics = useCallback(async () => {
+    let needFallback = false
+
     try {
-      // Load weekly stats
       const weeklyResponse = await meditationStatsService.getWeeklyStats()
-      if (weeklyResponse.success && weeklyResponse.data) {
+      if (weeklyResponse.success && weeklyResponse.data && weeklyResponse.data.length > 0) {
         setWeeklyStats(weeklyResponse.data)
+      } else {
+        needFallback = true
       }
+    } catch (error) {
+      needFallback = true
+    }
 
-      // Load streaks
+    try {
       const streaksResponse = await meditationStatsService.getLongestStreaks()
-      if (streaksResponse.success && streaksResponse.data) {
+      if (streaksResponse.success && streaksResponse.data && streaksResponse.data.length > 0) {
         setStreaks(streaksResponse.data)
+      } else {
+        needFallback = true
       }
+    } catch (error) {
+      needFallback = true
+    }
 
-      // Load suggestions
+    try {
       const suggestionsResponse = await meditationStatsService.getSuggestions()
-      if (suggestionsResponse.success && suggestionsResponse.data) {
+      if (suggestionsResponse.success && suggestionsResponse.data && suggestionsResponse.data.length > 0) {
         setSuggestions(suggestionsResponse.data)
+      } else {
+        needFallback = true
       }
+    } catch (error) {
+      needFallback = true
+    }
 
-      // Load overall stats
+    try {
       const overallResponse = await meditationStatsService.getOverallStats()
       if (overallResponse.success && overallResponse.data) {
         setOverallStats(overallResponse.data)
+      } else {
+        needFallback = true
       }
     } catch (error) {
-      console.error('Error loading statistics:', error)
+      needFallback = true
+    }
+
+    if (needFallback) {
+      await loadStatisticsFromFirestore()
+    }
+  }, [])
+
+  const loadStatisticsFromFirestore = useCallback(async () => {
+    try {
+      const { auth, db } = getFirebase()
+      if (!auth.currentUser || auth.currentUser.isAnonymous) {
+        return
+      }
+
+      const toDate = (value: any): Date => {
+        if (!value) return new Date()
+        if (value instanceof Date) return value
+        if (typeof value === 'number') return new Date(value)
+        if (typeof value === 'string') {
+          const parsed = new Date(value)
+          return Number.isNaN(parsed.getTime()) ? new Date() : parsed
+        }
+        if (value?.toDate) {
+          try { return value.toDate() } catch { return new Date() }
+        }
+        return new Date()
+      }
+
+      const sessionsSnap = await getDocs(collection(db, 'meditation_sessions'))
+      const sessions = sessionsSnap.docs.map((docSnap) => {
+        const data = docSnap.data() as any
+        const createdAt = toDate(data.createdAt || data.startedAt || data.timestamp || new Date())
+        return {
+          userId: String(data.userId || data.uid || docSnap.id),
+          userName: data.userName || data.username || data.user || data.userId || 'Người dùng',
+          duration: Number(data.duration || data.minutes || data.length || 0),
+          createdAt
+        }
+      })
+
+      if (sessions.length === 0) {
+        setWeeklyStats(defaultWeek)
+        setStreaks(defaultStreaks)
+        setSuggestions(['Hãy thêm các phiên thiền để xem thống kê chi tiết.'])
+        setOverallStats({ totalSessions: 0, totalMinutes: 0, activeUsers: 0, todaySessions: 0 })
+        return
+      }
+
+      const now = new Date()
+      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      const sevenDaysAgo = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000)
+
+      const weeklyBuckets: WeeklyStats[] = []
+      for (let i = 6; i >= 0; i--) {
+        const date = new Date(now)
+        date.setDate(now.getDate() - i)
+        const dateKey = date.toISOString().slice(0, 10)
+        const minutes = sessions
+          .filter((s) => s.createdAt.toISOString().slice(0, 10) === dateKey)
+          .reduce((sum, s) => sum + (Number.isFinite(s.duration) ? s.duration : 0), 0)
+        const dayNames = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7']
+        weeklyBuckets.push({ name: dayNames[date.getDay()], value: minutes })
+      }
+      setWeeklyStats(weeklyBuckets)
+
+      const sessionsByUser = new Map<string, { name: string; dates: Set<string> }>()
+      for (const session of sessions) {
+        const key = session.userId || session.userName
+        const entry = sessionsByUser.get(key) || { name: session.userName, dates: new Set<string>() }
+        entry.dates.add(session.createdAt.toISOString().slice(0, 10))
+        sessionsByUser.set(key, entry)
+      }
+
+      const calculateStreak = (dates: Set<string>): number => {
+        const sorted = Array.from(dates).sort()
+        let longest = 0
+        let current = 0
+        let prev: Date | null = null
+        for (const dateStr of sorted) {
+          const currentDate = new Date(dateStr)
+          if (prev) {
+            const diff = (currentDate.getTime() - prev.getTime()) / (24 * 60 * 60 * 1000)
+            if (diff === 1) {
+              current += 1
+            } else if (diff === 0) {
+              // same day, ignore
+            } else {
+              current = 1
+            }
+          } else {
+            current = 1
+          }
+          longest = Math.max(longest, current)
+          prev = currentDate
+        }
+        return longest
+      }
+
+      const streakEntries = Array.from(sessionsByUser.entries()).map(([_, value]) => ({
+        name: value.name,
+        streak: calculateStreak(value.dates)
+      }))
+        .filter(entry => entry.streak > 0)
+        .sort((a, b) => b.streak - a.streak)
+        .slice(0, 5)
+
+      if (streakEntries.length > 0) {
+        setStreaks(streakEntries.map(entry => `${entry.name} – ${entry.streak} ngày`))
+      } else {
+        setStreaks(defaultStreaks)
+      }
+
+      const totalMinutes = sessions.reduce((sum, s) => sum + (Number.isFinite(s.duration) ? s.duration : 0), 0)
+      const totalSessions = sessions.length
+      const activeUsers = new Set(sessions.filter(s => s.createdAt >= sevenDaysAgo).map(s => s.userId)).size
+      const todaySessions = sessions.filter(s => s.createdAt >= startOfDay).length
+
+      setOverallStats({
+        totalSessions,
+        totalMinutes: Math.round(totalMinutes),
+        activeUsers,
+        todaySessions
+      })
+
+      const topMinuteUser = streakEntries[0]?.name || 'người dùng'
+      const fallbackSuggestions = [
+        `Khuyến khích ${topMinuteUser} chia sẻ kinh nghiệm thiền cho cộng đồng.`,
+        'Nhắc nhở người dùng duy trì streak thiền với thông báo buổi tối.',
+        'Tạo thử thách thiền 7 ngày cho toàn bộ người dùng.'
+      ]
+      setSuggestions(fallbackSuggestions)
+    } catch (error) {
+      console.error('Fallback meditation stats failed:', error)
     }
   }, [])
 

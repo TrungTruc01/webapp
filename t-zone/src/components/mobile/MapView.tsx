@@ -5,6 +5,7 @@ import 'leaflet/dist/leaflet.css'
 import { Box, Typography, Stack } from '@mui/material'
 import { Speed } from '@mui/icons-material'
 import L from 'leaflet'
+import { snapToRoads } from '../../services/routeSnap'
 
 // Fix for default markers in react-leaflet
 delete (L.Icon.Default.prototype as any)._getIconUrl
@@ -53,6 +54,20 @@ interface MapViewProps {
   onLocationUpdate?: (location: GeolocationPosition) => void
   onDistanceUpdate?: (distance: number) => void
   onRouteUpdate?: (route: LatLngTuple[]) => void
+  /** pixels of bottom UI covering the map; we offset center by half of this */
+  bottomPadding?: number
+  /** pixels reserved at the top (badges/status) so marker sits centered visually */
+  topPadding?: number
+  /** fired when user taps/clicks on map */
+  onMapTap?: (e?: any) => void
+  /** change this value to force the map to center on current location */
+  centerOnUserKey?: number
+  /** map visual style */
+  mapStyle?: 'standard' | 'satellite'
+  /** Controlled center/zoom from parent for cross-view sync */
+  controlledCenter?: LatLngTuple | null
+  controlledZoom?: number | null
+  onViewChange?: (v: { center: LatLngTuple, zoom: number }) => void
 }
 
 // interface RoutePoint {
@@ -68,13 +83,15 @@ interface LocationState {
   timestamp: number
 }
 
-export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRouteUpdate }: MapViewProps) {
+export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRouteUpdate, bottomPadding = 0, topPadding = 0, onMapTap, centerOnUserKey, mapStyle = 'standard', controlledCenter = null, controlledZoom = null, onViewChange }: MapViewProps) {
   const [currentLocation, setCurrentLocation] = useState<LocationState | null>(null)
   const [route, setRoute] = useState<LatLngTuple[]>([])
   const [startLocation, setStartLocation] = useState<LatLngTuple | null>(null)
+  const [snappedRoute, setSnappedRoute] = useState<LatLngTuple[]>([])
   const [distance, setDistance] = useState(0)
   const watchIdRef = useRef<number | null>(null)
   const startLocationRef = useRef<LatLngTuple | null>(null)
+  const lastAcceptedTimestampRef = useRef<number | null>(null)
   const mapRef = useRef<any>(null)
 
   // Calculate distance between two points using Haversine formula
@@ -116,24 +133,39 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
         // Update route
         const newPoint: LatLngTuple = [latitude, longitude]
         setRoute(prev => {
-          const updatedRoute = [...prev, newPoint]
-          // Calculate distance increment
-          if (updatedRoute.length > 1) {
-            const lastPoint = updatedRoute[updatedRoute.length - 2]
-            const increment = calculateDistance(
+          const hasPrev = prev.length > 0
+          if (hasPrev) {
+            const lastPoint = prev[prev.length - 1]
+            const incrementKm = calculateDistance(
               lastPoint[0], lastPoint[1],
               newPoint[0], newPoint[1]
             )
-            setDistance(prevDistance => prevDistance + increment)
-          }
-          return updatedRoute
-        })
+            const incrementMeters = incrementKm * 1000
+            const timeDiffSec = lastAcceptedTimestampRef.current !== null
+              ? Math.max(0.001, (position.timestamp - lastAcceptedTimestampRef.current) / 1000)
+              : null
+            const estimatedSpeed = timeDiffSec ? incrementMeters / timeDiffSec : null
+            const isLargeJump = incrementMeters > 250
+            const isUnrealisticSpeed = estimatedSpeed !== null && estimatedSpeed > 12 // ~43 km/h
+            const isLowAccuracy = accuracy > 45
 
-        if (!startLocationRef.current) {
-          const first = [latitude, longitude] as LatLngTuple
-          startLocationRef.current = first
-          setStartLocation(first)
-        }
+            if ((isLargeJump && (isLowAccuracy || isUnrealisticSpeed)) || incrementMeters > 1500) {
+              return prev
+            }
+
+            setDistance(prevDistance => prevDistance + incrementKm)
+          }
+
+          const nextRoute = [...prev, newPoint]
+
+          if (!hasPrev) {
+            startLocationRef.current = newPoint
+            setStartLocation(newPoint)
+          }
+
+          lastAcceptedTimestampRef.current = position.timestamp
+          return nextRoute
+        })
       },
       (error) => {
         console.error('Error watching position:', error)
@@ -196,6 +228,19 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
     getCurrentLocation()
   }, [getCurrentLocation])
 
+  const wasRunningRef = useRef<boolean>(false)
+  useEffect(() => {
+    if (isRunning && !wasRunningRef.current) {
+      setRoute([])
+      setSnappedRoute([])
+      setDistance(0)
+      setStartLocation(null)
+      startLocationRef.current = null
+      lastAcceptedTimestampRef.current = null
+    }
+    wasRunningRef.current = isRunning
+  }, [isRunning])
+
   useEffect(() => {
     if (isRunning) {
       watchPosition()
@@ -208,12 +253,27 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
     }
   }, [isRunning, watchPosition, clearWatch])
 
-  // Center map on current location
+  // Center map from controlled props (parent-driven)
   useEffect(() => {
-    if (currentLocation && mapRef.current) {
-      mapRef.current.setView([currentLocation.latitude, currentLocation.longitude], 16)
+    if (mapRef.current && controlledCenter) {
+      const map = mapRef.current
+      const targetZoom = controlledZoom ?? map.getZoom()
+      map.setView([controlledCenter[0], controlledCenter[1]], targetZoom)
     }
-  }, [currentLocation])
+  }, [controlledCenter, controlledZoom])
+
+  // Center map on current location with vertical offset to account for bottom overlay (only when not controlled)
+  useEffect(() => {
+    if (currentLocation && mapRef.current && !controlledCenter) {
+      const map = mapRef.current
+      map.setView([currentLocation.latitude, currentLocation.longitude], 16)
+      if (bottomPadding > 0 || topPadding > 0) {
+        const netPadding = bottomPadding - topPadding
+        const offsetY = Math.round((netPadding / 2) * -1)
+        map.panBy([0, offsetY], { animate: false })
+      }
+    }
+  }, [currentLocation, bottomPadding, topPadding, controlledCenter])
 
   // Notify parent about route changes after render
   useEffect(() => {
@@ -222,10 +282,58 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
     }
   }, [route, onRouteUpdate])
 
+  // Debounced map-matching to snap polyline to roads using OSRM
+  useEffect(() => {
+    let cancelled = false
+    if (route.length > 1) {
+      const t = setTimeout(async () => {
+        const snapped = await snapToRoads(route)
+        if (!cancelled && snapped && snapped.length > 1) {
+          setSnappedRoute(snapped)
+        }
+      }, 800)
+      return () => { cancelled = true; clearTimeout(t) }
+    } else {
+      setSnappedRoute([])
+    }
+  }, [route])
+
   // Notify parent about distance changes after render
   useEffect(() => {
     onDistanceUpdate?.(distance)
   }, [distance, onDistanceUpdate])
+
+  // Wire click/tap event to parent without blocking gestures
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !onMapTap) return
+    const handler = (e: any) => onMapTap(e)
+    map.on('click', handler)
+    return () => {
+      map.off('click', handler)
+    }
+  }, [onMapTap])
+
+  // Center on user when requested by parent
+  useEffect(() => {
+    if (!centerOnUserKey) return
+    if (currentLocation && mapRef.current) {
+      mapRef.current.setView([currentLocation.latitude, currentLocation.longitude], 16, { animate: true })
+      onViewChange?.({ center: [currentLocation.latitude, currentLocation.longitude], zoom: 16 })
+    }
+  }, [centerOnUserKey, currentLocation])
+
+  // Emit view changes to parent for sync
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !onViewChange) return
+    const handler = () => {
+      const c = map.getCenter()
+      onViewChange({ center: [c.lat, c.lng], zoom: map.getZoom() })
+    }
+    map.on('moveend', handler)
+    return () => map.off('moveend', handler)
+  }, [onViewChange])
 
   return (
     <Box sx={{ height: '100%', width: '100%', position: 'relative' }}>
@@ -234,11 +342,19 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
         zoom={16}
         style={{ height: '100%', width: '100%' }}
         ref={mapRef}
+        attributionControl={false}
       >
-        <TileLayer
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        />
+        {mapStyle === 'standard' ? (
+          <TileLayer
+            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          />
+        ) : (
+          <TileLayer
+            url="https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+            attribution='Tiles &copy; Esri — Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community'
+          />
+        )}
 
         {/* Start marker */}
         {startLocation && (
@@ -274,10 +390,10 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
           </Marker>
         )}
 
-        {/* Route polyline */}
-        {route.length > 1 && (
+        {/* Route polyline (snapped to roads if available) */}
+        {(snappedRoute.length > 1 || route.length > 1) && (
           <Polyline
-            positions={route}
+            positions={snappedRoute.length > 1 ? snappedRoute : route}
             color="#00FFB2"
             weight={4}
             opacity={0.8}

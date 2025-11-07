@@ -72,24 +72,32 @@ export default function Challenges() {
           })
           if (response.ok) {
             const data = await response.json()
-            // Ensure dates are properly formatted
             const formattedChallenges = (data.challenges || []).map((challenge: any) => ({
-              ...challenge,
-              startDate: challenge.startDate ? new Date(challenge.startDate) : new Date(),
-              endDate: challenge.endDate ? new Date(challenge.endDate) : new Date(),
+              id: challenge.id || challenge.challengeId || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
+              title: challenge.title || 'Thử thách',
+              description: challenge.description || '',
+              category: (challenge.category || 'running') as Challenge['category'],
+              difficulty: (challenge.difficulty || 'easy') as Challenge['difficulty'],
               duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
               rewardPoints: typeof challenge.rewardPoints === 'number' ? challenge.rewardPoints : 100,
-        targetValue: typeof challenge.targetValue === 'number' ? challenge.targetValue : undefined,
-        targetUnit: typeof challenge.targetUnit === 'string' ? challenge.targetUnit : undefined,
+              targetValue: typeof challenge.targetValue === 'number' ? challenge.targetValue : undefined,
+              targetUnit: typeof challenge.targetUnit === 'string' ? challenge.targetUnit : undefined,
+              requirements: Array.isArray(challenge.requirements) ? challenge.requirements : [],
+              isActive: challenge.isActive !== false,
+              startDate: challenge.startDate ? new Date(challenge.startDate) : new Date(),
+              endDate: challenge.endDate ? new Date(challenge.endDate) : new Date(),
               participants: typeof challenge.participants === 'number' ? challenge.participants : 0,
               completionRate: typeof challenge.completionRate === 'number' ? challenge.completionRate : 0
             }))
-            setChallenges(formattedChallenges)
-            return
+            if (formattedChallenges.length > 0) {
+              setChallenges(formattedChallenges)
+              return
+            }
+            console.log('API challenges empty, using Firestore fallback')
           }
         }
       } catch (apiError) {
-        // Silently fall back to Firebase when no API base configured
+        console.log('Backend API unavailable, using Firestore', apiError)
       }
       
       // Fallback to Firebase
@@ -101,14 +109,26 @@ export default function Challenges() {
         }
       } catch {}
       const snapshot = await getDocs(collection(db, 'challenges'))
-      const data = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data(),
-        startDate: doc.data().startDate?.toDate() || new Date(),
-        endDate: doc.data().endDate?.toDate() || new Date(),
-        targetValue: doc.data().targetValue,
-        targetUnit: doc.data().targetUnit
-      } as Challenge))
+      const data = snapshot.docs.map(doc => {
+        const payload = doc.data() as any
+        return {
+          id: doc.id,
+          title: payload.title || 'Thử thách',
+          description: payload.description || '',
+          category: (payload.category || 'running') as Challenge['category'],
+          difficulty: (payload.difficulty || 'easy') as Challenge['difficulty'],
+          duration: typeof payload.duration === 'number' ? payload.duration : 7,
+          rewardPoints: typeof payload.rewardPoints === 'number' ? payload.rewardPoints : 100,
+          targetValue: typeof payload.targetValue === 'number' ? payload.targetValue : undefined,
+          targetUnit: typeof payload.targetUnit === 'string' ? payload.targetUnit : undefined,
+          requirements: Array.isArray(payload.requirements) ? payload.requirements : [],
+          isActive: payload.isActive !== false,
+          startDate: payload.startDate?.toDate ? payload.startDate.toDate() : new Date(),
+          endDate: payload.endDate?.toDate ? payload.endDate.toDate() : new Date(),
+          participants: typeof payload.participants === 'number' ? payload.participants : 0,
+          completionRate: typeof payload.completionRate === 'number' ? payload.completionRate : 0
+        }
+      })
       setChallenges(data)
     } catch (error) {
       console.error('Error loading challenges:', error)

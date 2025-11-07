@@ -48,11 +48,14 @@ export default function Achievements() {
         }
         if (response && response.ok) {
           const data = await response.json()
-          setAchievements(data.achievements || [])
-          return
+          if (Array.isArray(data.achievements) && data.achievements.length > 0) {
+            setAchievements(data.achievements)
+            return
+          }
+          console.log('API returned no achievement array, using Firestore fallback')
         }
       } catch (apiError) {
-        console.log('Backend API not available, falling back to Firebase')
+        console.log('Backend API not available, falling back to Firebase', apiError)
       }
       
       // Fallback to Firebase
@@ -64,11 +67,22 @@ export default function Achievements() {
         }
       } catch {}
       const snapshot = await getDocs(collection(db, 'achievements'))
-      const data = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data(),
-        createdAt: doc.data().createdAt?.toDate() || new Date()
-      } as Achievement))
+      const data = snapshot.docs.map(doc => {
+        const payload = doc.data() as any
+        return {
+          id: doc.id,
+          title: payload.title || 'Thành tích',
+          description: payload.description || '',
+          tier: (payload.tier || 'bronze') as Achievement['tier'],
+          category: (payload.category || 'running') as Achievement['category'],
+          rewardPoints: Number(payload.rewardPoints || 0),
+          requirements: Array.isArray(payload.requirements) ? payload.requirements : [],
+          icon: payload.icon || '🏆',
+          unlockedCount: Number(payload.unlockedCount || 0),
+          isActive: payload.isActive !== false,
+          createdAt: payload.createdAt?.toDate ? payload.createdAt.toDate() : new Date()
+        }
+      })
       setAchievements(data)
     } catch (error) {
       console.error('Error loading achievements:', error)

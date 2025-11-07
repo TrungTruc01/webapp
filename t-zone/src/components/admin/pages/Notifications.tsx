@@ -2,9 +2,14 @@ import { useState, useEffect, useCallback } from 'react'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
 import { getFirebase } from '../../../lib/firebase'
+import { collection, getDocs, addDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
+import { db } from '../../../lib/firebase'
+import { getFCMTokens, sendPushNotification } from '../../../services/messagingService'
 
 type Notification = {
   id: string
+  docId?: string
+  source?: 'api' | 'firestore' | 'mock'
   title: string
   message: string
   type: 'info' | 'success' | 'warning' | 'announcement' | 'update'
@@ -39,11 +44,19 @@ export default function Notifications() {
   const [notifications, setNotifications] = useState<Notification[]>([])
   const [loading, setLoading] = useState(true)
   const [showModal, setShowModal] = useState(false)
-  const [formData, setFormData] = useState({
+  const [formData, setFormData] = useState<{
+    title: string
+    message: string
+    type: Notification['type']
+    target: Notification['target']
+    link: string
+    icon: string
+    targetUsers?: string[]
+  }>({
     title: '',
     message: '',
-    type: 'info' as Notification['type'],
-    target: 'all' as Notification['target'],
+    type: 'info',
+    target: 'all',
     link: '',
     icon: '🔔'
   })
@@ -71,41 +84,125 @@ export default function Notifications() {
         }
         if (response && response.ok) {
           const data = await response.json()
-          const formatted: Notification[] = (data.notifications || []).map((n: any) => ({
-            id: String((n.id ?? '')),
-            title: n.title || '',
-            message: n.message || '',
-            type: (n.type as Notification['type']) || 'info',
-            target: (n.target as Notification['target']) || 'all',
-            targetUsers: Array.isArray(n.targetUsers) ? n.targetUsers : undefined,
-            link: n.link || undefined,
-            icon: n.icon || '🔔',
-            sentAt: n.sentAt ? new Date(n.sentAt) : new Date(),
-            sentBy: n.sentBy || 'admin',
-            readCount: typeof n.readCount === 'number' ? n.readCount : 0,
-            totalSent: typeof n.totalSent === 'number' ? n.totalSent : 0,
-          }))
-          setNotifications(formatted.sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime()))
-          return
+          const apiNotifications = data.notifications || []
+          console.log('[Notifications] Backend API returned', apiNotifications.length, 'items')
+
+          if (Array.isArray(apiNotifications) && apiNotifications.length > 0) {
+            const formatted: Notification[] = apiNotifications.map((n: any) => ({
+              id: `api:${n.id ?? crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`,
+              docId: String(n.id ?? ''),
+              source: 'api',
+              title: n.title || '',
+              message: n.message || '',
+              type: (n.type as Notification['type']) || 'info',
+              target: (n.target as Notification['target']) || 'all',
+              targetUsers: Array.isArray(n.targetUsers) ? n.targetUsers : undefined,
+              link: n.link || undefined,
+              icon: n.icon || '🔔',
+              sentAt: n.sentAt ? new Date(n.sentAt) : new Date(),
+              sentBy: n.sentBy || 'admin',
+              readCount: typeof n.readCount === 'number' ? n.readCount : 0,
+              totalSent: typeof n.totalSent === 'number' ? n.totalSent : 0,
+            }))
+            setNotifications(formatted.sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime()))
+            setLoading(false)
+            return
+          }
+          console.log('[Notifications] API empty, falling back to Firestore')
         }
       } catch (apiError) {
         console.log('Backend API not available, falling back to mock data', apiError)
       }
 
-      // Fallback to mock data instead of Firebase (avoid permissions errors)
-      const mock: Notification[] = Array.from({ length: 6 }).map((_, i) => ({
-        id: `mock-${i}`,
-        title: ['Cập nhật hệ thống', 'Tính năng mới', 'Bảo trì', 'Khuyến nghị tập luyện', 'Mẹo dinh dưỡng', 'Nhắc nhở thiền'][i],
-        message: ['Hệ thống đã được nâng cấp', 'Đã thêm tính năng quản lý thử thách', 'Bảo trì lúc 23:00', 'Duy trì chạy 3 lần/tuần', 'Uống đủ nước mỗi ngày', 'Thiền 10 phút mỗi sáng'][i],
-        type: ['update', 'announcement', 'warning', 'success', 'info', 'info'][i] as Notification['type'],
-        target: 'all',
-        icon: ['🔔','✨','🛠️','🏃','🥗','🧘'][i],
-        sentAt: new Date(Date.now() - i * 3600_000),
-        sentBy: 'admin',
-        readCount: Math.floor(Math.random() * 100),
-        totalSent: 100,
-      }))
-      setNotifications(mock)
+      // Fallback to Firebase admin_notifications collection
+      const { auth } = getFirebase()
+      if (!auth.currentUser || auth.currentUser.isAnonymous) {
+        console.log('No authenticated admin user, returning empty notifications list')
+        setNotifications([])
+        setLoading(false)
+        return
+      }
+
+      const toDate = (value: any): Date => {
+        if (!value) return new Date()
+        if (value instanceof Date) {
+          return Number.isNaN(value.getTime()) ? new Date() : value
+        }
+        if (typeof value === 'number') {
+          const date = new Date(value)
+          return Number.isNaN(date.getTime()) ? new Date() : date
+        }
+        if (typeof value === 'string') {
+          const parsed = new Date(value)
+          return Number.isNaN(parsed.getTime()) ? new Date() : parsed
+        }
+        if (value?.toDate) {
+          try {
+            const date = value.toDate()
+            return Number.isNaN(date.getTime()) ? new Date() : date
+          } catch {
+            return new Date()
+          }
+        }
+        return new Date()
+      }
+
+      const collectionNames = ['admin_notifications', 'notifications', 'system_notifications', 'broadcasts']
+      const allDocs: Array<{ id: string; data: any }> = []
+
+      for (const collName of collectionNames) {
+        try {
+          const notifSnap = await getDocs(collection(db, collName))
+          notifSnap.docs.forEach(docSnap => {
+            allDocs.push({ id: docSnap.id, data: docSnap.data() })
+          })
+          if (notifSnap.size > 0) {
+            console.log(`[Notifications] Found ${notifSnap.size} documents in '${collName}'`)
+          }
+        } catch (err: any) {
+          if (err?.code !== 'permission-denied') {
+            console.warn(`[Notifications] Could not read collection '${collName}':`, err?.message || err)
+          }
+        }
+      }
+
+      if (allDocs.length === 0) {
+        console.log('[Notifications] No notifications found in Firestore collections')
+        setNotifications([])
+        setLoading(false)
+        return
+      }
+
+      const firestoreNotifications: Notification[] = allDocs
+        .map(({ id, data }) => {
+          try {
+            const notification: Notification = {
+              id: `firestore:${id}`,
+              docId: id,
+              source: 'firestore' as const,
+              title: String(data.title || data.subject || 'Thông báo'),
+              message: String(data.message || data.body || data.text || ''),
+              type: (data.type || data.kind || 'info') as Notification['type'],
+              target: (data.target || data.segment || 'all') as Notification['target'],
+              targetUsers: Array.isArray(data.targetUsers || data.recipients) ? (data.targetUsers || data.recipients) : undefined,
+              link: data.link || data.url || undefined,
+              icon: String(data.icon || '🔔'),
+              sentAt: toDate(data.sentAt || data.createdAt || data.timestamp),
+              sentBy: String(data.sentBy || data.createdBy || auth.currentUser?.email || 'admin'),
+              readCount: typeof data.readCount === 'number' ? data.readCount : (typeof data.readCount === 'string' ? parseInt(data.readCount, 10) || 0 : 0),
+              totalSent: typeof data.totalSent === 'number' ? data.totalSent : (typeof data.totalSent === 'string' ? parseInt(data.totalSent, 10) || 0 : 0),
+            }
+            return notification
+          } catch (err) {
+            console.warn(`[Notifications] Failed to normalize notification ${id}:`, err)
+            return null
+          }
+        })
+        .filter((n): n is Notification => n !== null && n.docId !== undefined)
+        .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())
+
+      console.log('[Notifications] Loaded', firestoreNotifications.length, 'notifications from Firestore')
+      setNotifications(firestoreNotifications)
     } catch (error) {
       console.error('Error loading notifications:', error)
       toast.error('Không thể tải thông báo')
@@ -128,19 +225,92 @@ export default function Notifications() {
     }
 
     try {
-      const res = await fetch('http://localhost:5175/api/admin-dashboard/notifications', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let sentViaApi = false
+
+      if (API_BASE) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const res = await fetch(`${API_BASE}/api/admin-dashboard/notifications`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            mode: 'cors',
+            body: JSON.stringify({
+              title: formData.title,
+              message: formData.message,
+              type: formData.type,
+              target: formData.target,
+              link: formData.link,
+              icon: formData.icon
+            })
+          })
+          if (res.ok) {
+            sentViaApi = true
+          }
+        } catch (apiError) {
+          console.warn('API notification send failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!sentViaApi) {
+        const { auth } = getFirebase()
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          throw new Error('Bạn cần đăng nhập tài khoản admin để gửi thông báo')
+        }
+        const collectionRef = collection(db, 'admin_notifications')
+        const notificationDoc = await addDoc(collectionRef, {
           title: formData.title,
           message: formData.message,
           type: formData.type,
           target: formData.target,
-          link: formData.link,
-          icon: formData.icon
+          link: formData.link || null,
+          icon: formData.icon || '🔔',
+          targetUsers: formData.target === 'specific' ? [] : null,
+          sentAt: serverTimestamp(),
+          sentBy: auth.currentUser.email || auth.currentUser.uid,
+          readCount: 0,
+          totalSent: 0,
+          createdBy: auth.currentUser.email || auth.currentUser.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
         })
-      })
-      if (!res.ok) throw new Error('Failed to send notification')
+
+        // Send push notifications via FCM
+        try {
+          let tokens: string[] = []
+          if (formData.target === 'all') {
+            tokens = await getFCMTokens()
+          } else if (formData.target === 'specific' && formData.targetUsers) {
+            tokens = await getFCMTokens(formData.targetUsers)
+          } else {
+            // For 'active' or 'inactive', get all tokens (can be filtered later)
+            tokens = await getFCMTokens()
+          }
+
+          if (tokens.length > 0) {
+            await sendPushNotification(tokens, {
+              title: formData.title,
+              body: formData.message,
+              icon: formData.icon || '🔔',
+              link: formData.link || '/',
+              data: {
+                id: notificationDoc.id,
+                type: formData.type,
+              },
+            })
+            console.log(`[Notifications] Push notification sent to ${tokens.length} devices`)
+          } else {
+            console.log('[Notifications] No FCM tokens found, skipping push notification')
+          }
+        } catch (fcmError) {
+          console.warn('[Notifications] Failed to send push notification:', fcmError)
+          // Don't fail the whole operation if FCM fails
+        }
+      }
 
       toast.success('✅ Đã gửi thông báo thành công!')
       setShowModal(false)
@@ -152,12 +322,37 @@ export default function Notifications() {
     }
   }
 
-  const handleDelete = async (id: string) => {
+  const handleDelete = async (notification: Notification) => {
     if (!confirm('Bạn có chắc muốn xóa thông báo này?')) return
     
     try {
-      const res = await fetch(`http://localhost:5175/api/admin-dashboard/notifications/${id}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('Failed to delete notification')
+      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      let deletedViaApi = false
+
+      if (API_BASE && notification.source === 'api') {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const res = await fetch(`${API_BASE}/api/admin-dashboard/notifications/${notification.docId || notification.id}`, {
+            method: 'DELETE',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            mode: 'cors'
+          })
+          if (res.ok) {
+            deletedViaApi = true
+          }
+        } catch (apiError) {
+          console.warn('API notification delete failed, falling back to Firestore', apiError)
+        }
+      }
+
+      if (!deletedViaApi) {
+        if (!notification.docId) {
+          throw new Error('Không thể xác định thông báo để xóa')
+        }
+        await deleteDoc(doc(db, 'admin_notifications', notification.docId))
+      }
+
       toast.success('✅ Đã xóa thông báo')
       loadNotifications()
     } catch (error) {
@@ -259,7 +454,7 @@ export default function Notifications() {
                         {notif.link && <span>🔗 Có link</span>}
                       </div>
                       <button
-                        onClick={() => handleDelete(notif.id)}
+                        onClick={() => handleDelete(notif)}
                         className="px-3 py-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-300 rounded-lg transition-colors text-sm"
                       >
                         🗑️ Xóa

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { getFirebase } from '../lib/firebase'
-import { doc, onSnapshot, setDoc, updateDoc, getDoc } from 'firebase/firestore'
+import { doc, onSnapshot, setDoc, updateDoc, getDoc, deleteDoc, serverTimestamp } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
 
 export type UserData = {
@@ -20,6 +20,9 @@ export type UserData = {
   activityLevel?: string
   bmi?: number
   bmiCategory?: string
+  // Profile images
+  avatarUrl?: string
+  coverUrl?: string
   // place for app-specific data
   preferences?: Record<string, unknown>
   role?: 'user' | 'admin'
@@ -368,6 +371,172 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
     })
     return () => { if (docUnsub) try { docUnsub() } catch {}; unsub() }
   }, [auth, db])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return
+    if (!uid || !username) return
+
+    const currentUser = auth.currentUser
+    if (!currentUser || currentUser.isAnonymous) return
+
+    const generateSessionId = () => {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        try { return crypto.randomUUID() } catch { /* ignore */ }
+      }
+      return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    }
+
+    const sessionKey = `tz-online-session-${uid}`
+    let sessionId: string
+    try {
+      sessionId = window.sessionStorage?.getItem(sessionKey) || generateSessionId()
+      window.sessionStorage?.setItem(sessionKey, sessionId)
+    } catch {
+      sessionId = generateSessionId()
+    }
+
+    const presenceDocId = `${uid}__${sessionId}`
+    const presenceRef = doc(db, 'online_users', presenceDocId)
+
+    const basePayload = {
+      uid,
+      sessionId,
+      username,
+      fullName: data?.fullName || data?.name || currentUser.displayName || null,
+      email: data?.email || currentUser.email || null,
+      role: data?.role || 'user',
+      status: 'online' as const,
+      connectedAt: serverTimestamp(),
+      lastSeen: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined
+    }
+
+    const isHarmlessError = (err: any): boolean => {
+      if (!err) return true
+      const code = String(err?.code || '')
+      const message = String(err?.message || '')
+      const name = String(err?.name || '')
+      // Filter out harmless connection cleanup errors
+      // These are normal Firestore SDK internal errors when connections are closed
+      if (code === 'cancelled' || code === 'aborted' || code === 'unavailable') return true
+      if (name === 'FirebaseError' && (code === 'cancelled' || code === 'unavailable')) return true
+      if (message.includes('terminate') || message.includes('Write/channel')) return true
+      if (message.includes('network') && (message.includes('failed') || message.includes('error'))) return true
+      if (message.includes('400') && message.includes('Bad Request')) return true
+      // Filter out connection termination errors (these appear in console but are harmless)
+      if (message.includes('TYPE=terminate') || message.includes('terminate&zx=')) return true
+      return false
+    }
+
+    const writePresence = async (payload: Record<string, unknown>, retries = 2): Promise<void> => {
+      try {
+        // Ensure uid is always set correctly
+        const finalPayload = { ...payload, uid }
+        // Note: You may see "400 Bad Request" with "TYPE=terminate" in console.
+        // This is a normal Firestore SDK internal error when connections are closed
+        // and does not affect functionality. It cannot be caught by try-catch.
+        await setDoc(presenceRef, finalPayload, { merge: true })
+      } catch (err: any) {
+        if (isHarmlessError(err)) {
+          // Silently ignore harmless errors (connection cleanup, etc.)
+          return
+        }
+        
+        const isPermissionError = err?.code === 'permission-denied' || err?.message?.includes('permission')
+        if (isPermissionError) {
+          console.warn('[Presence] Permission denied:', {
+            uid,
+            presenceDocId,
+            payloadUid: payload.uid,
+            error: err
+          })
+          console.warn('[Presence] Ensure Firestore rules are deployed and uid matches auth.uid')
+          return
+        }
+        
+        // Retry on transient errors
+        if (retries > 0 && (err?.code === 'unavailable' || err?.code === 'deadline-exceeded')) {
+          await new Promise(resolve => setTimeout(resolve, 1000))
+          return writePresence(payload, retries - 1)
+        }
+        
+        // Only log non-harmless errors
+        console.warn('[Presence] Failed to write presence record:', err)
+      }
+    }
+
+    void writePresence(basePayload)
+
+    let cancelled = false
+
+    const heartbeat = window.setInterval(() => {
+      if (cancelled) return
+      updateDoc(presenceRef, {
+        status: 'online',
+        lastSeen: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }).catch((err) => {
+        if (!isHarmlessError(err) && !cancelled) {
+          void writePresence({
+            status: 'online',
+            lastSeen: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          })
+        }
+      })
+    }, 60_000)
+
+    const handleVisibility = () => {
+      if (cancelled) return
+      const status = document.hidden ? 'away' : 'online'
+      updateDoc(presenceRef, {
+        status,
+        lastSeen: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      }).catch((err) => {
+        if (!isHarmlessError(err) && !cancelled) {
+          void writePresence({
+            status,
+            lastSeen: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          })
+        }
+      })
+    }
+
+    const markOffline = () => {
+      cancelled = true
+      void deleteDoc(presenceRef).catch((err) => {
+        if (!isHarmlessError(err)) {
+          void writePresence({
+            status: 'offline',
+            lastSeen: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          })
+        }
+      })
+    }
+
+    const handleBeforeUnload = () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      markOffline()
+    }
+
+    document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('beforeunload', handleBeforeUnload)
+
+    return () => {
+      cancelled = true
+      clearInterval(heartbeat)
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      try {
+        window.sessionStorage?.removeItem(sessionKey)
+      } catch {}
+      markOffline()
+    }
+  }, [auth, db, uid, username, data?.fullName, data?.name, data?.email, data?.role])
 
   const value = useMemo<UserDataContextValue>(() => ({
     uid,

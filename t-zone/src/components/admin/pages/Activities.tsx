@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
-import { deleteDoc, doc } from 'firebase/firestore'
+import { collection, getDocs, type DocumentData, type QuerySnapshot } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
 import { getFirebase } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
@@ -7,14 +7,19 @@ import { useUserData } from '../../../services/userData'
 
 type RunActivity = {
   id: string
+  docId?: string
+  source?:  'running_sessions' | 'api' | 'mock'
   userId: string
   username: string
+  fullName?: string
+  email?: string
   distance: number // km
   duration: number // minutes
   avgSpeed: number // km/h
   maxSpeed: number // km/h
   calories: number
   elevationGain: number // meters
+  activityType?: string
   route?: {
     startPoint: { lat: number; lng: number }
     endPoint: { lat: number; lng: number }
@@ -31,7 +36,6 @@ export default function Activities() {
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [filterPeriod, setFilterPeriod] = useState<string>('all')
-  const [selectedActivity, setSelectedActivity] = useState<RunActivity | null>(null)
 
   const loadActivities = useCallback(async () => {
     if (!uid) {
@@ -43,69 +47,246 @@ export default function Activities() {
       setLoading(true)
       console.log('Loading activities...')
       
-      // Try backend API first (MySQL primary for activities)
-      try {
-        console.log('Trying backend API...')
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-        let response: Response | undefined
-        if (API_BASE) {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          response = await fetch(`${API_BASE}/api/admin-dashboard/activities`, {
-            method: 'GET',
-            mode: 'cors',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
+      console.log('Loading running_sessions data from Firestore (API bypassed)...')
+      const { auth } = getFirebase()
+      if (!auth.currentUser || auth.currentUser.isAnonymous) {
+        console.log('No authenticated admin user, skipping Firestore load')
+        setActivities([])
+        return
+      }
+
+      const toDate = (value: any): Date => {
+        if (!value) return new Date()
+        if (value instanceof Date) return value
+        if (typeof value === 'number') return new Date(value)
+        if (typeof value === 'string') {
+          const parsed = new Date(value)
+          return Number.isNaN(parsed.getTime()) ? new Date() : parsed
+        }
+        if (value?.toDate) {
+          try {
+            return value.toDate()
+          } catch {
+            return new Date()
+          }
+        }
+        return new Date()
+      }
+
+      const toNumber = (value: any, fallback = 0): number => {
+        if (typeof value === 'number' && Number.isFinite(value)) return value
+        if (typeof value === 'string') {
+          const parsed = Number.parseFloat(value)
+          if (Number.isFinite(parsed)) return parsed
+        }
+        return fallback
+      }
+
+      const sessionsSnap = await getDocs(collection(db, 'running_sessions'))
+
+      const [usersSnap, adminsSnap, userStatsSnap, userProfilesSnap] = await Promise.all([
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'admin')),
+        getDocs(collection(db, 'user_stats')).catch(() => null),
+        getDocs(collection(db, 'user_profiles')).catch(() => null),
+      ]) as [
+        QuerySnapshot<DocumentData>,
+        QuerySnapshot<DocumentData>,
+        QuerySnapshot<DocumentData> | null,
+        QuerySnapshot<DocumentData> | null
+      ]
+
+      type Profile = { username: string; fullName?: string; email?: string; role?: 'user' | 'admin' }
+      const profileMap = new Map<string, Profile>()
+
+      const registerProfile = (key: any, profile: Profile) => {
+        if (!key) return
+        const normalized = String(key).trim()
+        if (!normalized) return
+        profileMap.set(normalized, profile)
+        profileMap.set(normalized.toLowerCase(), profile)
+      }
+
+      const collectKeys = (payload: any, docId: string) => {
+        const keys = new Set<string>()
+        const seen = new WeakSet<object>()
+
+        const addCandidate = (candidate: unknown) => {
+          if (!candidate && candidate !== 0) return
+          const value = String(candidate).trim()
+          if (!value) return
+          keys.add(value)
+          keys.add(value.toLowerCase())
+        }
+
+        const walker = (node: any) => {
+          if (!node) return
+          if (typeof node === 'string' || typeof node === 'number') {
+            addCandidate(node)
+            return
+          }
+          if (Array.isArray(node)) {
+            node.forEach(walker)
+            return
+          }
+          if (typeof node !== 'object') return
+          if (seen.has(node)) return
+          seen.add(node)
+
+          Object.entries(node).forEach(([key, value]) => {
+            const lowerKey = key.toLowerCase()
+            const isIdLike = /uid|user|owner|profile|account|participant|member|customer|client|auth|firebase|reference|target/.test(lowerKey)
+            if (isIdLike && (typeof value === 'string' || typeof value === 'number')) {
+              addCandidate(value)
+            }
+            if (typeof value === 'string' && /^[A-Za-z0-9_-]{18,}$/.test(value.trim())) {
+              addCandidate(value)
+            }
+            if (typeof value === 'object' && value !== null) {
+              walker(value)
+            }
           })
         }
-        console.log('Backend API response status:', response ? response.status : 'no-response')
-        if (response?.ok) {
-          const data = await response.json()
-          console.log('Backend API data received:', data.activities?.length || 0, 'activities')
-          const formatted: RunActivity[] = (data.activities || []).map((a: any) => ({
-            id: String(a.id ?? ''),
-            userId: String(a.userId ?? a.user_id ?? ''),
-            username: a.username || 'Người dùng',
-            distance: Number(a.distance ?? 0),
-            duration: Number(a.duration ?? 0),
-            avgSpeed: Number(a.avgSpeed ?? a.avg_speed ?? 0),
-            maxSpeed: Number(a.maxSpeed ?? a.max_speed ?? 0),
-            calories: Number(a.calories ?? 0),
-            elevationGain: Number(a.elevationGain ?? a.elevation_gain ?? 0),
-            weather: a.weather || undefined,
-            notes: a.notes || undefined,
-            createdAt: a.createdAt ? new Date(a.createdAt) : (a.created_at ? new Date(a.created_at) : new Date())
-          }))
-          setActivities(formatted)
-          return
-        } else if (response) {
-          console.log(`Backend API returned ${response.status}, falling back to Firebase`)
-          const errorText = await response.text()
-          console.log('Backend API error response:', errorText)
-        }
-      } catch (apiError) {
-        console.log('Backend API not available, falling back to Firebase:', apiError)
+
+        addCandidate(docId)
+        walker(payload)
+
+        return Array.from(keys)
       }
-      
-      // Fallback to mock data instead of Firebase (avoid Firestore perms issues)
-      console.log('Backend API failed, using mock data...')
-      const mockData: RunActivity[] = Array.from({ length: 12 }).map((_, i) => ({
-        id: `mock-${i}`,
-        userId: `user${i % 5}`,
-        username: ['Nguyễn Văn A', 'Trần Thị B', 'Lê Văn C', 'Phạm Thị D', 'Hoàng Văn E'][i % 5],
-        distance: Math.round((Math.random() * 10 + 2) * 10) / 10,
-        duration: Math.round(Math.random() * 60 + 20),
-        avgSpeed: Math.round((Math.random() * 5 + 6) * 10) / 10,
-        maxSpeed: Math.round((Math.random() * 7 + 10) * 10) / 10,
-        calories: Math.round(Math.random() * 400 + 200),
-        elevationGain: Math.round(Math.random() * 100),
-        weather: ['☀️ Nắng', '⛅ Có mây', '🌧️ Mưa', '🌤️ Trời đẹp'][Math.floor(Math.random() * 4)],
-        notes: ['Chạy sáng sớm', 'Tập nhóm', 'Một mình', 'Chạy tối'][Math.floor(Math.random() * 4)],
-        createdAt: new Date(Date.now() - Math.random() * 30 * 24 * 60 * 60 * 1000)
-      }))
-      setActivities(mockData)
+
+      const buildProfile = (payload: any, docId: string, role: 'user' | 'admin'): Profile => {
+        const resolveString = (...candidates: unknown[]) => {
+          for (const candidate of candidates) {
+            if (!candidate) continue
+            const value = String(candidate).trim()
+            if (value) return value
+          }
+          return undefined
+        }
+
+        const username = resolveString(
+          payload.username,
+          payload.userName,
+          payload.profile?.username,
+          payload.profile?.userName,
+          payload.handle,
+          payload.slug,
+          docId,
+        ) || 'user'
+
+        const fullName = resolveString(
+          payload.fullName,
+          payload.full_name,
+          payload.displayName,
+          payload.display_name,
+          payload.name,
+          payload.profile?.fullName,
+          payload.profile?.full_name,
+          payload.profile?.name,
+        )
+
+        const email = resolveString(
+          payload.email,
+          payload.contact?.email,
+          payload.profile?.email,
+          payload.profile?.contact?.email,
+        )
+
+        return {
+          username,
+          fullName,
+          email,
+          role,
+        }
+      }
+
+      usersSnap.docs.forEach(docSnap => {
+        const data = docSnap.data() as any
+        const profile = buildProfile(data, docSnap.id, 'user')
+        const keys = collectKeys(data, docSnap.id)
+        keys.forEach(key => registerProfile(key, profile))
+      })
+
+      adminsSnap.docs.forEach(docSnap => {
+        const data = docSnap.data() as any
+        const profile = buildProfile(data, docSnap.id, 'admin')
+        const keys = collectKeys(data, docSnap.id)
+        keys.forEach(key => registerProfile(key, profile))
+      })
+
+      if (userStatsSnap) {
+        userStatsSnap.docs.forEach(docSnap => {
+          const data = docSnap.data() as any
+          const profile: Profile = {
+            username: data.username || docSnap.id,
+            fullName: data.fullName || data.name || undefined,
+            email: data.email || undefined,
+            role: 'user'
+          }
+          registerProfile(docSnap.id, profile)
+          const possibleEmail = data.email || data.userEmail
+          registerProfile(possibleEmail, profile)
+        })
+      }
+
+      if (userProfilesSnap) {
+        userProfilesSnap.docs.forEach(docSnap => {
+          const data = docSnap.data() as any
+          const profile: Profile = {
+            username: data.username || docSnap.id,
+            fullName: data.fullName || data.name || undefined,
+            email: data.email || data.userEmail || undefined,
+            role: data.role || 'user'
+          }
+          registerProfile(docSnap.id, profile)
+          const possibleEmail = data.email || data.userEmail
+          registerProfile(possibleEmail, profile)
+        })
+      }
+
+      const sessionActivities: RunActivity[] = sessionsSnap.docs.map(docSnap => {
+        const data = docSnap.data() as any
+        const distance = toNumber(data.distance ?? data.totalDistance ?? data.summary?.distance ?? data.stats?.distance ?? 0)
+        const duration = toNumber(data.duration ?? data.totalDuration ?? data.summary?.duration ?? data.stats?.duration ?? 0)
+        const avgSpeed = toNumber(
+          data.avgSpeed ?? data.averageSpeed ?? data.summary?.avgSpeed ?? data.stats?.avgSpeed ?? (duration > 0 ? (distance / (duration / 60 || 1)) : 0),
+          0
+        )
+        const maxSpeed = toNumber(data.maxSpeed ?? data.summary?.maxSpeed ?? data.stats?.maxSpeed ?? avgSpeed, avgSpeed)
+        const calories = toNumber(data.calories ?? data.summary?.calories ?? data.stats?.calories ?? 0)
+        const elevationGain = toNumber(data.elevationGain ?? data.summary?.elevation ?? data.stats?.elevationGain ?? 0)
+        const createdAt = toDate(data.createdAt ?? data.startedAt ?? data.timestamp ?? data.date ?? docSnap.id)
+
+        const rawUserId = String(data.userId ?? data.uid ?? data.user_id ?? data.ownerId ?? docSnap.id)
+        const profile = profileMap.get(rawUserId) || profileMap.get(rawUserId.toLowerCase())
+
+        return {
+          id: `running_sessions:${docSnap.id}`,
+          docId: docSnap.id,
+          source: 'running_sessions',
+          userId: rawUserId,
+          username: profile?.username || data.userName || data.username || data.user || rawUserId || 'Người dùng',
+          fullName: profile?.fullName,
+          email: profile?.email,
+          distance: Number(distance.toFixed(2)),
+          duration: Number(duration.toFixed(2)),
+          avgSpeed: Number(avgSpeed.toFixed(2)),
+          maxSpeed: Number(maxSpeed.toFixed(2)),
+          calories: Math.round(calories),
+          elevationGain: Math.round(elevationGain),
+          weather: data.weather || data.conditions || undefined,
+          notes: data.notes || data.comment || data.description || undefined,
+          createdAt,
+          activityType: String(data.activityType || 'running'),
+          route: data.route?.startPoint ? data.route : undefined
+        }
+      })
+
+      const combined = [...sessionActivities]
+        .filter(item => item.createdAt instanceof Date && !Number.isNaN(item.createdAt.getTime()))
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+
+      setActivities(combined)
     } catch (error) {
       console.error('Error loading activities:', error)
       toast.error('Không thể tải hoạt động')
@@ -120,50 +301,124 @@ export default function Activities() {
     }
   }, [authLoading, uid, loadActivities])
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Bạn có chắc muốn xóa hoạt động này?')) return
-    
-    try {
-      if (id.startsWith('mock-')) {
-        setActivities(activities.filter(a => a.id !== id))
-        toast.success('✅ Đã xóa hoạt động')
-      } else {
-        await deleteDoc(doc(db, 'run_activities', id))
-        toast.success('✅ Đã xóa hoạt động')
-        loadActivities()
-      }
-    } catch (error) {
-      console.error('Error deleting activity:', error)
-      toast.error('❌ Không thể xóa hoạt động')
-    }
-  }
-
-  const filteredActivities = activities.filter(a => {
-    const matchSearch = a.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                       a.notes?.toLowerCase().includes(searchTerm.toLowerCase())
-    
-    let matchPeriod = true
+  const periodFiltered = activities.filter(a => {
     if (filterPeriod === 'today') {
-      matchPeriod = new Date(a.createdAt).toDateString() === new Date().toDateString()
-    } else if (filterPeriod === 'week') {
-      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
-      matchPeriod = a.createdAt >= weekAgo
-    } else if (filterPeriod === 'month') {
-      const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
-      matchPeriod = a.createdAt >= monthAgo
+      return new Date(a.createdAt).toDateString() === new Date().toDateString()
     }
-    
-    return matchSearch && matchPeriod
+    if (filterPeriod === 'week') {
+      const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+      return a.createdAt >= weekAgo
+    }
+    if (filterPeriod === 'month') {
+      const monthAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000)
+      return a.createdAt >= monthAgo
+    }
+    return true
   })
 
   // Calculate stats
+  const searchNormalized = searchTerm.trim().toLowerCase()
+  const userSummaryMap = new Map<string, {
+    userId: string
+    username: string
+    fullName?: string
+    email?: string
+    totalDistance: number
+    totalDuration: number
+    totalCalories: number
+    totalSessions: number
+    avgSpeedAccum: number
+    lastActivity: Date
+  }>()
+
+  periodFiltered.forEach((activity) => {
+    const existing = userSummaryMap.get(activity.userId) || {
+      userId: activity.userId,
+      username: activity.username,
+      fullName: activity.fullName,
+      email: activity.email,
+      totalDistance: 0,
+      totalDuration: 0,
+      totalCalories: 0,
+      totalSessions: 0,
+      avgSpeedAccum: 0,
+      lastActivity: activity.createdAt,
+    }
+
+    existing.username = existing.username || activity.username
+    existing.fullName = existing.fullName || activity.fullName
+    existing.email = existing.email || activity.email
+    existing.totalDistance += Number(activity.distance) || 0
+    existing.totalDuration += Number(activity.duration) || 0
+    existing.totalCalories += Number(activity.calories) || 0
+    existing.totalSessions += 1
+    existing.avgSpeedAccum += Number(activity.avgSpeed) || 0
+    if (!existing.lastActivity || existing.lastActivity < activity.createdAt) {
+      existing.lastActivity = activity.createdAt
+    }
+
+    userSummaryMap.set(activity.userId, existing)
+  })
+
+  const userSummaries = Array.from(userSummaryMap.values())
+    .map((summary) => ({
+      ...summary,
+      avgSpeed: summary.totalSessions > 0 ? summary.avgSpeedAccum / summary.totalSessions : 0,
+    }))
+    .sort((a, b) => b.totalDistance - a.totalDistance)
+
+  const visibleSummaries = userSummaries.filter((summary) => {
+    if (!searchNormalized) return true
+    return (
+      summary.username.toLowerCase().includes(searchNormalized) ||
+      (summary.fullName && summary.fullName.toLowerCase().includes(searchNormalized)) ||
+      (summary.email && summary.email.toLowerCase().includes(searchNormalized))
+    )
+  })
+
+  const totals = visibleSummaries.reduce((acc, summary) => {
+    acc.totalDistance += summary.totalDistance
+    acc.totalDuration += summary.totalDuration
+    acc.totalCalories += summary.totalCalories
+    acc.totalSessions += summary.totalSessions
+    acc.avgSpeedWeighted += summary.avgSpeed * summary.totalSessions
+    return acc
+  }, { totalDistance: 0, totalDuration: 0, totalCalories: 0, totalSessions: 0, avgSpeedWeighted: 0 })
+
   const stats = {
-    totalDistance: filteredActivities.reduce((sum, a) => sum + (Number((a as any).distance) || 0), 0),
-    totalDuration: filteredActivities.reduce((sum, a) => sum + (Number((a as any).duration) || 0), 0),
-    totalCalories: filteredActivities.reduce((sum, a) => sum + (Number((a as any).calories) || 0), 0),
-    avgSpeed: filteredActivities.length > 0 
-      ? filteredActivities.reduce((sum, a) => sum + (Number((a as any).avgSpeed) || 0), 0) / filteredActivities.length 
-      : 0
+    totalDistance: totals.totalDistance,
+    totalDuration: totals.totalDuration,
+    totalCalories: totals.totalCalories,
+    avgSpeed: totals.totalSessions > 0 ? totals.avgSpeedWeighted / totals.totalSessions : 0,
+    totalSessions: totals.totalSessions,
+    distinctUsers: visibleSummaries.length,
+  }
+
+  const formatDuration = (minutes: number) => {
+    const hours = Math.floor(minutes / 60)
+    const mins = Math.floor(minutes % 60)
+    if (hours === 0) return `${mins} phút`
+    return `${hours}h ${mins}m`
+  }
+
+const isLikelyUid = (value: string | undefined | null) => {
+  if (!value) return false
+  const trimmed = value.trim()
+  if (!trimmed || trimmed.includes('@')) return false
+  return /^[A-Za-z0-9_-]{20,}$/.test(trimmed)
+}
+
+  const getDisplayName = (summary: (typeof visibleSummaries)[number]) => {
+    if (summary.fullName && summary.fullName.trim()) return summary.fullName.trim()
+    if (summary.username && !isLikelyUid(summary.username)) return summary.username
+    if (summary.email && summary.email.trim()) return summary.email.trim()
+    return summary.userId
+  }
+
+  const getHandle = (summary: (typeof visibleSummaries)[number]) => {
+    if (summary.username && !isLikelyUid(summary.username)) return `@${summary.username}`
+    if (summary.email && summary.email.trim()) return summary.email.trim()
+    return `@${summary.userId.slice(0, 6)}…`
   }
 
   if (authLoading || loading) {
@@ -184,18 +439,19 @@ export default function Activities() {
             🏃 Hoạt động Chạy bộ
           </h1>
           <p className="text-white/60 mt-1">
-            Theo dõi hoạt động: <span className="text-orange-400 font-semibold">{filteredActivities.length}</span> lần chạy
+            Theo dõi hoạt động: <span className="text-orange-400 font-semibold">{stats.totalSessions}</span> lần chạy
           </p>
         </div>
       </div>
 
       {/* Stats Summary */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
         {[
           { label: 'Tổng quãng đường', value: `${stats.totalDistance.toFixed(1)} km`, icon: '📏', color: 'from-blue-500/20 to-cyan-500/20' },
           { label: 'Tổng thời gian', value: `${Math.floor(stats.totalDuration / 60)}h ${stats.totalDuration % 60}m`, icon: '⏱️', color: 'from-green-500/20 to-emerald-500/20' },
           { label: 'Tổng calo đốt', value: `${stats.totalCalories.toLocaleString()} kcal`, icon: '🔥', color: 'from-orange-500/20 to-red-500/20' },
           { label: 'Tốc độ trung bình', value: `${stats.avgSpeed.toFixed(1)} km/h`, icon: '⚡', color: 'from-purple-500/20 to-pink-500/20' },
+          { label: 'Người tham gia', value: `${stats.distinctUsers} người`, icon: '👥', color: 'from-emerald-500/20 to-emerald-600/20' },
         ].map((stat, i) => (
           <div key={i} className={`bg-gradient-to-br ${stat.color} backdrop-blur-sm rounded-xl border border-white/10 p-5`}>
             <div className="flex items-center justify-between">
@@ -230,146 +486,68 @@ export default function Activities() {
         </select>
       </div>
 
-      {/* Activities List */}
+      {/* Aggregated User List */}
       {loading ? (
         <div className="text-center py-20">
           <div className="inline-block w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
         </div>
-      ) : filteredActivities.length === 0 ? (
+      ) : visibleSummaries.length === 0 ? (
         <div className="text-center py-20 bg-white/5 rounded-2xl border border-white/10">
           <p className="text-4xl mb-4">🏃</p>
-          <p className="text-white/60">Chưa có hoạt động chạy bộ nào</p>
+          <p className="text-white/60">Không tìm thấy người dùng phù hợp</p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {filteredActivities.map(activity => (
-            <div
-              key={activity.id}
-              className="bg-gradient-to-br from-white/10 to-white/5 backdrop-blur-sm rounded-xl border border-white/10 overflow-hidden hover:border-blue-500/30 transition-all"
-            >
-              <div className="p-5">
-                <div className="flex items-start gap-4">
-                  {/* User Avatar */}
-                  <div className="shrink-0 w-12 h-12 rounded-full bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center text-white font-bold">
-                    {activity.username[0]}
-                  </div>
-
-                  {/* Content */}
-                  <div className="flex-1 space-y-3">
-                    <div className="flex items-start justify-between">
+        <div className="bg-gradient-to-br from-white/10 to-white/5 backdrop-blur-sm rounded-2xl border border-white/10 overflow-hidden">
+          <div className="p-4 border-b border-white/10 bg-white/5 flex items-center justify-between">
                       <div>
-                        <h3 className="font-bold text-lg text-white">{activity.username}</h3>
-                        <p className="text-sm text-white/60">
-                          📅 {activity.createdAt.toLocaleString('vi-VN')}
-                        </p>
+              <h3 className="font-semibold text-white">📈 Tổng hợp theo người dùng</h3>
+              <p className="text-xs text-white/50">Sắp xếp theo quãng đường chạy tích luỹ</p>
                       </div>
-                      {activity.weather && (
-                        <span className="px-3 py-1 bg-white/10 rounded-lg text-sm">
-                          {activity.weather}
-                        </span>
-                      )}
+            <span className="text-sm text-white/60">{stats.distinctUsers} người tham gia</span>
                     </div>
-
-                    {/* Stats Grid */}
-                    <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-                      <div className="bg-white/5 rounded-lg p-3 border border-white/10">
-                        <div className="text-xs text-white/50 mb-1">📏 Quãng đường</div>
-                        <div className="text-lg font-bold text-blue-400">{activity.distance} km</div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-white/5 text-white/60">
+                <tr>
+                  <th className="px-4 py-3 text-left">Người dùng</th>
+                  <th className="px-4 py-3 text-right">Tổng quãng đường</th>
+                  <th className="px-4 py-3 text-right">Tổng thời gian</th>
+                  <th className="px-4 py-3 text-right">Calo đốt</th>
+                  <th className="px-4 py-3 text-right">Tốc độ TB</th>
+                  <th className="px-4 py-3 text-center">Số lần chạy</th>
+                  <th className="px-4 py-3 text-center">Lần chạy gần nhất</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/5">
+                {visibleSummaries.map((summary) => (
+                  <tr key={summary.userId} className="hover:bg-white/5 transition-colors">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center text-white font-semibold">
+                          {(summary.fullName || summary.username || 'U').charAt(0).toUpperCase()}
                       </div>
-                      <div className="bg-white/5 rounded-lg p-3 border border-white/10">
-                        <div className="text-xs text-white/50 mb-1">⏱️ Thời gian</div>
-                        <div className="text-lg font-bold text-green-400">{activity.duration} phút</div>
-                      </div>
-                      <div className="bg-white/5 rounded-lg p-3 border border-white/10">
-                        <div className="text-xs text-white/50 mb-1">⚡ Tốc độ TB</div>
-                        <div className="text-lg font-bold text-purple-400">{activity.avgSpeed} km/h</div>
-                      </div>
-                      <div className="bg-white/5 rounded-lg p-3 border border-white/10">
-                        <div className="text-xs text-white/50 mb-1">🔥 Calo</div>
-                        <div className="text-lg font-bold text-orange-400">{activity.calories} kcal</div>
-                      </div>
-                      <div className="bg-white/5 rounded-lg p-3 border border-white/10">
-                        <div className="text-xs text-white/50 mb-1">📈 Độ cao</div>
-                        <div className="text-lg font-bold text-yellow-400">{activity.elevationGain}m</div>
-                      </div>
+                        <div>
+                          <div className="font-semibold text-white">{getDisplayName(summary)}</div>
+                          <div className="text-xs text-white/40">
+                            {getHandle(summary)}
+                          </div>
                     </div>
-
-                    {/* Notes */}
-                    {activity.notes && (
-                      <div className="bg-white/5 rounded-lg p-3 border border-white/10">
-                        <div className="text-xs text-white/50 mb-1">📝 Ghi chú</div>
-                        <p className="text-white/80 text-sm">{activity.notes}</p>
                       </div>
-                    )}
-
-                    {/* Actions */}
-                    <div className="flex gap-2">
-                      <button
-                        onClick={() => setSelectedActivity(activity)}
-                        className="px-3 py-1.5 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 rounded-lg transition-colors text-sm"
-                      >
-                        🗺️ Xem bản đồ
-                      </button>
-                      <button
-                        onClick={() => handleDelete(activity.id)}
-                        className="px-3 py-1.5 bg-red-500/20 hover:bg-red-500/30 text-red-300 rounded-lg transition-colors text-sm"
-                      >
-                        🗑️ Xóa
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Map Modal */}
-      {selectedActivity && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-gradient-to-br from-gray-900 to-gray-800 rounded-2xl border border-white/10 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
-            <div className="bg-gradient-to-r from-blue-500/20 to-cyan-500/20 border-b border-white/10 p-6">
-              <h2 className="text-2xl font-bold text-white">🗺️ Chi tiết hoạt động</h2>
-              <p className="text-white/60 text-sm mt-1">{selectedActivity.username} - {selectedActivity.createdAt.toLocaleDateString('vi-VN')}</p>
-            </div>
-
-            <div className="p-6 space-y-4">
-              {/* Map Placeholder */}
-              <div className="bg-gradient-to-br from-blue-500/10 to-cyan-500/10 rounded-xl border border-white/10 h-96 flex items-center justify-center">
-                <div className="text-center">
-                  <p className="text-6xl mb-4">🗺️</p>
-                  <p className="text-white/60">Map integration coming soon</p>
-                  <p className="text-white/40 text-sm mt-2">Google Maps / Mapbox / Leaflet</p>
-                </div>
-              </div>
-
-              {/* Stats */}
-              <div className="grid grid-cols-3 gap-4">
-                <div className="bg-white/5 rounded-lg p-4 border border-white/10">
-                  <p className="text-white/50 text-sm mb-1">Quãng đường</p>
-                  <p className="text-2xl font-bold text-blue-400">{selectedActivity.distance} km</p>
-                </div>
-                <div className="bg-white/5 rounded-lg p-4 border border-white/10">
-                  <p className="text-white/50 text-sm mb-1">Tốc độ max</p>
-                  <p className="text-2xl font-bold text-purple-400">{selectedActivity.maxSpeed} km/h</p>
-                </div>
-                <div className="bg-white/5 rounded-lg p-4 border border-white/10">
-                  <p className="text-white/50 text-sm mb-1">Độ cao tăng</p>
-                  <p className="text-2xl font-bold text-yellow-400">{selectedActivity.elevationGain}m</p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => setSelectedActivity(null)}
-                className="w-full px-6 py-3 bg-white/10 hover:bg-white/20 rounded-lg font-semibold text-white transition-colors"
-              >
-                ❌ Đóng
-              </button>
-            </div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-semibold text-blue-300">{summary.totalDistance.toFixed(1)} km</td>
+                    <td className="px-4 py-3 text-right text-green-300">{formatDuration(summary.totalDuration)}</td>
+                    <td className="px-4 py-3 text-right text-orange-300">{summary.totalCalories.toLocaleString()} kcal</td>
+                    <td className="px-4 py-3 text-right text-purple-300">{summary.avgSpeed.toFixed(1)} km/h</td>
+                    <td className="px-4 py-3 text-center text-white/70">{summary.totalSessions}</td>
+                    <td className="px-4 py-3 text-center text-white/60">{summary.lastActivity.toLocaleDateString('vi-VN')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
+
     </div>
   )
 }
