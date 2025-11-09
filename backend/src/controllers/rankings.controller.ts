@@ -53,10 +53,12 @@ export const getRankings = async (req: Request, res: Response) => {
           const userData = userDoc.exists ? userDoc.data() : {};
           
           // Determine level based on points
+          // Đồng -> Bạc -> Vàng -> Bạch kim -> Kim cương
           let level = 'Đồng';
-          if (row.total_points >= 2500) level = 'Kim cương';
-          else if (row.total_points >= 2000) level = 'Vàng';
-          else if (row.total_points >= 1500) level = 'Bạc';
+          if (row.total_points >= 7000) level = 'Kim cương';
+          else if (row.total_points >= 5000) level = 'Bạch kim';
+          else if (row.total_points >= 3000) level = 'Vàng';
+          else if (row.total_points >= 1000) level = 'Bạc';
 
           return {
             id: row.id,

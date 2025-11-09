@@ -3,6 +3,8 @@
  * Xử lý trạng thái user và hiển thị giao diện phù hợp
  */
 
+import { getApiBase } from '../utils/apiConfig'
+
 export interface UserState {
   isNewUser: boolean;
   hasActivity: boolean;
@@ -19,7 +21,11 @@ export class UserStateService {
    */
   static async checkUserState(username: string): Promise<UserState> {
     try {
-      const response = await fetch(`http://localhost:5175/api/auth/user-state/${username}`);
+      const API_BASE = getApiBase()
+      if (!API_BASE) {
+        throw new Error('API_BASE not configured')
+      }
+      const response = await fetch(`${API_BASE}/api/auth/user-state/${username}`);
       const data = await response.json();
       
       if (response.ok) {
@@ -56,7 +62,11 @@ export class UserStateService {
    */
   static async updateUserActivity(username: string, activityType: string): Promise<void> {
     try {
-      const response = await fetch('http://localhost:5175/api/auth/update-activity', {
+      const API_BASE = getApiBase()
+      if (!API_BASE) {
+        throw new Error('API_BASE not configured')
+      }
+      const response = await fetch(`${API_BASE}/api/auth/update-activity`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -84,7 +94,11 @@ export class UserStateService {
    */
   static async markUserAsEstablished(username: string): Promise<void> {
     try {
-      const response = await fetch('http://localhost:5175/api/auth/mark-established', {
+      const API_BASE = getApiBase()
+      if (!API_BASE) {
+        throw new Error('API_BASE not configured')
+      }
+      const response = await fetch(`${API_BASE}/api/auth/mark-established`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'

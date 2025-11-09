@@ -21,11 +21,14 @@ import { LatLngTuple } from 'leaflet'
 // No inline map preview here; MapView handles the map
 import { flushSync } from 'react-dom'
 import { auth } from '../../lib/firebase'
+import { useUserData } from '../../services/userData'
+import { updateAllUserPlansProgress } from '../../services/planProgressService'
 
 // No detailed stat placeholders in simplified UI
 
 
 export function RunActivity() {
+  const { username } = useUserData() // Lấy username để lưu XP đúng document
   
   // State management
   const [isRunning, setIsRunning] = useState(false)
@@ -215,6 +218,27 @@ export function RunActivity() {
         isCompleted: true,
         duration: accumulatedSecRef.current
       } as any)
+      // Cập nhật XP khi hoàn thành chạy bộ
+      // Sử dụng username từ useUserData để đảm bảo XP được lưu đúng document
+      const currentUser = auth.currentUser
+      if (currentUser?.uid && distanceKm > 0) {
+        try {
+          const { xpService } = await import('../../services/xpService')
+          // Ưu tiên username (document ID), fallback về uid
+          const userId = username || currentUser.uid
+          const result = await xpService.handleRunningCompletion(userId, distanceKm)
+          console.log(`✅ Đã cộng ${result.xpEarned} XP cho chạy bộ (Tổng: ${result.totalXP} XP, User: ${userId})`)
+        } catch (xpError) {
+          console.error('Error updating XP for running:', xpError)
+        }
+        
+        // Cập nhật tiến độ kế hoạch liên quan đến chạy bộ
+        try {
+          await updateAllUserPlansProgress(currentUser.uid)
+        } catch (planError) {
+          console.error('Error updating plan progress:', planError)
+        }
+      }
       setIsRunning(false)
       setIsPaused(false)
       accumulatedSecRef.current = 0

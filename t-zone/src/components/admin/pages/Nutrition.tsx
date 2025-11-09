@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react'
 // Firebase removed for Nutrition fallback; using backend API + mock data
 import { NutritionChart } from '../components/NutritionChart'
 import { useUserData } from '../../../services/userData'
+import { getFirebase } from '../../../lib/firebase'
 
 type Food = {
   id: string
@@ -34,11 +35,24 @@ export default function Nutrition() {
       
       // Try backend API first (MySQL primary for nutrition)
       try {
-        const response = await fetch('http://localhost:5175/api/admin-dashboard/nutrition')
+        const { getApiBase } = await import('../../../utils/apiConfig')
+        const API_BASE = getApiBase()
+        if (!API_BASE) {
+          throw new Error('API_BASE not configured')
+        }
+        const { auth } = getFirebase()
+        const token = await auth.currentUser?.getIdToken()
+        const response = await fetch(`${API_BASE}/api/admin-dashboard/nutrition`, {
+          mode: 'cors',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        })
         if (response.ok) {
           const data = await response.json()
           setFoods(data.foods || [])
           return
+        } else if (response.status === 401) {
+          console.warn('Unauthorized: User not authenticated or token expired')
+          throw new Error('Unauthorized')
         }
       } catch (apiError) {
         console.log('Backend API not available, using mock data instead of Firebase', apiError)
@@ -91,15 +105,26 @@ export default function Nutrition() {
 
     try {
       // Try backend API first
+      const { getApiBase } = await import('../../../utils/apiConfig')
+      const API_BASE = getApiBase()
+      if (!API_BASE) {
+        throw new Error('API_BASE not configured')
+      }
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
       const url = editingFood 
-        ? `http://localhost:5175/api/admin-dashboard/nutrition/${editingFood.id}`
-        : 'http://localhost:5175/api/admin-dashboard/nutrition'
+        ? `${API_BASE}/api/admin-dashboard/nutrition/${editingFood.id}`
+        : `${API_BASE}/api/admin-dashboard/nutrition`
       
       const method = editingFood ? 'PUT' : 'POST'
       
       const response = await fetch(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        mode: 'cors',
+        headers: { 
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
         body: JSON.stringify(formData)
       })
       
@@ -125,8 +150,17 @@ export default function Nutrition() {
     if (!confirm('Bạn có chắc muốn xóa thực phẩm này?')) return
     try {
       // Try backend API first
-      const response = await fetch(`http://localhost:5175/api/admin-dashboard/nutrition/${id}`, {
-        method: 'DELETE'
+      const { getApiBase } = await import('../../../utils/apiConfig')
+      const API_BASE = getApiBase()
+      if (!API_BASE) {
+        throw new Error('API_BASE not configured')
+      }
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+      const response = await fetch(`${API_BASE}/api/admin-dashboard/nutrition/${id}`, {
+        method: 'DELETE',
+        mode: 'cors',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       })
       
       if (response.ok) {

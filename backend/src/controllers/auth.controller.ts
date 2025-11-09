@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import admin from 'firebase-admin';
 import bcrypt from 'bcryptjs';
 import { query } from '../config/db';
-import { getAdminFirestore } from '../utils';
+import { getAdminFirestore, slugifyFullname, ensureUniqueUserId } from '../utils';
 import { getAdminApp } from '../utils';
 import { UserInitService } from '../services/userInit.service';
 
@@ -271,7 +271,11 @@ export async function registerWithGoogle(req: Request, res: Response) {
     // Write to Firestore
     try {
       const db = getAdminFirestore()
-      await db.collection('users').doc(username).set({
+      // Generate user ID from fullname instead of username
+      const baseUserId = slugifyFullname(full_name || username)
+      const firestoreUserId = await ensureUniqueUserId(db, 'users', baseUserId)
+      
+      await db.collection('users').doc(firestoreUserId).set({
         username,
         fullName: full_name || username,
         email,
@@ -360,7 +364,11 @@ export async function registerWithSocial(req: Request, res: Response) {
     // Write to Firestore
     try {
       const db = getAdminFirestore()
-      await db.collection('users').doc(username).set({
+      // Generate user ID from fullname instead of username
+      const baseUserId = slugifyFullname(full_name || username)
+      const firestoreUserId = await ensureUniqueUserId(db, 'users', baseUserId)
+      
+      await db.collection('users').doc(firestoreUserId).set({
         username,
         fullName: full_name || username,
         email,

@@ -123,10 +123,16 @@ router.post('/upload', verifyFirebaseAuth, upload.single('file'), async (req: Fi
     });
   } catch (error) {
     console.error('Error uploading to Cloudinary:', error);
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    const errorDetails = error instanceof Error ? error.stack : String(error);
+    
+    // Log full error details for debugging
+    console.error('Full error details:', errorDetails);
+    
     res.status(500).json({ 
       success: false, 
-      message: 'Internal server error',
-      error: error instanceof Error ? error.message : 'Unknown error'
+      message: errorMessage || 'Internal server error',
+      error: errorMessage
     });
   }
 });

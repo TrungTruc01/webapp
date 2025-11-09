@@ -1,5 +1,7 @@
 // Meditation Statistics API service
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5175';
+import { getApiBase } from '../utils/apiConfig'
+
+const API_BASE_URL = getApiBase() || 'http://localhost:5175';
 
 export interface WeeklyStats {
   name: string;

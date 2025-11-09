@@ -33,11 +33,14 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useMeditationSessions, useAuth, useMeditations, useActivityLogs, useUserChallenges, useChallenges } from '../../hooks/useFirebase'
 import firebaseService from '../../services/firebaseService'
+import { useUserData } from '../../services/userData'
+import { updateAllUserPlansProgress } from '../../services/planProgressService'
 
 
 export function Meditation() {
   const navigate = useNavigate()
-  const { isAuthenticated } = useAuth()
+  const { isAuthenticated, user } = useAuth()
+  const { username } = useUserData() // Lấy username để lưu XP đúng document
   const { addSession } = useMeditationSessions()
   const { items, loading } = useMeditations()
   const { addActivityLog } = useActivityLogs(50)
@@ -101,6 +104,27 @@ export function Meditation() {
           await updateProgress(uc.id!, progress, current)
         }
       } catch {}
+      
+      // Cập nhật XP khi hoàn thành thiền
+      // Sử dụng username từ useUserData để đảm bảo XP được lưu đúng document
+      if (user?.uid) {
+        try {
+          const { xpService } = await import('../../services/xpService')
+          // Ưu tiên username (document ID), fallback về uid
+          const userId = username || user.uid
+          const result = await xpService.handleMeditationCompletion(userId)
+          console.log(`✅ Đã cộng ${result.xpEarned} XP cho thiền (Tổng: ${result.totalXP} XP, User: ${userId})`)
+        } catch (xpError) {
+          console.error('Error updating XP for meditation:', xpError)
+        }
+        
+        // Cập nhật tiến độ kế hoạch liên quan đến thiền
+        try {
+          await updateAllUserPlansProgress(user.uid)
+        } catch (planError) {
+          console.error('Error updating plan progress:', planError)
+        }
+      }
       
       // Simulate meditation session
       setTimeout(() => {

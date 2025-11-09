@@ -35,7 +35,7 @@ import {
   Sync,
   SyncProblem,
   CheckCircle,
-  Error,
+  Error as ErrorIcon,
   Add,
   Settings,
   Delete,
@@ -50,6 +50,7 @@ import {
 } from '@mui/icons-material'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
+import { getApiBase } from '../../utils/apiConfig'
 
 // Mock data removed - using real API data
 
@@ -115,7 +116,11 @@ export function Smartwatch() {
         const currentUser = localStorage.getItem('currentUser') || 'test_user_data'
         
         // Fetch smartwatch data
-        const smartwatchResponse = await fetch(`http://localhost:5175/api/smartwatch/${currentUser}`)
+        const API_BASE = getApiBase()
+        if (!API_BASE) {
+          throw new Error('API_BASE not configured')
+        }
+        const smartwatchResponse = await fetch(`${API_BASE}/api/smartwatch/${currentUser}`)
         if (smartwatchResponse.ok) {
           const smartwatchData = await smartwatchResponse.json()
           setDevices(smartwatchData.devices || [])
@@ -202,7 +207,7 @@ export function Smartwatch() {
       case 'warning':
         return <SyncProblem color="warning" fontSize="small" />
       case 'error':
-        return <Error color="error" fontSize="small" />
+        return <ErrorIcon color="error" fontSize="small" />
       case 'syncing':
         return <Sync color="primary" fontSize="small" />
       default:
@@ -362,7 +367,7 @@ export function Smartwatch() {
                       <Typography variant="subtitle2" fontWeight={700} color="text.secondary">{device.name}</Typography>
                       <Typography variant="caption" color="text.secondary">{device.model}</Typography>
                       <Stack direction="row" alignItems="center" spacing={1} sx={{ mt: 0.5 }}>
-                        <Error color="error" fontSize="small" />
+                        <ErrorIcon color="error" fontSize="small" />
                         <Typography variant="caption" color="error">Đã ngắt kết nối</Typography>
                       </Stack>
                     </Stack>
@@ -736,7 +741,7 @@ export function Smartwatch() {
                   <Stack alignItems="flex-end">
                     <Typography variant="caption" color="text.secondary">{log.time}</Typography>
                     {log.status === 'success' && <CheckCircle color="success" fontSize="small" />}
-                    {log.status === 'error' && <Error color="error" fontSize="small" />}
+                    {log.status === 'error' && <ErrorIcon color="error" fontSize="small" />}
                     {log.status === 'warning' && <SyncProblem color="warning" fontSize="small" />}
                   </Stack>
                 </Stack>

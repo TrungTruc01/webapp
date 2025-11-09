@@ -1,11 +1,7 @@
 import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth'
-import { collection, doc, serverTimestamp, setDoc } from 'firebase/firestore'
+import { collection, doc, serverTimestamp, setDoc, getDoc } from 'firebase/firestore'
 import { getFirebase } from '../lib/firebase'
-
-function isValidDocId(id: string) {
-  // Firestore doc ID cannot contain '/' and should be non-empty
-  return !!id && !id.includes('/') && id.length <= 120
-}
+import { slugifyFullname, ensureUniqueUserId } from '../utils/userIdUtils'
 
 type SignUpPayload = {
   fullName: string
@@ -27,9 +23,18 @@ export async function signUpWithEmail(payload: SignUpPayload) {
   // Bỏ gửi email xác thực theo yêu cầu
 
   // Store basic profile in Firestore for later expansion
+  // Generate user ID from fullname instead of username or uid
   const usersCol = collection(db, 'users')
-  const preferredId = payload.username && isValidDocId(payload.username) ? payload.username : user.uid
-  const userRef = doc(usersCol, preferredId)
+  const baseUserId = slugifyFullname(payload.fullName)
+  const userId = await ensureUniqueUserId(
+    baseUserId,
+    async (id: string) => {
+      const checkRef = doc(usersCol, id)
+      const checkSnap = await getDoc(checkRef)
+      return checkSnap.exists()
+    }
+  )
+  const userRef = doc(usersCol, userId)
   await setDoc(userRef, {
     fullName: payload.fullName,
     email: payload.email,
@@ -39,6 +44,7 @@ export async function signUpWithEmail(payload: SignUpPayload) {
     createdAt: serverTimestamp(),
     provider: 'password',
     uid: user.uid,
+    username: payload.username || userId, // Store username separately if provided
   }, { merge: true })
 
   return user

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/app.ts",
     "dev:clean": "node scripts/start-dev.js",
-    "build": "tsc -p .",
+    "build": "npx tsc -p .",
     "start": "node dist/app.js",
     "lint": "echo \"No linter configured\""
   },

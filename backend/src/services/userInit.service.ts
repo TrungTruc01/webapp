@@ -4,7 +4,7 @@
  */
 
 import { query } from '../config/db';
-import { getAdminFirestore } from '../utils';
+import { getAdminFirestore, slugifyFullname, ensureUniqueUserId } from '../utils';
 import admin from 'firebase-admin';
 
 export interface UserInitData {
@@ -99,8 +99,12 @@ export class UserInitService {
       const db = getAdminFirestore();
       const { userId, username, fullName, email, phone, gender } = userData;
       
+      // Generate user ID from fullname instead of username
+      const baseUserId = slugifyFullname(fullName);
+      const firestoreUserId = await ensureUniqueUserId(db, 'users', baseUserId);
+      
       // Tạo document user với dữ liệu mặc định
-      await db.collection('users').doc(username).set({
+      await db.collection('users').doc(firestoreUserId).set({
         // Thông tin cơ bản
         username,
         fullName,

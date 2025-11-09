@@ -13,15 +13,32 @@ import { errorHandler } from './middlewares/errorHandler';
 const app = express();
 
 // Configure CORS first, before other middleware
-app.use(cors({ 
-  origin: [
+// Parse ALLOWED_ORIGINS: support single origin or comma-separated origins
+const getCorsOrigins = () => {
+  const defaultOrigins = [
     'http://localhost:5173',
     'http://localhost:5175',
     'http://localhost:5176', // Frontend port
     'http://localhost:3000',
     'https://tzone-0273.web.app',
     'https://tzone-0273.firebaseapp.com'
-  ],
+  ];
+  
+  if (env.allowedOrigins) {
+    // Parse comma-separated origins or use single origin
+    const customOrigins = env.allowedOrigins.split(',').map(origin => origin.trim()).filter(Boolean);
+    // Merge with defaults, avoiding duplicates
+    const allOrigins = [...new Set([...defaultOrigins, ...customOrigins])];
+    return allOrigins;
+  }
+  
+  return defaultOrigins;
+};
+
+const corsOrigins = getCorsOrigins();
+
+app.use(cors({ 
+  origin: corsOrigins,
   methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
   allowedHeaders: ['Content-Type','Authorization'],
   credentials: true
@@ -36,14 +53,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true }));
 // Explicitly handle preflight
 app.options('*', cors({
-  origin: [
-    'http://localhost:5173',
-    'http://localhost:5175',
-    'http://localhost:5176', // Frontend port
-    'http://localhost:3000',
-    'https://tzone-0273.web.app',
-    'https://tzone-0273.firebaseapp.com'
-  ],
+  origin: corsOrigins,
   methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
   allowedHeaders: ['Content-Type','Authorization'],
   credentials: true
@@ -77,10 +87,16 @@ app.use(errorHandler);
 const server = app.listen(env.port, async () => {
   // eslint-disable-next-line no-console
   console.log(`T-Zone API listening on http://localhost:${env.port}`);
+  // eslint-disable-next-line no-console
+  console.log(`Environment: ${env.nodeEnv}`);
+  // eslint-disable-next-line no-console
+  console.log(`Database config: host=${env.db.host}, port=${env.db.port}, database=${env.db.database}, user=${env.db.user}`);
+  // eslint-disable-next-line no-console
+  console.log(`🔍 Raw DB_HOST from process.env: ${process.env.DB_HOST || 'NOT SET (using default)'}`);
   try {
     await pingDatabase();
     // eslint-disable-next-line no-console
-    console.log('MySQL connection OK');
+    console.log('✅ MySQL connection OK');
     // Seed default admin if configured
     const { email, password, fullName, username } = env.adminSeed;
     if (email && password) {
@@ -136,9 +152,32 @@ const server = app.listen(env.port, async () => {
       // eslint-disable-next-line no-console
       console.log('Seeded/updated default admin account:', email);
     }
-  } catch (err) {
+  } catch (err: any) {
     // eslint-disable-next-line no-console
-    console.error('MySQL connection FAILED:', err);
+    console.error('❌ MySQL connection FAILED:', err.message);
+    // eslint-disable-next-line no-console
+    console.error('Connection details:', {
+      host: env.db.host,
+      port: env.db.port,
+      database: env.db.database,
+      user: env.db.user,
+      hasPassword: !!env.db.password
+    });
+    if (err.code === 'ECONNREFUSED') {
+      // eslint-disable-next-line no-console
+      console.error('💡 Tip: Make sure DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, and DB_NAME are set correctly');
+      if (env.db.host === '127.0.0.1' || env.db.host === 'localhost') {
+        // eslint-disable-next-line no-console
+        console.error('💡 Docker detected: If running in Docker, use:');
+        // eslint-disable-next-line no-console
+        console.error('   - DB_HOST=db (if using docker-compose)');
+        // eslint-disable-next-line no-console
+        console.error('   - DB_HOST=host.docker.internal (if MySQL is on host machine)');
+      } else {
+        // eslint-disable-next-line no-console
+        console.error('💡 For Render/Cloud: Check your database service connection string');
+      }
+    }
   }
 });
 

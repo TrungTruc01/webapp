@@ -9,17 +9,30 @@ export type QueryResult =
   | mysql.OkPacket[]
   | mysql.ResultSetHeader;
 
-export const pool = mysql.createPool({
-  host: env.db.host,
-  port: env.db.port,
-  user: env.db.user,
-  password: env.db.password,
-  database: env.db.database,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  timezone: 'Z'
-});
+// Build connection config with SSL support for production (Render, etc.)
+const getConnectionConfig = () => {
+  const baseConfig: mysql.PoolOptions = {
+    host: env.db.host,
+    port: env.db.port,
+    user: env.db.user,
+    password: env.db.password,
+    database: env.db.database,
+    waitForConnections: true,
+    connectionLimit: 10,
+    queueLimit: 0,
+    timezone: 'Z',
+    // Add connection timeout for cloud databases
+    connectTimeout: 10000,
+    // Enable SSL for production environments (Render, etc.)
+    ssl: env.nodeEnv === 'production' ? {
+      rejectUnauthorized: false // Render MySQL uses self-signed certificates
+    } : undefined
+  };
+
+  return baseConfig;
+};
+
+export const pool = mysql.createPool(getConnectionConfig());
 
 export async function query<T extends QueryResult = mysql.RowDataPacket[]>(
   sql: string,

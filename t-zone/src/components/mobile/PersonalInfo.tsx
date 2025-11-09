@@ -7,16 +7,17 @@ import SaveIcon from '@mui/icons-material/Save'
 import { useNavigate } from 'react-router-dom'
 import { useMemo, useRef, useState, useEffect } from 'react'
 import { useUserData } from '../../services/userData.tsx'
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore'
+import { doc, getDoc, setDoc, serverTimestamp, onSnapshot, collection, query, where, getDocs } from 'firebase/firestore'
 import { getFirebase } from '../../lib/firebase'
 import { uploadAvatar, uploadCover } from '../../services/cloudinaryService'
 
-// Mock level data - replace with real data from Firebase
+// Hệ thống cấp độ XP: Đồng -> Bạc -> Vàng -> Bạch kim -> Kim cương
 const LEVELS = [
-  { name: 'Đồng', color: '#CD7F32', minXP: 0 },
-  { name: 'Bạc', color: '#C0C0C0', minXP: 1000 },
-  { name: 'Vàng', color: '#FFD700', minXP: 3000 },
-  { name: 'Kim cương', color: '#B9F2FF', minXP: 7000 },
+  { name: 'Đồng', color: '#CD7F32', minXP: 0 },           // Bronze - màu đồng
+  { name: 'Bạc', color: '#C0C0C0', minXP: 1000 },       // Silver - màu bạc
+  { name: 'Vàng', color: '#FFD700', minXP: 3000 },      // Gold - màu vàng
+  { name: 'Bạch kim', color: '#E8E8E8', minXP: 5000 },  // Platinum - màu bạch kim (trắng bạc sáng)
+  { name: 'Kim cương', color: '#B9F2FF', minXP: 7000 }, // Diamond - màu xanh kim cương
 ]
 
 export function PersonalInfo() {
@@ -29,6 +30,8 @@ export function PersonalInfo() {
   const [coverUrl, setCoverUrl] = useState<string>('')
   const avatarInputRef = useRef<HTMLInputElement>(null)
   const coverInputRef = useRef<HTMLInputElement>(null)
+  const isUploadingCover = useRef(false)
+  const isUploadingAvatar = useRef(false)
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -54,25 +57,233 @@ export function PersonalInfo() {
   const [xp, setXp] = useState(0)
   const [streak, setStreak] = useState(0)
   const [totalMinutes, setTotalMinutes] = useState(0)
+  const { username } = useUserData()
 
   useEffect(() => {
     if (!loading && data) {
       setFullName(data?.fullName || data?.name || '')
       setEmail(data?.email || '')
       
-      // Update stats from real data - using default values for new users
-      setXp(0) // New users start with 0 XP
-      setStreak(0) // New users start with 0 streak
-      setTotalMinutes(0) // New users start with 0 total minutes
+      setStreak(data?.streak || 0)
+      setTotalMinutes(data?.totalMinutes || 0)
       setPhone(data?.phone || '')
       setGender((data?.gender as any) || 'other')
       setAge(data?.age || 25)
       
-      // Load avatar and cover URLs
-      if (data?.avatarUrl) setAvatarUrl(data.avatarUrl)
-      if (data?.coverUrl) setCoverUrl(data.coverUrl)
+      // Load avatar and cover URLs (only if not currently uploading and URL is different)
+      if (data?.avatarUrl && !isUploadingAvatar.current && data.avatarUrl !== avatarUrl) {
+        setAvatarUrl(data.avatarUrl)
+      }
+      if (data?.coverUrl && !isUploadingCover.current && data.coverUrl !== coverUrl) {
+        setCoverUrl(data.coverUrl)
+      }
+    } else if (!loading && !data) {
+      // Reset stats khi không có data (user chưa đăng nhập hoặc đã logout)
+      setXp(0)
+      setStreak(0)
+      setTotalMinutes(0)
     }
   }, [data, loading])
+
+  // Load XP từ collection XP_user với real-time listener
+  useEffect(() => {
+    if (!username) {
+      setXp(0)
+      return
+    }
+
+    // Document ID trong XP_user là XP_{username}
+    const xpDocId = `XP_${username}`
+    const xpRef = doc(db, 'XP_user', xpDocId)
+    
+    // Real-time listener cho XP
+    const unsubscribe = onSnapshot(
+      xpRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const xpData = snapshot.data()
+          const xpValue = typeof xpData?.xp === 'number' ? xpData.xp : 0
+          setXp(xpValue)
+          console.log('🔥 XP updated real-time from XP_user:', xpValue)
+        } else {
+          // Document chưa tồn tại, khởi tạo với 0 XP
+          setXp(0)
+          // Tự động tạo document với 0 XP nếu chưa có
+          setDoc(xpRef, {
+            xp: 0,
+            userId: auth.currentUser?.uid || '',
+            username: username,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          }, { merge: true }).catch(err => {
+            console.warn('Failed to create XP_user document:', err)
+          })
+        }
+      },
+      (error) => {
+        console.error('Error listening to XP_user:', error)
+        setXp(0)
+      }
+    )
+
+    return () => unsubscribe()
+  }, [username, db, auth])
+
+  // Load và tính toán streak và totalMinutes từ activity_logs
+  useEffect(() => {
+    if (!auth.currentUser?.uid) {
+      setStreak(0)
+      setTotalMinutes(0)
+      return
+    }
+
+    const loadStats = async () => {
+      try {
+        if (!auth.currentUser?.uid) return
+        const uid = auth.currentUser.uid
+        
+        // Query activity_logs cho user này
+        const activityLogsRef = collection(db, 'activity_logs')
+        const q = query(activityLogsRef, where('userId', '==', uid))
+        const snapshot = await getDocs(q)
+        
+        const logs: any[] = []
+        snapshot.forEach((doc) => {
+          const data = doc.data()
+          logs.push({
+            date: data.date?.toDate?.() || data.createdAt?.toDate?.() || new Date(),
+            duration: typeof data.duration === 'number' ? data.duration : 0
+          })
+        })
+
+        // Tính totalMinutes
+        const total = logs.reduce((sum, log) => sum + (log.duration || 0), 0)
+        setTotalMinutes(Math.round(total))
+
+        // Tính streak: số ngày liên tiếp có activity
+        if (logs.length === 0) {
+          setStreak(0)
+          return
+        }
+
+        // Lấy các ngày unique và sắp xếp
+        const activityDates = new Set<string>()
+        logs.forEach(log => {
+          const dateStr = log.date.toISOString().split('T')[0] // YYYY-MM-DD
+          activityDates.add(dateStr)
+        })
+
+        const sortedDates = Array.from(activityDates).sort().reverse() // Mới nhất trước
+        
+        // Tính streak: số ngày liên tiếp có activity (từ ngày gần nhất)
+        let currentStreak = 0
+        if (sortedDates.length === 0) {
+          setStreak(0)
+          return
+        }
+
+        // Bắt đầu từ ngày gần nhất
+        let expectedDate = new Date(sortedDates[0])
+        expectedDate.setHours(0, 0, 0, 0)
+        
+        for (const dateStr of sortedDates) {
+          const activityDate = new Date(dateStr)
+          activityDate.setHours(0, 0, 0, 0)
+          
+          // Kiểm tra xem ngày này có phải là ngày expected không
+          const timeDiff = expectedDate.getTime() - activityDate.getTime()
+          const daysDiff = Math.floor(timeDiff / (1000 * 60 * 60 * 24))
+          
+          if (daysDiff === 0) {
+            // Đúng ngày expected, tăng streak
+            currentStreak++
+            // Expected date tiếp theo là ngày trước đó
+            expectedDate.setDate(expectedDate.getDate() - 1)
+          } else {
+            // Không liên tiếp nữa, dừng lại
+            break
+          }
+        }
+
+        setStreak(currentStreak)
+        console.log('📊 Stats updated - Streak:', currentStreak, 'Total Minutes:', total)
+      } catch (error) {
+        console.error('Error loading stats from activity_logs:', error)
+        setStreak(0)
+        setTotalMinutes(0)
+      }
+    }
+
+    loadStats()
+
+    // Real-time listener cho activity_logs
+    const activityLogsRef = collection(db, 'activity_logs')
+    const q = query(activityLogsRef, where('userId', '==', auth.currentUser.uid))
+    
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const logs: any[] = []
+        snapshot.forEach((doc) => {
+          const data = doc.data()
+          logs.push({
+            date: data.date?.toDate?.() || data.createdAt?.toDate?.() || new Date(),
+            duration: typeof data.duration === 'number' ? data.duration : 0
+          })
+        })
+
+        // Tính totalMinutes
+        const total = logs.reduce((sum, log) => sum + (log.duration || 0), 0)
+        setTotalMinutes(Math.round(total))
+
+        // Tính streak
+        if (logs.length === 0) {
+          setStreak(0)
+          return
+        }
+
+        const activityDates = new Set<string>()
+        logs.forEach(log => {
+          const dateStr = log.date.toISOString().split('T')[0]
+          activityDates.add(dateStr)
+        })
+
+        const sortedDates = Array.from(activityDates).sort().reverse()
+        let currentStreak = 0
+        if (sortedDates.length === 0) {
+          setStreak(0)
+          return
+        }
+
+        // Bắt đầu từ ngày gần nhất
+        let expectedDate = new Date(sortedDates[0])
+        expectedDate.setHours(0, 0, 0, 0)
+        
+        for (const dateStr of sortedDates) {
+          const activityDate = new Date(dateStr)
+          activityDate.setHours(0, 0, 0, 0)
+          
+          const timeDiff = expectedDate.getTime() - activityDate.getTime()
+          const daysDiff = Math.floor(timeDiff / (1000 * 60 * 60 * 24))
+          
+          if (daysDiff === 0) {
+            currentStreak++
+            expectedDate.setDate(expectedDate.getDate() - 1)
+          } else {
+            break
+          }
+        }
+
+        setStreak(currentStreak)
+        console.log('🔥 Stats updated real-time - Streak:', currentStreak, 'Total Minutes:', total)
+      },
+      (error) => {
+        console.error('Error listening to activity_logs:', error)
+      }
+    )
+
+    return () => unsubscribe()
+  }, [auth, db])
 
   // Load survey_data/{uid}
   useEffect(() => {
@@ -213,6 +424,8 @@ export function PersonalInfo() {
     }
 
     try {
+      isUploadingAvatar.current = true
+      
       // Show preview immediately
       const reader = new FileReader()
       reader.onloadend = () => {
@@ -224,11 +437,30 @@ export function PersonalInfo() {
       const uploadedUrl = await uploadAvatar(file, auth.currentUser.uid)
       setAvatarUrl(uploadedUrl)
       
-      // Update user data
+      // Update user data and wait for it to be saved
       await save({ avatarUrl: uploadedUrl })
+      
+      // Verify the save by checking Firestore
+      const currentUsername = username || auth.currentUser?.uid
+      const isAdmin = data?.role === 'admin'
+      const collectionName = isAdmin ? 'admin' : 'users'
+      const ref = doc(db, collectionName, currentUsername || auth.currentUser.uid)
+      const savedDoc = await getDoc(ref)
+      
+      if (savedDoc.exists() && savedDoc.data().avatarUrl === uploadedUrl) {
+        console.log('✅ Avatar URL verified in Firestore')
+      } else {
+        console.warn('⚠️ Avatar URL may not be saved correctly')
+      }
+      
+      // Wait a bit for Firestore to sync, then allow useEffect to update
+      setTimeout(() => {
+        isUploadingAvatar.current = false
+      }, 1500)
       
       alert('✅ Upload avatar thành công!')
     } catch (error) {
+      isUploadingAvatar.current = false
       console.error('Error uploading avatar:', error)
       alert('❌ Lỗi khi upload avatar: ' + (error instanceof Error ? error.message : 'Unknown error'))
     }
@@ -256,6 +488,8 @@ export function PersonalInfo() {
     }
 
     try {
+      isUploadingCover.current = true
+      
       // Show preview immediately
       const reader = new FileReader()
       reader.onloadend = () => {
@@ -267,11 +501,30 @@ export function PersonalInfo() {
       const uploadedUrl = await uploadCover(file, auth.currentUser.uid)
       setCoverUrl(uploadedUrl)
       
-      // Update user data
+      // Update user data and wait for it to be saved
       await save({ coverUrl: uploadedUrl })
+      
+      // Verify the save by checking Firestore
+      const currentUsername = username || auth.currentUser?.uid
+      const isAdmin = data?.role === 'admin'
+      const collectionName = isAdmin ? 'admin' : 'users'
+      const ref = doc(db, collectionName, currentUsername || auth.currentUser.uid)
+      const savedDoc = await getDoc(ref)
+      
+      if (savedDoc.exists() && savedDoc.data().coverUrl === uploadedUrl) {
+        console.log('✅ Cover URL verified in Firestore')
+      } else {
+        console.warn('⚠️ Cover URL may not be saved correctly')
+      }
+      
+      // Wait a bit for Firestore to sync, then allow useEffect to update
+      setTimeout(() => {
+        isUploadingCover.current = false
+      }, 1500)
       
       alert('✅ Upload cover thành công!')
     } catch (error) {
+      isUploadingCover.current = false
       console.error('Error uploading cover:', error)
       alert('❌ Lỗi khi upload cover: ' + (error instanceof Error ? error.message : 'Unknown error'))
     }

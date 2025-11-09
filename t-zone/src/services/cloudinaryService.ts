@@ -3,6 +3,8 @@
  * Supports direct upload from frontend to Cloudinary
  */
 
+import { getApiBase } from '../utils/apiConfig'
+
 export interface CloudinaryUploadOptions {
   folder?: string
   resourceType?: 'image' | 'video' | 'auto' | 'raw'
@@ -42,7 +44,7 @@ export async function uploadToCloudinary(
   } = options
 
   // Get API base URL
-  const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+  const API_BASE = getApiBase()
   
   if (!API_BASE) {
     throw new Error('API_BASE not configured. Cannot upload to Cloudinary.')
@@ -81,36 +83,56 @@ export async function uploadToCloudinary(
   }
 
   try {
-    const response = await fetch(`${API_BASE}/api/cloudinary/upload`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`
-      },
-      body: formData
-    })
+    // Add timeout to prevent hanging requests (120 seconds for large image uploads)
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 120000) // 120 seconds = 2 minutes
 
-    if (!response.ok) {
-      const error = await response.json().catch(() => ({ success: false, message: 'Upload failed' }))
-      throw new Error(error.message || `Upload failed: ${response.statusText}`)
+    try {
+      const response = await fetch(`${API_BASE}/api/cloudinary/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`
+        },
+        body: formData,
+        signal: controller.signal
+      })
+
+      clearTimeout(timeoutId)
+
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({ success: false, message: 'Upload failed' }))
+        const errorMessage = error.message || error.error || `Upload failed: ${response.statusText}`
+        console.error('Upload error response:', error)
+        throw new Error(errorMessage)
+      }
+
+      const result = await response.json()
+      
+      if (!result.success) {
+        throw new Error(result.message || 'Upload failed')
+      }
+
+      return {
+        public_id: result.public_id,
+        secure_url: result.secure_url,
+        url: result.url,
+        format: result.format,
+        width: result.width,
+        height: result.height,
+        bytes: result.bytes,
+        duration: result.duration,
+        resource_type: result.resource_type
+      } as CloudinaryUploadResult
+    } catch (fetchError: any) {
+      clearTimeout(timeoutId)
+      
+      if (fetchError.name === 'AbortError') {
+        throw new Error('Upload timeout: Quá trình upload mất quá nhiều thời gian. Vui lòng thử lại với file nhỏ hơn.')
+      } else if (fetchError.message?.includes('timeout') || fetchError.message?.includes('TIMED_OUT')) {
+        throw new Error('Upload timeout: Kết nối mất quá nhiều thời gian. Vui lòng kiểm tra kết nối mạng và thử lại.')
+      }
+      throw fetchError
     }
-
-    const result = await response.json()
-    
-    if (!result.success) {
-      throw new Error(result.message || 'Upload failed')
-    }
-
-    return {
-      public_id: result.public_id,
-      secure_url: result.secure_url,
-      url: result.url,
-      format: result.format,
-      width: result.width,
-      height: result.height,
-      bytes: result.bytes,
-      duration: result.duration,
-      resource_type: result.resource_type
-    } as CloudinaryUploadResult
   } catch (error) {
     console.error('Cloudinary upload error:', error)
     throw error
@@ -225,7 +247,7 @@ export async function uploadMedia(
  * Note: This requires backend API call for security (needs api_secret)
  */
 export async function deleteFromCloudinary(publicId: string): Promise<void> {
-  const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+  const API_BASE = getApiBase()
   
   if (!API_BASE) {
     throw new Error('API_BASE not configured. Cannot delete from Cloudinary.')

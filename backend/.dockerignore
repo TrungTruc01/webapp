@@ -1,0 +1,39 @@
+# Environment files - should use Docker environment variables instead
+.env
+.env.local
+.env.*.local
+
+# Dependencies
+node_modules
+npm-debug.log
+
+# Build outputs
+dist
+*.log
+
+# Git
+.git
+.gitignore
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Test files
+*.test.ts
+*.spec.ts
+coverage
+
+# Documentation
+*.md
+!README.md
+
+# Scripts (optional - uncomment if you don't need them in container)
+# scripts
+

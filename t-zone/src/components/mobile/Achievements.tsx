@@ -1,21 +1,13 @@
-import { Box, Button, Chip, Container, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, Paper, Stack, Tooltip, Typography } from '@mui/material'
+import { Box, Button, Chip, Container, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, Paper, Stack, Tooltip, Typography, List, ListItem, ListItemIcon, ListItemText } from '@mui/material'
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
 import FilterListIcon from '@mui/icons-material/FilterList'
+import CheckCircleIcon from '@mui/icons-material/CheckCircle'
+import LightbulbIcon from '@mui/icons-material/Lightbulb'
 import { useNavigate } from 'react-router-dom'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { collection, doc, onSnapshot, query, where, getDocs } from 'firebase/firestore'
 import { getFirebase } from '../../lib/firebase'
-
-type AchievementKey =
-  | '7days'
-  | '30days'
-  | '50sessions'
-  | '3000kcal'
-  | '5000kcal'
-  | '100km'
-  | '200km'
-  | '10challenges'
-  | '5community'
+import { achievementService, ACHIEVEMENT_GUIDES, type AchievementKey } from '../../services/achievementService'
 
 type AchievementProgress = { current: number; goal: number; completed: boolean }
 
@@ -52,6 +44,8 @@ export function Achievements() {
   const [templates, setTemplates] = useState<Array<{ docId: string; title?: string; icon?: string }>>([])
   const [filter, setFilter] = useState<'all' | UiCard['group']>('all')
   const [unlockedPopup, setUnlockedPopup] = useState<UiCard | null>(null)
+  const [showGuide, setShowGuide] = useState(false)
+  const [selectedGuide, setSelectedGuide] = useState<AchievementKey | null>(null)
   const prevCompletedRef = useRef<Set<string>>(new Set())
 
   // Scroll to top
@@ -93,6 +87,35 @@ export function Achievements() {
       })
       return () => { try { stop() } catch {} ; try { stopTemplates() } catch {} }
     }
+
+    // Auto-update achievements from user data
+    const updateAchievements = async () => {
+      try {
+        await achievementService.updateUserAchievements(uid)
+      } catch (error) {
+        console.error('Error updating achievements:', error)
+      }
+    }
+
+    // Update achievements when component mounts and periodically
+    updateAchievements()
+    const updateInterval = setInterval(updateAchievements, 60000) // Update every minute
+
+    // Listen to activity changes to update achievements in real-time
+    const activityLogsRef = collection(db, 'activity_logs')
+    const runningSessionsRef = collection(db, 'running_sessions')
+    const meditationSessionsRef = collection(db, 'meditation_sessions')
+    const workoutSessionsRef = collection(db, 'workout_sessions')
+
+    const activityQuery = query(activityLogsRef, where('userId', '==', uid))
+    const runningQuery = query(runningSessionsRef, where('userId', '==', uid))
+    const meditationQuery = query(meditationSessionsRef, where('userId', '==', uid))
+    const workoutQuery = query(workoutSessionsRef, where('userId', '==', uid))
+
+    const stopActivity = onSnapshot(activityQuery, () => updateAchievements(), (err) => console.error('Activity logs listener error:', err))
+    const stopRunning = onSnapshot(runningQuery, () => updateAchievements(), (err) => console.error('Running sessions listener error:', err))
+    const stopMeditation = onSnapshot(meditationQuery, () => updateAchievements(), (err) => console.error('Meditation sessions listener error:', err))
+    const stopWorkout = onSnapshot(workoutQuery, () => updateAchievements(), (err) => console.error('Workout sessions listener error:', err))
 
     const primaryRef = doc(db, 'user_achievements', uid)
     let fallbackStop: undefined | (() => void)
@@ -175,9 +198,14 @@ export function Achievements() {
     })
 
     return () => {
+      clearInterval(updateInterval)
       try { primaryStop() } catch {}
       try { fallbackStop && fallbackStop() } catch {}
       try { stopTemplates() } catch {}
+      try { stopActivity() } catch {}
+      try { stopRunning() } catch {}
+      try { stopMeditation() } catch {}
+      try { stopWorkout() } catch {}
     }
   }, [auth, db])
 
@@ -268,13 +296,25 @@ export function Achievements() {
 
       {/* Groups */}
       <Section title="Liên tục & Kiên trì">
-        <CardsGrid items={filtered.filter(c => c.group === 'consistency' || filter !== 'all')} filter={filter} />
+        <CardsGrid 
+          items={filtered.filter(c => c.group === 'consistency' || filter !== 'all')} 
+          filter={filter}
+          onSelectGuide={(id) => { setSelectedGuide(id); setShowGuide(true) }}
+        />
       </Section>
       <Section title="Năng lượng & Vận động">
-        <CardsGrid items={filtered.filter(c => c.group === 'energy' || filter !== 'all')} filter={filter} />
+        <CardsGrid 
+          items={filtered.filter(c => c.group === 'energy' || filter !== 'all')} 
+          filter={filter}
+          onSelectGuide={(id) => { setSelectedGuide(id); setShowGuide(true) }}
+        />
       </Section>
       <Section title="Thử thách & Kết quả">
-        <CardsGrid items={filtered.filter(c => c.group === 'challenge' || filter !== 'all')} filter={filter} />
+        <CardsGrid 
+          items={filtered.filter(c => c.group === 'challenge' || filter !== 'all')} 
+          filter={filter}
+          onSelectGuide={(id) => { setSelectedGuide(id); setShowGuide(true) }}
+        />
       </Section>
 
       {/* Unlocked popup */}
@@ -288,6 +328,82 @@ export function Achievements() {
             </DialogContent>
             <DialogActions>
               <Button onClick={() => setUnlockedPopup(null)} variant="contained" sx={{ bgcolor: '#00e676', color: '#000', fontWeight: 800, '&:hover': { bgcolor: '#00ffa0' } }}>OK</Button>
+            </DialogActions>
+          </Fragment>
+        )}
+      </Dialog>
+
+      {/* Guide Detail Dialog */}
+      <Dialog 
+        open={showGuide && selectedGuide !== null} 
+        onClose={() => { setShowGuide(false); setSelectedGuide(null) }}
+        maxWidth="md"
+        fullWidth
+        PaperProps={{ sx: { borderRadius: 2, bgcolor: '#0b0b0b', border: '1px solid rgba(0,255,200,0.2)' } }}
+      >
+        {selectedGuide && (
+          <Fragment>
+            <DialogTitle sx={{ color: '#00ffc8', display: 'flex', alignItems: 'center', gap: 1 }}>
+              <span style={{ fontSize: '2rem' }}>
+                {DEFAULT_CARDS_META.find(c => c.id === selectedGuide)?.icon || 
+                 cards.find(c => c.id === selectedGuide)?.icon || 
+                 '🏆'}
+              </span>
+              <Box>
+                <Typography variant="h6">{ACHIEVEMENT_GUIDES[selectedGuide].title}</Typography>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)' }}>
+                  {ACHIEVEMENT_GUIDES[selectedGuide].description}
+                </Typography>
+              </Box>
+            </DialogTitle>
+            <DialogContent>
+              <Box sx={{ mb: 3 }}>
+                <Typography variant="subtitle2" sx={{ color: '#00e676', mb: 1.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <CheckCircleIcon fontSize="small" />
+                  Cách hoàn thành:
+                </Typography>
+                <List dense>
+                  {ACHIEVEMENT_GUIDES[selectedGuide].howToComplete.map((step, idx) => (
+                    <ListItem key={idx} sx={{ py: 0.5 }}>
+                      <ListItemIcon sx={{ minWidth: 32 }}>
+                        <Typography sx={{ color: '#00ffc8', fontWeight: 700 }}>{idx + 1}.</Typography>
+                      </ListItemIcon>
+                      <ListItemText 
+                        primary={step}
+                        primaryTypographyProps={{ sx: { color: 'rgba(255,255,255,0.9)', fontSize: '0.9rem' } }}
+                      />
+                    </ListItem>
+                  ))}
+                </List>
+              </Box>
+              <Box>
+                <Typography variant="subtitle2" sx={{ color: '#00e676', mb: 1.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 1 }}>
+                  <LightbulbIcon fontSize="small" />
+                  Mẹo hữu ích:
+                </Typography>
+                <List dense>
+                  {ACHIEVEMENT_GUIDES[selectedGuide].tips.map((tip, idx) => (
+                    <ListItem key={idx} sx={{ py: 0.5 }}>
+                      <ListItemIcon sx={{ minWidth: 32 }}>
+                        <Typography sx={{ color: '#00ffc8' }}>💡</Typography>
+                      </ListItemIcon>
+                      <ListItemText 
+                        primary={tip}
+                        primaryTypographyProps={{ sx: { color: 'rgba(255,255,255,0.8)', fontSize: '0.9rem', fontStyle: 'italic' } }}
+                      />
+                    </ListItem>
+                  ))}
+                </List>
+              </Box>
+            </DialogContent>
+            <DialogActions>
+              <Button 
+                onClick={() => { setShowGuide(false); setSelectedGuide(null) }} 
+                variant="contained" 
+                sx={{ bgcolor: '#00e676', color: '#000', fontWeight: 800, '&:hover': { bgcolor: '#00ffa0' } }}
+              >
+                Đã hiểu
+              </Button>
             </DialogActions>
           </Fragment>
         )}
@@ -307,24 +423,25 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-function CardsGrid({ items, filter }: { items: UiCard[]; filter: 'all' | UiCard['group'] }) {
+function CardsGrid({ items, filter, onSelectGuide }: { items: UiCard[]; filter: 'all' | UiCard['group']; onSelectGuide: (id: AchievementKey) => void }) {
   if (filter !== 'all') {
     // Only render items already filtered by caller
   }
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' }, gap: 1.25 }}>
       {items.map((c) => (
-        <AchievementCard key={c.id} card={c} />
+        <AchievementCard key={c.id} card={c} onSelectGuide={onSelectGuide} />
       ))}
     </Box>
   )
 }
 
-function AchievementCard({ card }: { card: UiCard }) {
+function AchievementCard({ card, onSelectGuide }: { card: UiCard; onSelectGuide: (id: AchievementKey) => void }) {
   const percent = Math.max(0, Math.min(100, Math.round((card.progress.current / (card.progress.goal || 1)) * 100)))
   const achieved = card.progress.completed
   return (
     <Box
+      onClick={() => onSelectGuide(card.id)}
       sx={{
         p: 1.25,
         borderRadius: 1.5,
@@ -335,6 +452,7 @@ function AchievementCard({ card }: { card: UiCard }) {
         boxShadow: achieved ? '0 0 20px rgba(0,230,118,0.2)' : 'none',
         transform: 'translateZ(0)',
         transition: 'transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease',
+        cursor: 'pointer',
         '&:hover': { transform: 'scale(1.04)', boxShadow: '0 10px 30px rgba(0,255,200,0.12)' }
       }}
     >

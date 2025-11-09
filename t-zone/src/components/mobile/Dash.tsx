@@ -12,31 +12,42 @@ import { useState, useEffect } from 'react'
 import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useUserData } from '../../services/userData'
+import { personalGoalsService } from '../../services/personalGoalsService'
+import { countCompletedSessions, Plan } from '../../services/planProgressService'
 
 const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.08)']
 
-function ProgressRing({ percent }: { percent: number }) {
+function ProgressRing({ percent, message }: { percent: number; message?: string }) {
     const data = [{ value: percent }, { value: 100 - percent }]
+    const getMessage = () => {
+        if (message) return message
+        if (percent === 0) return 'Bắt đầu hành trình của bạn hôm nay! 🚀'
+        if (percent < 30) return 'Bạn đang trên đúng hướng! 💪'
+        if (percent < 60) return 'Tiếp tục phát huy! 🔥'
+        if (percent < 90) return 'Bạn đang hoàn thành tốt! ⭐'
+        if (percent < 100) return 'Sắp hoàn thành rồi! 🎯'
+        return 'Xuất sắc! Bạn đã hoàn thành mục tiêu! 🏆'
+    }
     return (
         <div className="tz-card-neon p-5">
             <div className="flex items-center gap-5">
                 <div className="relative tz-progress-ring">
-                    <PieChart width={90} height={90}>
-                        <Pie data={data} dataKey="value" startAngle={90} endAngle={-270} innerRadius={28} outerRadius={42} stroke="none">
+                    <PieChart width={110} height={110}>
+                        <Pie data={data} dataKey="value" startAngle={90} endAngle={-270} innerRadius={34} outerRadius={50} stroke="none">
                             {data.map((_, i) => (
                                 <Cell key={i} fill={RING_COLORS[i]} />
                             ))}
                         </Pie>
                     </PieChart>
                     <div className="absolute inset-0 flex flex-col items-center justify-center">
-                        <div className="text-3xl font-black text-transparent bg-clip-text bg-gradient-to-br from-emerald-400 to-teal-400">
+                        <div className="text-2xl font-black text-transparent bg-clip-text bg-gradient-to-br from-emerald-400 to-teal-400">
                             {percent}%
                         </div>
                     </div>
                 </div>
                 <div className="flex-1">
                     <div className="text-lg font-bold text-white mb-1">Mục tiêu hôm nay</div>
-                    <div className="text-sm text-white/70">Bạn đang hoàn thành tốt! 💪</div>
+                    <div className="text-sm text-white/70">{getMessage()}</div>
                     <div className="mt-2 flex items-center gap-2">
                         <div className="h-2 flex-1 bg-white/10 rounded-full overflow-hidden">
                             <div 
@@ -151,6 +162,8 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     const { uid } = useUserData()
     const [userStats, setUserStats] = useState<any>(null)
     const [todaySessions, setTodaySessions] = useState<any[]>([])
+    const [todayGoalPercent, setTodayGoalPercent] = useState<number>(0)
+    const [goalMessage, setGoalMessage] = useState<string>('')
 
     // Fetch user stats and today's activities
     useEffect(() => {
@@ -167,6 +180,8 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                 // Fetch today's running sessions (completed)
                 const today = new Date()
                 today.setHours(0, 0, 0, 0)
+                const todayEnd = new Date()
+                todayEnd.setHours(23, 59, 59, 999)
                 
                 const sessionsQuery = query(
                     collection(db, 'running_sessions'),
@@ -182,6 +197,109 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                     return date >= today
                 })
                 setTodaySessions(sessions)
+                
+                // Tính toán mục tiêu hôm nay từ cả Plans và Personal Goals
+                
+                // 1. Tính tiến độ từ Plans (kế hoạch)
+                const plansQuery = query(
+                    collection(db, 'user_plans'),
+                    where('userId', '==', uid)
+                )
+                const plansSnapshot = await getDocs(plansQuery)
+                const activePlans: Plan[] = []
+                
+                plansSnapshot.docs.forEach(docSnapshot => {
+                    const planData = { id: docSnapshot.id, ...docSnapshot.data() } as Plan
+                    const startDate = typeof planData.startDate === 'string' 
+                        ? new Date(planData.startDate) 
+                        : planData.startDate
+                    const endDate = planData.endDate 
+                        ? (typeof planData.endDate === 'string' ? new Date(planData.endDate) : planData.endDate)
+                        : undefined
+                    
+                    // Kiểm tra xem plan có hoạt động trong ngày hôm nay không
+                    if (startDate <= todayEnd && (!endDate || endDate >= today)) {
+                        activePlans.push(planData)
+                    }
+                })
+                
+                let plansTodayProgress = 0
+                if (activePlans.length > 0) {
+                    // Tính tiến độ cho từng plan trong ngày hôm nay
+                    const plansProgress = await Promise.all(
+                        activePlans.map(async (plan) => {
+                            // Tính số buổi cần hoàn thành trong ngày hôm nay
+                            // Nếu frequency = daily, thì cần 1 buổi/ngày
+                            // Nếu frequency = weekly, thì chia đều cho số ngày trong tuần
+                            let todayTargetSessions = 0
+                            if (plan.frequency === 'daily') {
+                                todayTargetSessions = 1
+                            } else if (plan.frequency === 'weekly') {
+                                // Chia đều cho số ngày trong tuần
+                                todayTargetSessions = plan.daysPerWeek ? (1 / 7) * plan.daysPerWeek : 0
+                            } else if (plan.frequency === 'monthly') {
+                                // Chia đều cho số ngày trong tháng
+                                const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()
+                                todayTargetSessions = 1 / daysInMonth
+                            }
+                            
+                            // Đếm số buổi đã hoàn thành trong ngày hôm nay
+                            const completedToday = await countCompletedSessions(
+                                plan.userId,
+                                plan.category,
+                                today,
+                                todayEnd
+                            )
+                            
+                            // Tính progress cho ngày hôm nay
+                            if (todayTargetSessions > 0) {
+                                const progress = Math.min(100, Math.round((completedToday / todayTargetSessions) * 100))
+                                return progress
+                            }
+                            return 0
+                        })
+                    )
+                    
+                    // Tính trung bình progress của tất cả plans
+                    plansTodayProgress = plansProgress.length > 0
+                        ? Math.round(plansProgress.reduce((sum, p) => sum + p, 0) / plansProgress.length)
+                        : 0
+                }
+                
+                // 2. Tính tiến độ từ Personal Goals
+                const goalsTodayProgress = await personalGoalsService.calculateTodayCompletion(uid)
+                
+                // 3. Kết hợp cả hai: Tính trung bình có trọng số
+                // Nếu có cả plans và goals, tính trung bình
+                // Nếu chỉ có một loại, dùng loại đó
+                let combinedProgress = 0
+                if (activePlans.length > 0 && goalsTodayProgress > 0) {
+                    // Có cả plans và goals: tính trung bình
+                    combinedProgress = Math.round((plansTodayProgress + goalsTodayProgress) / 2)
+                } else if (activePlans.length > 0) {
+                    // Chỉ có plans
+                    combinedProgress = plansTodayProgress
+                } else {
+                    // Chỉ có goals hoặc không có gì
+                    combinedProgress = goalsTodayProgress
+                }
+                
+                setTodayGoalPercent(combinedProgress)
+                
+                // Tạo message động dựa trên tiến độ
+                if (combinedProgress === 0) {
+                    setGoalMessage('Bắt đầu hành trình của bạn hôm nay! 🚀')
+                } else if (combinedProgress < 30) {
+                    setGoalMessage('Bạn đang trên đúng hướng! 💪')
+                } else if (combinedProgress < 60) {
+                    setGoalMessage('Tiếp tục phát huy! 🔥')
+                } else if (combinedProgress < 90) {
+                    setGoalMessage('Bạn đang hoàn thành tốt! ⭐')
+                } else if (combinedProgress < 100) {
+                    setGoalMessage('Sắp hoàn thành rồi! 🎯')
+                } else {
+                    setGoalMessage('Xuất sắc! Bạn đã hoàn thành mục tiêu! 🏆')
+                }
             } catch (error) {
                 console.error('Error fetching user data:', error)
             }
@@ -203,7 +321,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
             return sum + (steps || 0)
         }, 0)
     
-    // Weekly progress percentage
+    // Weekly progress percentage (fallback)
     const weeklyPercent = userStats?.weeklyPercentage || 0
 
     const quick = [
@@ -218,7 +336,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
 
     return (
         <div className="space-y-3">
-            <ProgressRing percent={weeklyPercent} />
+            <ProgressRing percent={todayGoalPercent || weeklyPercent} message={goalMessage} />
             <div className="grid grid-cols-2 gap-3">
                 <MiniCard title="Số bước" value={String(Math.max(0, Math.round(todaySteps)))} icon="👣" />
                 <MiniCard title="Quãng đường" value={`${Math.round(parseFloat(todayDistance)).toString()} km`} icon="🏃" />

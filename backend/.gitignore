@@ -1,0 +1,8 @@
+# Ignore everything
+*
+
+# But not these files/folders:
+!.gitignore
+!src/
+src/*
+!src/utils/

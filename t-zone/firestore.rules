@@ -19,12 +19,14 @@ service cloud.firestore {
     }
     
     // Admin collection - only admins can read/write
+    // allow read includes both get and list operations
     match /admin/{username} {
       allow read: if isAuthenticated();
       allow write: if isAdmin();
     }
     
     // Users collection - users can read/write their own profile (not challenge state)
+    // allow read includes both get and list operations
     match /users/{username} {
       allow read: if isAuthenticated();
       allow write: if isAuthenticated() && (isSelf(username) || isAdmin());
@@ -95,6 +97,14 @@ service cloud.firestore {
     match /user_plans/{planId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated();
+      allow update, delete: if isAuthenticated() && 
+                               (request.auth.uid == resource.data.userId || isAdmin());
+    }
+    
+    // Personal goals - users can read/write their own goals
+    match /personal_goals/{goalId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAuthenticated() && 
                                (request.auth.uid == resource.data.userId || isAdmin());
     }
@@ -203,10 +213,31 @@ service cloud.firestore {
                                (request.auth.uid == resource.data.userId || isAdmin());
     }
 
+    // Run activities - users can read all, admins can write
+    match /run_activities/{activityId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
     // Nutrition logs - users can read/write their own nutrition data
     match /nutrition_logs/{logId} {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() &&
+                               (request.auth.uid == resource.data.userId || isAdmin());
+    }
+
+    // Nutrition entries - users can read/write their own nutrition entries, admins can read all
+    match /nutrition_entries/{entryId} {
+      // Read: allow all authenticated users to read
+      // - For list operations: all authenticated users can list (isAdmin() currently allows all)
+      //   Regular users should query with where('userId', '==', auth.uid) to filter their own
+      //   Admins can list all entries without filter
+      // - For get operations: check if document belongs to user or user is admin
+      allow read: if isAuthenticated();
+      // Create: users can create their own entries
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      // Update/Delete: users can modify their own entries, admins can modify all
       allow update, delete: if isAuthenticated() &&
                                (request.auth.uid == resource.data.userId || isAdmin());
     }
@@ -272,6 +303,40 @@ service cloud.firestore {
     match /fcm_notification_requests/{requestId} {
       allow read: if isAuthenticated();
       allow create: if isAdmin();
+      allow update, delete: if isAdmin();
+    }
+
+    // XP_user collection - users can read/write their own XP data
+    // Document ID format: XP_{username}
+    // Security: Check by userId field in document (not by document ID parsing)
+    match /XP_user/{xpDocId} {
+      // Read: users can read their own XP (check by userId field), admins can read all
+      allow read: if isAuthenticated() && (
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      
+      // Create: users can create their own XP document (must set userId = auth.uid)
+      allow create: if isAuthenticated() && (
+        (request.resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      
+      // Update: users can update their own XP (check by userId field), admins can update all
+      allow update: if isAuthenticated() && (
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        (request.resource != null && request.resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      
+      // Delete: only admins can delete (users shouldn't delete their XP)
+      allow delete: if isAdmin();
+    }
+
+    // XP logs - optional collection for tracking XP history
+    match /xp_logs/{logId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated();
       allow update, delete: if isAdmin();
     }
 

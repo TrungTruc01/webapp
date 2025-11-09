@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { getApiBase } from '../../utils/apiConfig'
 
 function Card({ title, value, icon }: { title: string; value: string; icon: string }) {
   return (
@@ -33,7 +34,11 @@ export function DashboardHome() {
         const currentUser = localStorage.getItem('currentUser') || 'test_user_data'
         
         // Fetch user data from API
-        const response = await fetch(`http://localhost:5175/api/user-data/${currentUser}`)
+        const API_BASE = getApiBase()
+        if (!API_BASE) {
+          throw new Error('API_BASE not configured')
+        }
+        const response = await fetch(`${API_BASE}/api/user-data/${currentUser}`)
         if (response.ok) {
           const data = await response.json()
           setUserData({

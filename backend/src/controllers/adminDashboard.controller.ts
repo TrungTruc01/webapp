@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { query } from '../config/db';
-import { getAdminFirestore } from '../utils';
+import { getAdminFirestore, slugifyFullname, ensureUniqueUserId } from '../utils';
 import { dualWrite } from '../services/dualStore';
 
 // Thống kê tổng quan
@@ -665,8 +665,10 @@ export const getReportsStats = async (req: Request, res: Response) => {
         const data = doc.data();
         return data.username !== 'admin' && data.role !== 'admin';
       }).length;
-    } catch (firebaseError) {
-      console.log('Firebase not available for users, trying MySQL');
+      console.log('✅ Loaded users from Firebase:', totalUsers);
+    } catch (firebaseError: any) {
+      console.log('⚠️ Firebase không khả dụng cho người dùng, đang thử MySQL');
+      console.log('   Error:', firebaseError?.message || firebaseError);
       // Fallback to MySQL for users
       try {
         const [totalUsersRows] = await query<import('mysql2/promise').RowDataPacket[]>(
@@ -914,10 +916,18 @@ export const createUser = async (req: Request, res: Response) => {
   try {
     const { username, fullName, email, phone, password, gender, birthday, height, weight, goal } = req.body;
     
+    if (!fullName) {
+      return res.status(400).json({ error: 'fullName is required' });
+    }
+    
     // Create in Firebase first (primary for users)
     const adminDb = getAdminFirestore();
-    const userRef = adminDb.collection('users').doc();
-    const userId = userRef.id;
+    
+    // Generate user ID from fullname instead of random
+    const baseUserId = slugifyFullname(fullName);
+    const userId = await ensureUniqueUserId(adminDb, 'users', baseUserId);
+    
+    const userRef = adminDb.collection('users').doc(userId);
     
     await dualWrite({
       id: `user:${userId}`,
@@ -1237,6 +1247,7 @@ export const getUsers = async (req: Request, res: Response) => {
     // Try Firebase first (primary for users)
     try {
       const adminDb = getAdminFirestore();
+      console.log('🔍 Attempting to load users from Firestore...');
       const usersSnapshot = await adminDb.collection('users').get();
       
       users = usersSnapshot.docs.map(doc => {
@@ -1253,8 +1264,22 @@ export const getUsers = async (req: Request, res: Response) => {
           createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString()
         };
       });
-    } catch (firebaseError) {
-      console.log('Firebase not available for users, trying MySQL');
+      console.log('✅ Loaded users from Firebase:', users.length);
+    } catch (firebaseError: any) {
+      console.log('⚠️ Firebase không khả dụng cho người dùng, đang thử MySQL');
+      const errorCode = firebaseError?.code || 'unknown';
+      const errorMessage = firebaseError?.message || String(firebaseError);
+      console.log('   Error code:', errorCode);
+      console.log('   Error message:', errorMessage);
+      
+      if (errorCode === 16 || errorMessage.includes('UNAUTHENTICATED')) {
+        console.error('   ❌ Authentication error detected!');
+        console.error('   💡 This means the service account cannot authenticate with Firestore.');
+        console.error('   💡 Please check:');
+        console.error('      1. Service account has "Cloud Datastore User" role in Google Cloud Console');
+        console.error('      2. Firestore API is enabled for project tzone-0273');
+        console.error('      3. Service account key is valid and not expired');
+      }
       
       // Fallback to MySQL
       try {

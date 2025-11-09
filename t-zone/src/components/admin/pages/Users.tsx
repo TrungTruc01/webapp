@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { getFirebase } from '../../../lib/firebase'
-import { collection, getDocs, doc, deleteDoc, setDoc } from 'firebase/firestore'
+import { collection, getDocs, doc, deleteDoc, setDoc, getDoc } from 'firebase/firestore'
 import { useUserData } from '../../../services/userData'
+import { slugifyFullname, ensureUniqueUserId } from '../../../utils/userIdUtils'
 
 type User = {
   id: string
@@ -46,79 +47,94 @@ export default function Users() {
     try {
       setLoading(true)
       
-      // Try backend API first (MySQL primary for users)
-      try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-        let response: Response | undefined
-        if (API_BASE) {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          response = await fetch(`${API_BASE}/api/admin-dashboard/users`, {
-            mode: 'cors',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-        }
-        if (response && response.ok) {
-          const data = await response.json()
-          if (Array.isArray(data.users) && data.users.length > 0) {
-            setUsers(data.users)
-            setFilteredUsers(data.users)
-            return
-          }
-          console.log('Admin users API empty, using Firestore fallback')
-        }
-      } catch (apiError) {
-        console.log('Backend API not available, falling back to Firebase')
+      // Load users directly from Firebase Firestore
+      console.log('🔥 Loading users from Firestore...')
+      const { db, auth } = getFirebase()
+      const currentUser = auth.currentUser
+      
+      if (!currentUser) {
+        console.error('❌ No authenticated user found')
+        throw new Error('Bạn cần đăng nhập để xem danh sách người dùng')
       }
       
-      // Fallback to Firebase
-      const { db } = getFirebase()
-      const usersSnap = await getDocs(collection(db, 'users'))
-      const adminsSnap = await getDocs(collection(db, 'admin'))
+      console.log('👤 Current user:', { uid: currentUser.uid, email: currentUser.email })
       
-      const allUsers: User[] = []
-      
-      usersSnap.docs.forEach(doc => {
-        const data = doc.data() as any
-        const createdAtRaw = data.createdAt
-        const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
-        allUsers.push({
-          id: doc.id,
-          collection: 'users',
-          username: data.username || doc.id,
-          fullName: data.fullName || '',
-          email: data.email || '',
-          phone: data.phone,
-          gender: data.gender,
-          role: data.role || 'user',
-          acceptedTerms: data.acceptedTerms,
-          createdAt
+      try {
+        const usersSnap = await getDocs(collection(db, 'users'))
+        console.log('✅ Loaded users collection:', usersSnap.size, 'documents')
+        
+        const adminsSnap = await getDocs(collection(db, 'admin'))
+        console.log('✅ Loaded admin collection:', adminsSnap.size, 'documents')
+        
+        const allUsers: User[] = []
+        
+        usersSnap.docs.forEach(doc => {
+          try {
+            const data = doc.data() as any
+            const createdAtRaw = data.createdAt
+            const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
+            allUsers.push({
+              id: doc.id,
+              collection: 'users',
+              username: data.username || doc.id,
+              fullName: data.fullName || '',
+              email: data.email || '',
+              phone: data.phone,
+              gender: data.gender,
+              role: data.role || 'user',
+              acceptedTerms: data.acceptedTerms,
+              createdAt
+            })
+          } catch (docErr) {
+            console.warn('⚠️ Error processing user document:', doc.id, docErr)
+          }
         })
-      })
-      
-      adminsSnap.docs.forEach(doc => {
-        const data = doc.data() as any
-        const createdAtRaw = data.createdAt
-        const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
-        allUsers.push({
-          id: doc.id,
-          collection: 'admin',
-          username: data.username || doc.id,
-          fullName: data.fullName || '',
-          email: data.email || '',
-          phone: data.phone,
-          gender: data.gender,
-          role: 'admin',
-          acceptedTerms: data.acceptedTerms,
-          createdAt
+        
+        adminsSnap.docs.forEach(doc => {
+          try {
+            const data = doc.data() as any
+            const createdAtRaw = data.createdAt
+            const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
+            allUsers.push({
+              id: doc.id,
+              collection: 'admin',
+              username: data.username || doc.id,
+              fullName: data.fullName || '',
+              email: data.email || '',
+              phone: data.phone,
+              gender: data.gender,
+              role: 'admin',
+              acceptedTerms: data.acceptedTerms,
+              createdAt
+            })
+          } catch (docErr) {
+            console.warn('⚠️ Error processing admin document:', doc.id, docErr)
+          }
         })
-      })
-      
-      setUsers(allUsers)
-      setFilteredUsers(allUsers)
-    } catch (error) {
-      console.error('Error loading users:', error)
-      alert('Lỗi khi tải danh sách người dùng')
+        
+        console.log('✅ Total users loaded:', allUsers.length)
+        setUsers(allUsers)
+        setFilteredUsers(allUsers)
+      } catch (firestoreError: any) {
+        console.error('❌ Firestore error:', firestoreError)
+        const errorCode = firestoreError?.code || 'unknown'
+        const errorMessage = firestoreError?.message || 'Lỗi không xác định'
+        
+        if (errorCode === 'permission-denied') {
+          throw new Error('Không có quyền truy cập. Vui lòng kiểm tra Firestore rules hoặc đăng nhập lại.')
+        } else if (errorCode === 'unavailable') {
+          throw new Error('Firestore không khả dụng. Vui lòng kiểm tra kết nối mạng.')
+        } else {
+          throw new Error(`Lỗi khi tải dữ liệu: ${errorMessage}`)
+        }
+      }
+    } catch (error: any) {
+      console.error('❌ Error loading users:', error)
+      const errorMessage = error?.message || 'Lỗi khi tải danh sách người dùng'
+      alert(`Lỗi: ${errorMessage}`)
+      // Set empty array on error so UI doesn't show loading forever
+      setUsers([])
+      setFilteredUsers([])
     } finally {
       setLoading(false)
     }
@@ -144,27 +160,71 @@ export default function Users() {
 
   async function handleSave() {
     try {
-      const { db } = getFirebase()
+      const { db, auth } = getFirebase()
+      
+      if (!auth.currentUser) {
+        alert('Bạn cần đăng nhập để thực hiện thao tác này')
+        return
+      }
       
       if (!formData.username || !formData.email || !formData.fullName) {
         alert('Vui lòng điền đầy đủ thông tin')
         return
       }
 
+      console.log('💾 Saving user:', formData)
       const targetCollection = (formData.role === 'admin' ? 'admin' : 'users') as 'users' | 'admin'
       let userRef
+      let userId: string
 
       if (editingUser) {
         const originalCollection = editingUser.collection
+        // Generate user ID from fullname
+        const baseUserId = slugifyFullname(formData.fullName)
+        userId = await ensureUniqueUserId(
+          baseUserId,
+          async (id: string) => {
+            const checkRef = doc(db, targetCollection, id)
+            const checkSnap = await getDoc(checkRef)
+            // If checking the same user being edited, don't consider it as existing
+            if (checkSnap.exists() && checkSnap.id === editingUser.id) {
+              return false
+            }
+            return checkSnap.exists()
+          }
+        )
+
         if (originalCollection !== targetCollection) {
           // Move document between collections when role changes
+          console.log(`🔄 Moving user from ${originalCollection} to ${targetCollection}`)
           await deleteDoc(doc(db, originalCollection, editingUser.id))
-          userRef = doc(db, targetCollection, formData.username)
+          userRef = doc(db, targetCollection, userId)
+        } else if (editingUser.id !== userId) {
+          // If user ID changed (fullname changed), move to new document
+          console.log(`🔄 Moving user to new ID: ${editingUser.id} -> ${userId}`)
+          const oldRef = doc(db, originalCollection, editingUser.id)
+          const oldSnap = await getDoc(oldRef)
+          if (oldSnap.exists()) {
+            const oldData = oldSnap.data()
+            await setDoc(doc(db, targetCollection, userId), oldData)
+            await deleteDoc(oldRef)
+          }
+          userRef = doc(db, targetCollection, userId)
         } else {
           userRef = doc(db, originalCollection, editingUser.id)
         }
       } else {
-        userRef = doc(db, targetCollection, formData.username)
+        // Generate user ID from fullname for new user
+        const baseUserId = slugifyFullname(formData.fullName)
+        userId = await ensureUniqueUserId(
+          baseUserId,
+          async (id: string) => {
+            const checkRef = doc(db, targetCollection, id)
+            const checkSnap = await getDoc(checkRef)
+            return checkSnap.exists()
+          }
+        )
+        userRef = doc(db, targetCollection, userId)
       }
 
       const dataToSave: any = {
@@ -183,14 +243,23 @@ export default function Users() {
         dataToSave.createdAt = new Date().toISOString()
       }
 
+      console.log('💾 Saving to:', userRef.path, dataToSave)
       await setDoc(userRef, dataToSave, { merge: true })
+      console.log('✅ User saved successfully')
 
       setShowModal(false)
-      loadUsers()
+      await loadUsers()
       alert(editingUser ? 'Cập nhật thành công!' : 'Thêm người dùng thành công!')
-    } catch (error) {
-      console.error('Error saving user:', error)
-      alert('Lỗi khi lưu người dùng')
+    } catch (error: any) {
+      console.error('❌ Error saving user:', error)
+      const errorCode = error?.code || 'unknown'
+      const errorMessage = error?.message || 'Lỗi không xác định'
+      
+      if (errorCode === 'permission-denied') {
+        alert('Không có quyền lưu. Vui lòng kiểm tra Firestore rules.')
+      } else {
+        alert(`Lỗi khi lưu người dùng: ${errorMessage}`)
+      }
     }
   }
 
@@ -198,15 +267,32 @@ export default function Users() {
     if (!confirm(`Bạn có chắc muốn xóa ${user.fullName}?`)) return
 
     try {
-      const { db } = getFirebase()
-      const userCollection = user.role === 'admin' ? 'admin' : 'users'
-      await deleteDoc(doc(db, userCollection, user.username))
+      const { db, auth } = getFirebase()
       
-      loadUsers()
+      if (!auth.currentUser) {
+        alert('Bạn cần đăng nhập để thực hiện thao tác này')
+        return
+      }
+      
+      const userCollection = user.role === 'admin' ? 'admin' : 'users'
+      const userRef = doc(db, userCollection, user.id || user.username)
+      
+      console.log('🗑️ Deleting user:', userRef.path)
+      await deleteDoc(userRef)
+      console.log('✅ User deleted successfully')
+      
+      await loadUsers()
       alert('Xóa thành công!')
-    } catch (error) {
-      console.error('Error deleting user:', error)
-      alert('Lỗi khi xóa người dùng')
+    } catch (error: any) {
+      console.error('❌ Error deleting user:', error)
+      const errorCode = error?.code || 'unknown'
+      const errorMessage = error?.message || 'Lỗi không xác định'
+      
+      if (errorCode === 'permission-denied') {
+        alert('Không có quyền xóa. Vui lòng kiểm tra Firestore rules.')
+      } else {
+        alert(`Lỗi khi xóa người dùng: ${errorMessage}`)
+      }
     }
   }
 

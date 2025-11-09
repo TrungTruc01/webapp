@@ -119,6 +119,7 @@ export function Ranking() {
   const getLevelColor = (level?: string) => {
     switch (level) {
       case 'Kim cương': return '#B9F2FF'
+      case 'Bạch kim': return '#E8E8E8'
       case 'Vàng': return '#FFD700'
       case 'Bạc': return '#C0C0C0'
       case 'Đồng': return '#CD7F32'

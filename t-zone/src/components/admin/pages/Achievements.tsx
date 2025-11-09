@@ -3,6 +3,7 @@ import { collection, getDocs, updateDoc, deleteDoc, doc, setDoc } from 'firebase
 import { db } from '../../../lib/firebase'
 import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
+import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 
 type Achievement = {
   id: string
@@ -35,27 +36,35 @@ export default function Achievements() {
       setLoading(true)
       
       // Try backend API first (Firebase primary for achievements)
-      try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-        let response: Response | undefined
-        if (API_BASE) {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          response = await fetch(`${API_BASE}/api/admin-dashboard/achievements`, {
-            mode: 'cors',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-        }
-        if (response && response.ok) {
-          const data = await response.json()
-          if (Array.isArray(data.achievements) && data.achievements.length > 0) {
-            setAchievements(data.achievements)
-            return
+      const API_BASE = getApiBase()
+      if (API_BASE && await isBackendAvailable()) {
+          try {
+            const { auth } = getFirebase()
+            const token = await auth.currentUser?.getIdToken()
+            const controller = new AbortController()
+            const timeoutId = setTimeout(() => controller.abort(), 5000) // 5 second timeout
+            
+            const response = await fetch(`${API_BASE}/api/admin-dashboard/achievements`, {
+              signal: controller.signal,
+              mode: 'cors',
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            })
+            clearTimeout(timeoutId)
+            
+            if (response && response.ok) {
+              const data = await response.json()
+              if (Array.isArray(data.achievements) && data.achievements.length > 0) {
+                setAchievements(data.achievements)
+                return
+              }
+              console.log('API returned no achievement array, using Firestore fallback')
+            }
+          } catch (apiError: any) {
+            // Silently fallback to Firestore - backend may have become unavailable
+            if (apiError?.name !== 'AbortError' && apiError?.message && !apiError.message.includes('ERR_CONNECTION_REFUSED') && !apiError.message.includes('Failed to fetch')) {
+              console.log('Backend API error, using Firestore:', apiError)
+            }
           }
-          console.log('API returned no achievement array, using Firestore fallback')
-        }
-      } catch (apiError) {
-        console.log('Backend API not available, falling back to Firebase', apiError)
       }
       
       // Fallback to Firebase

@@ -3,6 +3,7 @@ import { collection, getDocs, updateDoc, deleteDoc, doc, setDoc } from 'firebase
 import { db } from '../../../lib/firebase'
 import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
+import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 
 type Challenge = {
   id: string
@@ -61,43 +62,52 @@ export default function Challenges() {
       setLoading(true)
       
       // Try backend API first (Firebase primary for challenges)
-      try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-        if (API_BASE) {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          const response = await fetch(`${API_BASE}/api/admin-dashboard/challenges`, {
-            mode: 'cors',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-          if (response.ok) {
-            const data = await response.json()
-            const formattedChallenges = (data.challenges || []).map((challenge: any) => ({
-              id: challenge.id || challenge.challengeId || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
-              title: challenge.title || 'Thử thách',
-              description: challenge.description || '',
-              category: (challenge.category || 'running') as Challenge['category'],
-              difficulty: (challenge.difficulty || 'easy') as Challenge['difficulty'],
-              duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
-              rewardPoints: typeof challenge.rewardPoints === 'number' ? challenge.rewardPoints : 100,
-              targetValue: typeof challenge.targetValue === 'number' ? challenge.targetValue : undefined,
-              targetUnit: typeof challenge.targetUnit === 'string' ? challenge.targetUnit : undefined,
-              requirements: Array.isArray(challenge.requirements) ? challenge.requirements : [],
-              isActive: challenge.isActive !== false,
-              startDate: challenge.startDate ? new Date(challenge.startDate) : new Date(),
-              endDate: challenge.endDate ? new Date(challenge.endDate) : new Date(),
-              participants: typeof challenge.participants === 'number' ? challenge.participants : 0,
-              completionRate: typeof challenge.completionRate === 'number' ? challenge.completionRate : 0
-            }))
-            if (formattedChallenges.length > 0) {
-              setChallenges(formattedChallenges)
-              return
+      const API_BASE = getApiBase()
+      if (API_BASE && await isBackendAvailable()) {
+          try {
+            const { auth } = getFirebase()
+            const token = await auth.currentUser?.getIdToken()
+            const controller = new AbortController()
+            const timeoutId = setTimeout(() => controller.abort(), 5000) // 5 second timeout
+            
+            const response = await fetch(`${API_BASE}/api/admin-dashboard/challenges`, {
+              signal: controller.signal,
+              mode: 'cors',
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            })
+            clearTimeout(timeoutId)
+            
+            if (response.ok) {
+              const data = await response.json()
+              const formattedChallenges = (data.challenges || []).map((challenge: any) => ({
+                id: challenge.id || challenge.challengeId || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
+                title: challenge.title || 'Thử thách',
+                description: challenge.description || '',
+                category: (challenge.category || 'running') as Challenge['category'],
+                difficulty: (challenge.difficulty || 'easy') as Challenge['difficulty'],
+                duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
+                rewardPoints: typeof challenge.rewardPoints === 'number' ? challenge.rewardPoints : 100,
+                targetValue: typeof challenge.targetValue === 'number' ? challenge.targetValue : undefined,
+                targetUnit: typeof challenge.targetUnit === 'string' ? challenge.targetUnit : undefined,
+                requirements: Array.isArray(challenge.requirements) ? challenge.requirements : [],
+                isActive: challenge.isActive !== false,
+                startDate: challenge.startDate ? new Date(challenge.startDate) : new Date(),
+                endDate: challenge.endDate ? new Date(challenge.endDate) : new Date(),
+                participants: typeof challenge.participants === 'number' ? challenge.participants : 0,
+                completionRate: typeof challenge.completionRate === 'number' ? challenge.completionRate : 0
+              }))
+              if (formattedChallenges.length > 0) {
+                setChallenges(formattedChallenges)
+                return
+              }
+              console.log('API challenges empty, using Firestore fallback')
             }
-            console.log('API challenges empty, using Firestore fallback')
+          } catch (apiError: any) {
+            // Silently fallback to Firestore - backend may have become unavailable
+            if (apiError?.name !== 'AbortError' && apiError?.message && !apiError.message.includes('ERR_CONNECTION_REFUSED') && !apiError.message.includes('Failed to fetch')) {
+              console.log('Backend API error, using Firestore:', apiError)
+            }
           }
-        }
-      } catch (apiError) {
-        console.log('Backend API unavailable, using Firestore', apiError)
       }
       
       // Fallback to Firebase

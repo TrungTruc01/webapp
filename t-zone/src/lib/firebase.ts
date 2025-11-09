@@ -46,7 +46,12 @@ export function getFirebase() {
       db = getFirestore(app)
     }
     // Reduce noisy SDK logs (e.g., WRITE channel TYPE=terminate 400) in dev
-    try { setLogLevel('error') } catch {}
+    // Set to 'silent' to completely suppress harmless connection termination errors
+    try { 
+      setLogLevel('silent') 
+      // Note: 400 errors on Write/channel?TYPE=terminate are harmless Firestore SDK internal errors
+      // They occur when connections are closed and don't affect functionality
+    } catch {}
     // Analytics only works on web with supported environment (https, not SSR)
     void isSupported().then((ok) => {
       if (ok) analytics = getAnalytics(app)

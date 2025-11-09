@@ -1,17 +1,31 @@
 import dotenv from 'dotenv';
 import { z } from 'zod';
 
+// Load .env file, but environment variables take precedence
+// This is important for Docker where env vars are set via docker-compose
 dotenv.config();
+
+// Debug: Log environment variables (without sensitive data)
+// Always log in Docker/production to help debug connection issues
+console.log('🔍 Environment variables loaded:');
+console.log('  DB_HOST:', process.env.DB_HOST || 'NOT SET (will use default: 127.0.0.1)');
+console.log('  DB_PORT:', process.env.DB_PORT || 'NOT SET (will use default: 3306)');
+console.log('  DB_USER:', process.env.DB_USER || 'NOT SET (will use default: root)');
+console.log('  DB_NAME:', process.env.DB_NAME || 'NOT SET (will use default: tzone_app)');
+console.log('  DATABASE_URL:', process.env.DATABASE_URL ? 'SET' : 'NOT SET');
+console.log('  NODE_ENV:', process.env.NODE_ENV || 'NOT SET');
 
 const envSchema = z.object({
   PORT: z.string().default('5175'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Support both DATABASE_URL (for Render, etc.) and individual DB_* vars
+  DATABASE_URL: z.string().optional(),
   DB_HOST: z.string().default('127.0.0.1'),
   DB_PORT: z.string().default('3306'),
   DB_USER: z.string().default('root'),
   DB_PASSWORD: z.string().default(''),
   DB_NAME: z.string().default('tzone_app'),
-  CORS_ORIGIN: z.string().default('http://localhost:5175'),
+  ALLOWED_ORIGINS: z.string().optional(),
   ADMIN_EMAIL: z.string().optional(),
   ADMIN_PASSWORD: z.string().optional(),
   ADMIN_FULL_NAME: z.string().optional(),
@@ -34,17 +48,38 @@ if (!parsed.success) {
   process.exit(1);
 }
 
+// Parse DATABASE_URL if provided (format: mysql://user:password@host:port/database)
+const parseDatabaseUrl = (url: string | undefined) => {
+  if (!url) return null;
+  try {
+    const dbUrl = new URL(url);
+    return {
+      host: dbUrl.hostname,
+      port: parseInt(dbUrl.port || '3306', 10),
+      user: dbUrl.username,
+      password: dbUrl.password,
+      database: dbUrl.pathname.replace('/', '')
+    };
+  } catch (e) {
+    console.warn('Failed to parse DATABASE_URL, using individual DB_* variables');
+    return null;
+  }
+};
+
+const dbFromUrl = parseDatabaseUrl(parsed.data.DATABASE_URL);
+const dbConfig = dbFromUrl || {
+  host: parsed.data.DB_HOST,
+  port: parseInt(parsed.data.DB_PORT, 10),
+  user: parsed.data.DB_USER,
+  password: parsed.data.DB_PASSWORD,
+  database: parsed.data.DB_NAME
+};
+
 export const env = {
   port: parseInt(parsed.data.PORT, 10),
   nodeEnv: parsed.data.NODE_ENV,
-  db: {
-    host: parsed.data.DB_HOST,
-    port: parseInt(parsed.data.DB_PORT, 10),
-    user: parsed.data.DB_USER,
-    password: parsed.data.DB_PASSWORD,
-    database: parsed.data.DB_NAME
-  },
-  corsOrigin: parsed.data.CORS_ORIGIN,
+  db: dbConfig,
+  allowedOrigins: parsed.data.ALLOWED_ORIGINS,
   adminSeed: {
     email: parsed.data.ADMIN_EMAIL || '',
     password: parsed.data.ADMIN_PASSWORD || 'admin1',

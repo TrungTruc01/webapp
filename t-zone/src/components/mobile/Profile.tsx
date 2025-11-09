@@ -10,8 +10,19 @@ import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useUserProfile, useAuth } from '../../hooks/useFirebase'
 import { useUserData } from '../../services/userData'
-import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot } from 'firebase/firestore'
+import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
+import { calculateTotalSessions, countCompletedSessions, Plan } from '../../services/planProgressService'
+import { personalGoalsService, PersonalGoal } from '../../services/personalGoalsService'
+
+// Hệ thống cấp độ XP (giống PersonalInfo)
+const LEVELS = [
+  { name: 'Đồng', color: '#CD7F32', minXP: 0 },
+  { name: 'Bạc', color: '#C0C0C0', minXP: 1000 },
+  { name: 'Vàng', color: '#FFD700', minXP: 3000 },
+  { name: 'Bạch kim', color: '#E8E8E8', minXP: 5000 },
+  { name: 'Kim cương', color: '#B9F2FF', minXP: 7000 },
+]
 
 export function Profile() {
   const navigate = useNavigate()
@@ -20,10 +31,14 @@ export function Profile() {
   const [plansOpen, setPlansOpen] = useState<boolean>(true)
   const { user } = useAuth()
   const { profile, loading } = useUserProfile()
-  const { data: userData } = useUserData()
+  const { data: userData, username } = useUserData()
   
   // Profile data from API
   const [profileData, setProfileData] = useState<any>(null)
+  
+  // XP và Level state
+  const [_xp, setXp] = useState(0) // XP state for future use
+  const [currentLevel, setCurrentLevel] = useState(LEVELS[0])
 
   // Plans state
   const [plans, setPlans] = useState<any[]>([])
@@ -45,10 +60,76 @@ export function Profile() {
   const [activities, setActivities] = useState<any[]>([])
   const [activitiesOpen, setActivitiesOpen] = useState<boolean>(false)
 
+  // Personal Goals state
+  const [personalGoals, setPersonalGoals] = useState<PersonalGoal[]>([])
+  const [weeklyCompletion, setWeeklyCompletion] = useState<number>(0)
+  const [showGoalModal, setShowGoalModal] = useState(false)
+  const [editingGoal, setEditingGoal] = useState<PersonalGoal | null>(null)
+  const [goalFormData, setGoalFormData] = useState({
+    type: 'weight_loss' as PersonalGoal['type'],
+    title: '',
+    targetValue: 0,
+    targetUnit: 'kg',
+    period: 'week' as 'week' | 'month' | 'custom',
+    startDate: new Date().toISOString().split('T')[0],
+    endDate: ''
+  })
+
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
+
+  // Load XP từ collection XP_user với real-time listener
+  useEffect(() => {
+    if (!username) {
+      setXp(0)
+      setCurrentLevel(LEVELS[0])
+      return
+    }
+
+    // Document ID trong XP_user là XP_{username}
+    const xpDocId = `XP_${username}`
+    const xpRef = doc(db, 'XP_user', xpDocId)
+    
+    // Real-time listener cho XP
+    const unsubscribe = onSnapshot(
+      xpRef,
+      (snapshot) => {
+        if (snapshot.exists()) {
+          const xpData = snapshot.data()
+          const xpValue = typeof xpData?.xp === 'number' ? xpData.xp : 0
+          setXp(xpValue)
+          
+          // Tính toán level từ XP
+          const sorted = [...LEVELS].reverse()
+          const level = sorted.find(l => xpValue >= l.minXP) || LEVELS[0]
+          setCurrentLevel(level)
+        } else {
+          // Document chưa tồn tại, khởi tạo với 0 XP
+          setXp(0)
+          setCurrentLevel(LEVELS[0])
+          // Tự động tạo document với 0 XP nếu chưa có
+          setDoc(xpRef, {
+            xp: 0,
+            userId: user?.uid || '',
+            username: username,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp()
+          }, { merge: true }).catch(err => {
+            console.warn('Failed to create XP_user document:', err)
+          })
+        }
+      },
+      (error) => {
+        console.error('Error listening to XP_user:', error)
+        setXp(0)
+        setCurrentLevel(LEVELS[0])
+      }
+    )
+
+    return () => unsubscribe()
+  }, [username, db, user])
 
   // Fetch profile data from API
   useEffect(() => {
@@ -109,7 +190,7 @@ export function Profile() {
     fetchProfileData()
   }, [])
 
-  // Fetch user plans
+  // Fetch user plans và tính toán số buổi
   useEffect(() => {
     async function fetchPlans() {
       if (!user?.uid) return
@@ -119,16 +200,106 @@ export function Profile() {
           where('userId', '==', user?.uid)
         )
         const snapshot = await getDocs(plansQuery)
-        const plansData = snapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        }))
+        const plansData = await Promise.all(
+          snapshot.docs.map(async (docSnapshot) => {
+            const planData = { id: docSnapshot.id, ...docSnapshot.data() } as Plan
+            
+            // Tính totalSessions nếu chưa có hoặc cần cập nhật
+            const totalSessions = calculateTotalSessions(planData)
+            
+            // Tính completedSessions
+            const startDate = typeof planData.startDate === 'string' 
+              ? new Date(planData.startDate) 
+              : planData.startDate
+            const endDate = planData.endDate 
+              ? (typeof planData.endDate === 'string' ? new Date(planData.endDate) : planData.endDate)
+              : undefined
+            
+            const completedSessions = await countCompletedSessions(
+              planData.userId,
+              planData.category,
+              startDate,
+              endDate
+            )
+            
+            // Tính progress
+            const progress = totalSessions > 0 
+              ? Math.round((completedSessions / totalSessions) * 100)
+              : 0
+            
+            // Cập nhật vào Firestore nếu có thay đổi
+            if (planData.totalSessions !== totalSessions || 
+                planData.completedSessions !== completedSessions ||
+                planData.currentProgress !== progress) {
+              try {
+                await updateDoc(doc(db, 'user_plans', docSnapshot.id), {
+                  totalSessions,
+                  completedSessions,
+                  currentProgress: progress,
+                  updatedAt: new Date()
+                })
+              } catch (updateError) {
+                console.error('Error updating plan progress:', updateError)
+              }
+            }
+            
+            return {
+              ...planData,
+              totalSessions,
+              completedSessions,
+              currentProgress: progress
+            }
+          })
+        )
         setPlans(plansData)
       } catch (error) {
         console.error('Error fetching plans:', error)
       }
     }
     fetchPlans()
+    
+    // Set up real-time listener để cập nhật khi có thay đổi
+    if (user?.uid) {
+      const unsubscribe = onSnapshot(
+        query(collection(db, 'user_plans'), where('userId', '==', user.uid)),
+        async (snapshot) => {
+          const plansData = await Promise.all(
+            snapshot.docs.map(async (docSnapshot) => {
+              const planData = { id: docSnapshot.id, ...docSnapshot.data() } as Plan
+              
+              const totalSessions = calculateTotalSessions(planData)
+              const startDate = typeof planData.startDate === 'string' 
+                ? new Date(planData.startDate) 
+                : planData.startDate
+              const endDate = planData.endDate 
+                ? (typeof planData.endDate === 'string' ? new Date(planData.endDate) : planData.endDate)
+                : undefined
+              
+              const completedSessions = await countCompletedSessions(
+                planData.userId,
+                planData.category,
+                startDate,
+                endDate
+              )
+              
+              const progress = totalSessions > 0 
+                ? Math.round((completedSessions / totalSessions) * 100)
+                : 0
+              
+              return {
+                ...planData,
+                totalSessions,
+                completedSessions,
+                currentProgress: progress
+              }
+            })
+          )
+          setPlans(plansData)
+        }
+      )
+      
+      return () => unsubscribe()
+    }
   }, [user?.uid])
 
   // Fetch activity logs
@@ -202,6 +373,43 @@ export function Profile() {
     })
 
     return () => { try { stopUserDoc() } catch {} ; try { stopTemplates && stopTemplates() } catch {} }
+  }, [user?.uid])
+
+  // Fetch personal goals và tính toán tiến độ
+  useEffect(() => {
+    async function fetchGoals() {
+      if (!user?.uid) return
+      try {
+        const goals = await personalGoalsService.getGoals(user.uid)
+        
+        // Tính toán tiến độ cho từng goal
+        const goalsWithProgress = await Promise.all(
+          goals.map(async (goal) => {
+            const { currentValue, progress } = await personalGoalsService.calculateGoalProgress(goal, user.uid)
+            return {
+              ...goal,
+              currentValue,
+              progress
+            }
+          })
+        )
+        
+        setPersonalGoals(goalsWithProgress)
+        
+        // Tính weekly completion
+        const weeklyPercent = await personalGoalsService.calculateWeeklyCompletion(user.uid)
+        setWeeklyCompletion(weeklyPercent)
+        
+        // Cập nhật profileData
+        setProfileData((prev: any) => ({
+          ...prev,
+          weeklyPercent
+        }))
+      } catch (error) {
+        console.error('Error fetching goals:', error)
+      }
+    }
+    fetchGoals()
   }, [user?.uid])
 
   function inferGoalFromId(id: string): number {
@@ -385,18 +593,18 @@ export function Profile() {
                 
                 {/* Rank and Activity in a balanced row */}
                 <Stack direction="row" alignItems="center" spacing={2} sx={{ flexWrap: 'wrap' }}>
-                  {/* Rank Chip with better styling */}
+                  {/* Rank Chip với màu thay đổi theo level từ XP */}
                   <Chip 
-                    icon={<EmojiEventsIcon sx={{ fontSize: 16 }} />} 
-                    label={profileData?.rank || 'Chưa xếp hạng'} 
+                    icon={<EmojiEventsIcon sx={{ fontSize: 16, color: currentLevel.color }} />} 
+                    label={currentLevel.name} 
                     size="small"
                     sx={{
-                      bgcolor: 'rgba(251, 146, 60, 0.25)',
-                      color: '#fb923c',
+                      bgcolor: `${currentLevel.color}25`,
+                      color: currentLevel.color,
                       fontWeight: 700,
                       fontSize: '12px',
-                      border: '2px solid rgba(251, 146, 60, 0.6)',
-                      boxShadow: '0 4px 12px rgba(251, 146, 60, 0.3)',
+                      border: `2px solid ${currentLevel.color}60`,
+                      boxShadow: `0 4px 12px ${currentLevel.color}40`,
                       backdropFilter: 'blur(8px)'
                     }}
                   />
@@ -411,14 +619,34 @@ export function Profile() {
                       width: 6,
                       height: 6,
                       borderRadius: '50%',
-                      bgcolor: 'rgba(255,255,255,0.6)'
+                      bgcolor: (() => {
+                        // Kiểm tra xem có hoạt động nào trong ngày hôm nay không
+                        const today = new Date()
+                        today.setHours(0, 0, 0, 0)
+                        const hasActivityToday = activities.some(activity => {
+                          const activityDate = new Date(activity.date)
+                          activityDate.setHours(0, 0, 0, 0)
+                          return activityDate.getTime() === today.getTime()
+                        })
+                        return hasActivityToday ? '#10b981' : 'rgba(255,255,255,0.6)'
+                      })()
                     }} />
                     <Typography variant="caption" sx={{ 
                       color: 'rgba(255,255,255,0.8)',
                       fontSize: '11px',
                       fontWeight: 500
                     }}>
-                      {profileData?.lastActivity || 'Chưa có hoạt động'}
+                      {(() => {
+                        // Kiểm tra xem có hoạt động nào trong ngày hôm nay không
+                        const today = new Date()
+                        today.setHours(0, 0, 0, 0)
+                        const hasActivityToday = activities.some(activity => {
+                          const activityDate = new Date(activity.date)
+                          activityDate.setHours(0, 0, 0, 0)
+                          return activityDate.getTime() === today.getTime()
+                        })
+                        return hasActivityToday ? 'Đang hoạt động' : 'Chưa hoạt động'
+                      })()}
                     </Typography>
                   </Box>
                 </Stack>
@@ -1002,7 +1230,7 @@ export function Profile() {
                   </linearGradient>
                 </defs>
                 <Pie 
-                  data={[{ value: profileData?.weeklyPercent || 0 }, { value: 100 - (profileData?.weeklyPercent || 0) }]} 
+                  data={[{ value: weeklyCompletion || 0 }, { value: 100 - (weeklyCompletion || 0) }]} 
                   dataKey="value" 
                   startAngle={90} 
                   endAngle={-270} 
@@ -1032,7 +1260,7 @@ export function Profile() {
                     lineHeight: 1
                   }}
                 >
-                  {profileData?.weeklyPercent || 0}%
+                  {weeklyCompletion || 0}%
                 </Typography>
           </Box>
             </Box>
@@ -1051,69 +1279,85 @@ export function Profile() {
 
           {/* Right: Goals list with icons */}
           <Stack spacing={1.8}>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{
-                fontSize: '20px',
-                filter: 'drop-shadow(0 0 6px rgba(0, 255, 198, 0.4))'
-              }}>
-                💪
-              </Box>
-              <Typography 
-                variant="body2" 
-                sx={{ 
-                  flex: 1,
-                  color: '#EAEAEA',
-                  fontSize: '14px',
-                  fontWeight: 500,
-                  fontFamily: 'Inter, sans-serif',
-                  lineHeight: 1.5
-                }}
-              >
-                Giảm 2kg trong 4 tuần
+            {personalGoals.length === 0 ? (
+              <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '13px', textAlign: 'center', py: 2 }}>
+                Chưa có mục tiêu. Nhấn nút bên dưới để thêm mục tiêu!
               </Typography>
-              </Stack>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{
-                fontSize: '20px',
-                filter: 'drop-shadow(0 0 6px rgba(0, 255, 198, 0.4))'
-              }}>
-                🏃
-              </Box>
-              <Typography 
-                variant="body2" 
-                sx={{ 
-                  flex: 1,
-                  color: '#EAEAEA',
-                  fontSize: '14px',
-                  fontWeight: 500,
-                  fontFamily: 'Inter, sans-serif',
-                  lineHeight: 1.5
-                }}
-              >
-                Duy trì 15km/tuần
-              </Typography>
-              </Stack>
-            <Stack direction="row" spacing={1.5} alignItems="center">
-              <Box sx={{
-                fontSize: '20px',
-                filter: 'drop-shadow(0 0 6px rgba(0, 255, 198, 0.4))'
-              }}>
-                🔥
-              </Box>
-              <Typography 
-                variant="body2" 
-                sx={{ 
-                  flex: 1,
-                  color: '#EAEAEA',
-                  fontSize: '14px',
-                  fontWeight: 500,
-                  fontFamily: 'Inter, sans-serif',
-                  lineHeight: 1.5
-                }}
-              >
-                Đốt 6.000 kcal trong tháng
-              </Typography>
-        </Stack>
+            ) : (
+              personalGoals.slice(0, 3).map((goal) => {
+                const goalIcons: Record<string, string> = {
+                  weight_loss: '💪',
+                  running_distance: '🏃',
+                  calories_burn: '🔥',
+                  workout_sessions: '💪',
+                  meditation_minutes: '🧘'
+                }
+                const icon = goalIcons[goal.type] || '🎯'
+                
+                return (
+                  <Stack 
+                    key={goal.id} 
+                    direction="row" 
+                    spacing={1.5} 
+                    alignItems="center"
+                    sx={{ cursor: 'pointer' }}
+                    onClick={() => {
+                      setEditingGoal(goal)
+                      setGoalFormData({
+                        type: goal.type,
+                        title: goal.title,
+                        targetValue: goal.targetValue,
+                        targetUnit: goal.targetUnit,
+                        period: goal.period,
+                        startDate: typeof goal.startDate === 'string' ? goal.startDate : goal.startDate.toISOString().split('T')[0],
+                        endDate: goal.endDate ? (typeof goal.endDate === 'string' ? goal.endDate : goal.endDate.toISOString().split('T')[0]) : ''
+                      })
+                      setShowGoalModal(true)
+                    }}
+                  >
+                    <Box sx={{
+                      fontSize: '20px',
+                      filter: 'drop-shadow(0 0 6px rgba(0, 255, 198, 0.4))'
+                    }}>
+                      {icon}
+                    </Box>
+                    <Box sx={{ flex: 1 }}>
+                      <Typography 
+                        variant="body2" 
+                        sx={{ 
+                          color: '#EAEAEA',
+                          fontSize: '14px',
+                          fontWeight: 500,
+                          fontFamily: 'Inter, sans-serif',
+                          lineHeight: 1.5,
+                          mb: 0.5
+                        }}
+                      >
+                        {goal.title}
+                      </Typography>
+                      <Box sx={{
+                        width: '100%',
+                        height: 4,
+                        borderRadius: '8px',
+                        bgcolor: 'rgba(255,255,255,0.1)',
+                        overflow: 'hidden'
+                      }}>
+                        <Box sx={{
+                          width: `${goal.progress || 0}%`,
+                          height: '100%',
+                          background: 'linear-gradient(90deg, #00FFC6, #4A90E2)',
+                          borderRadius: '8px',
+                          transition: 'width 0.5s ease'
+                        }} />
+                      </Box>
+                      <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '11px', mt: 0.5 }}>
+                        {goal.currentValue || 0}/{goal.targetValue} {goal.targetUnit}
+                      </Typography>
+                    </Box>
+                  </Stack>
+                )
+              })
+            )}
         </Stack>
           </Box>
 
@@ -1121,6 +1365,19 @@ export function Profile() {
         <Button
           fullWidth
           variant="outlined"
+          onClick={() => {
+            setEditingGoal(null)
+            setGoalFormData({
+              type: 'weight_loss',
+              title: '',
+              targetValue: 0,
+              targetUnit: 'kg',
+              period: 'week',
+              startDate: new Date().toISOString().split('T')[0],
+              endDate: ''
+            })
+            setShowGoalModal(true)
+          }}
           sx={{
             mt: 3,
             borderRadius: '16px',
@@ -1141,7 +1398,7 @@ export function Profile() {
             }
           }}
         >
-          📊 Xem chi tiết mục tiêu
+          {personalGoals.length === 0 ? '➕ Thêm mục tiêu' : '📊 Quản lý mục tiêu'}
         </Button>
       </Paper>
 
@@ -1315,6 +1572,242 @@ export function Profile() {
             }}
           >
             {editingPlan ? 'Cập nhật' : 'Thêm kế hoạch'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Personal Goals Modal */}
+      <Dialog 
+        open={showGoalModal} 
+        onClose={() => setShowGoalModal(false)} 
+        fullWidth 
+        maxWidth="sm"
+        PaperProps={{ sx: { borderRadius: '20px', bgcolor: '#1a1a1a' } }}
+      >
+        <DialogTitle sx={{ fontWeight: 800, fontSize: '20px' }}>
+          {editingGoal ? '✏️ Chỉnh sửa mục tiêu' : '➕ Thêm mục tiêu mới'}
+        </DialogTitle>
+        <DialogContent>
+          <Stack spacing={2.5} sx={{ mt: 2 }}>
+            <FormControl fullWidth>
+              <InputLabel>Loại mục tiêu</InputLabel>
+              <Select
+                value={goalFormData.type}
+                label="Loại mục tiêu"
+                onChange={(e) => {
+                  const type = e.target.value as PersonalGoal['type']
+                  setGoalFormData({
+                    ...goalFormData,
+                    type,
+                    targetUnit: type === 'weight_loss' ? 'kg' : 
+                               type === 'running_distance' ? 'km' : 
+                               type === 'calories_burn' ? 'kcal' : 
+                               type === 'meditation_minutes' ? 'phút' : 'buổi'
+                  })
+                }}
+              >
+                <MenuItem value="weight_loss">💪 Giảm cân</MenuItem>
+                <MenuItem value="running_distance">🏃 Quãng đường chạy</MenuItem>
+                <MenuItem value="calories_burn">🔥 Đốt cháy calories</MenuItem>
+                <MenuItem value="workout_sessions">💪 Số buổi tập</MenuItem>
+                <MenuItem value="meditation_minutes">🧘 Phút thiền</MenuItem>
+              </Select>
+            </FormControl>
+            <TextField
+              fullWidth
+              label="Tên mục tiêu"
+              value={goalFormData.title}
+              onChange={(e) => setGoalFormData({...goalFormData, title: e.target.value})}
+              placeholder="VD: Giảm 2kg trong 4 tuần"
+            />
+            <Stack direction="row" spacing={2}>
+              <TextField
+                type="number"
+                label="Mục tiêu"
+                value={goalFormData.targetValue === 0 ? '' : goalFormData.targetValue}
+                onChange={(e) => {
+                  const value = e.target.value === '' ? 0 : Number(e.target.value)
+                  setGoalFormData({...goalFormData, targetValue: value})
+                }}
+                placeholder={
+                  goalFormData.type === 'weight_loss' ? '2' :
+                  goalFormData.type === 'running_distance' ? '12' :
+                  goalFormData.type === 'calories_burn' ? '6000' :
+                  goalFormData.type === 'workout_sessions' ? '10' :
+                  goalFormData.type === 'meditation_minutes' ? '30' : '0'
+                }
+                sx={{ flex: 1 }}
+                InputProps={{
+                  inputProps: { min: 0 }
+                }}
+              />
+              <TextField
+                label="Đơn vị"
+                value={goalFormData.targetUnit}
+                onChange={(e) => setGoalFormData({...goalFormData, targetUnit: e.target.value})}
+                placeholder={
+                  goalFormData.type === 'weight_loss' ? 'kg' :
+                  goalFormData.type === 'running_distance' ? 'km' :
+                  goalFormData.type === 'calories_burn' ? 'kcal' :
+                  goalFormData.type === 'meditation_minutes' ? 'phút' : 'buổi'
+                }
+                sx={{ flex: 1 }}
+              />
+            </Stack>
+            <FormControl fullWidth>
+              <InputLabel>Thời gian</InputLabel>
+              <Select
+                value={goalFormData.period}
+                label="Thời gian"
+                onChange={(e) => setGoalFormData({...goalFormData, period: e.target.value as 'week' | 'month' | 'custom'})}
+              >
+                <MenuItem value="week">Tuần</MenuItem>
+                <MenuItem value="month">Tháng</MenuItem>
+                <MenuItem value="custom">Tùy chỉnh</MenuItem>
+              </Select>
+            </FormControl>
+            {goalFormData.period === 'custom' && (
+              <Stack direction="row" spacing={2}>
+                <TextField
+                  type="date"
+                  label="Ngày bắt đầu"
+                  value={goalFormData.startDate}
+                  onChange={(e) => setGoalFormData({...goalFormData, startDate: e.target.value})}
+                  InputLabelProps={{ shrink: true }}
+                  sx={{ flex: 1 }}
+                />
+                <TextField
+                  type="date"
+                  label="Ngày kết thúc"
+                  value={goalFormData.endDate}
+                  onChange={(e) => setGoalFormData({...goalFormData, endDate: e.target.value})}
+                  InputLabelProps={{ shrink: true }}
+                  sx={{ flex: 1 }}
+                />
+              </Stack>
+            )}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ p: 2.5 }}>
+          {editingGoal && (
+            <Button 
+              onClick={async () => {
+                if (confirm('Xóa mục tiêu này?')) {
+                  try {
+                    await personalGoalsService.deleteGoal(editingGoal.id!)
+                    setPersonalGoals(personalGoals.filter(g => g.id !== editingGoal.id))
+                    setShowGoalModal(false)
+                  } catch (error) {
+                    console.error('Error deleting goal:', error)
+                    alert('Có lỗi xảy ra khi xóa mục tiêu!')
+                  }
+                }
+              }}
+              sx={{ borderRadius: '12px', px: 3, color: '#ef4444' }}
+            >
+              Xóa
+            </Button>
+          )}
+          <Button 
+            onClick={() => setShowGoalModal(false)}
+            sx={{ borderRadius: '12px', px: 3 }}
+          >
+            Hủy
+          </Button>
+          <Button 
+            variant="contained"
+            onClick={async () => {
+              if (!goalFormData.title.trim()) {
+                alert('Vui lòng nhập tên mục tiêu!')
+                return
+              }
+              if (goalFormData.targetValue <= 0) {
+                alert('Vui lòng nhập giá trị mục tiêu hợp lệ!')
+                return
+              }
+              try {
+                // Tự động tính startDate và endDate cho week/month
+                let startDate = goalFormData.startDate
+                let endDate = goalFormData.endDate || undefined
+                
+                if (goalFormData.period === 'week' && !editingGoal) {
+                  const now = new Date()
+                  const dayOfWeek = now.getDay()
+                  const diff = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
+                  const weekStart = new Date(now)
+                  weekStart.setDate(now.getDate() + diff)
+                  weekStart.setHours(0, 0, 0, 0)
+                  const weekEnd = new Date(weekStart)
+                  weekEnd.setDate(weekStart.getDate() + 6)
+                  startDate = weekStart.toISOString().split('T')[0]
+                  endDate = weekEnd.toISOString().split('T')[0]
+                } else if (goalFormData.period === 'month' && !editingGoal) {
+                  const now = new Date()
+                  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+                  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0)
+                  startDate = monthStart.toISOString().split('T')[0]
+                  endDate = monthEnd.toISOString().split('T')[0]
+                }
+                
+                const goalData: PersonalGoal = {
+                  ...(editingGoal || {}),
+                  userId: user?.uid || '',
+                  type: goalFormData.type,
+                  title: goalFormData.title,
+                  targetValue: goalFormData.targetValue,
+                  targetUnit: goalFormData.targetUnit,
+                  period: goalFormData.period,
+                  startDate: startDate,
+                  endDate: endDate,
+                  currentValue: editingGoal?.currentValue || 0,
+                  progress: editingGoal?.progress || 0
+                }
+                
+                const goalId = await personalGoalsService.saveGoal(goalData)
+                
+                // Tính lại tiến độ
+                const { currentValue, progress } = await personalGoalsService.calculateGoalProgress(
+                  { ...goalData, id: goalId },
+                  user?.uid || ''
+                )
+                
+                const updatedGoal = { ...goalData, id: goalId, currentValue, progress }
+                
+                if (editingGoal) {
+                  setPersonalGoals(personalGoals.map(g => g.id === editingGoal.id ? updatedGoal : g))
+                } else {
+                  setPersonalGoals([...personalGoals, updatedGoal])
+                }
+                
+                // Tính lại weekly completion
+                const weeklyPercent = await personalGoalsService.calculateWeeklyCompletion(user?.uid || '')
+                setWeeklyCompletion(weeklyPercent)
+                
+                setShowGoalModal(false)
+                setGoalFormData({
+                  type: 'weight_loss',
+                  title: '',
+                  targetValue: 0,
+                  targetUnit: 'kg',
+                  period: 'week',
+                  startDate: new Date().toISOString().split('T')[0],
+                  endDate: ''
+                })
+              } catch (error) {
+                console.error('Error saving goal:', error)
+                alert('Có lỗi xảy ra khi lưu mục tiêu!')
+              }
+            }}
+            sx={{
+              borderRadius: '12px',
+              px: 3,
+              background: 'linear-gradient(135deg, #00FFC6, #4A90E2)',
+              '&:hover': {
+                background: 'linear-gradient(135deg, #00E0C7, #3A80D2)'
+              }
+            }}
+          >
+            {editingGoal ? 'Cập nhật' : 'Thêm mục tiêu'}
           </Button>
         </DialogActions>
       </Dialog>

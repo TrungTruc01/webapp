@@ -38,12 +38,15 @@ import { useState, useEffect } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useWorkoutSessions, useAuth, useExercises, useActivityLogs, useUserChallenges, useChallenges, useUserWorkouts } from '../../hooks/useFirebase'
 import firebaseService from '../../services/firebaseService'
+import { useUserData } from '../../services/userData'
+import { updateAllUserPlansProgress } from '../../services/planProgressService'
  
 
 // Using data from Firebase via useExercises()
 
 export function Workout() {
   const { user, isAuthenticated } = useAuth()
+  const { username } = useUserData() // Lấy username để lưu XP đúng document
   const { addSession } = useWorkoutSessions()
   const { addActivityLog } = useActivityLogs(50)
   
@@ -1994,6 +1997,28 @@ export function Workout() {
                   }
                 } catch (err) {
                   console.error('Error updating challenge progress & history', err)
+                }
+                // Cập nhật XP khi hoàn thành bài tập
+                // Sử dụng username từ useUserData để đảm bảo XP được lưu đúng document
+                if (user?.uid) {
+                  try {
+                    const { xpService } = await import('../../services/xpService')
+                    // Ưu tiên username (document ID), fallback về uid
+                    const userId = username || user.uid
+                    const sw: any = selectedWorkout as any
+                    const difficulty = sw?.difficulty || undefined
+                    const result = await xpService.handleWorkoutCompletion(userId, difficulty)
+                    console.log(`✅ Đã cộng ${result.xpEarned} XP cho bài tập (Tổng: ${result.totalXP} XP, User: ${userId})`)
+                  } catch (xpError) {
+                    console.error('Error updating XP for workout:', xpError)
+                  }
+                  
+                  // Cập nhật tiến độ kế hoạch liên quan đến tập luyện
+                  try {
+                    await updateAllUserPlansProgress(user.uid)
+                  } catch (planError) {
+                    console.error('Error updating plan progress:', planError)
+                  }
                 }
                 setShowSummary(false)
               } catch (e) {

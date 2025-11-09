@@ -16,7 +16,11 @@ export default function Reports() {
     totalCalories: 0,
     totalMeditations: 0
   })
-  const [chartData, setChartData] = useState({
+  const [chartData, setChartData] = useState<{
+    weeklyActivity: Array<{ name: string; value: number }>
+    dailyCalories: Array<{ name: string; value: number }>
+    detailedStats: Array<any>
+  }>({
     weeklyActivity: [],
     dailyCalories: [],
     detailedStats: []
@@ -29,74 +33,174 @@ export default function Reports() {
     try {
       setLoading(true)
       
-      // Try backend API first
-      try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
-        let response: Response | undefined
-        if (API_BASE) {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          response = await fetch(`${API_BASE}/api/admin-dashboard/reports-stats`, {
-            mode: 'cors',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-        }
-        if (response && response.ok) {
-          const data = await response.json()
-          setStats({
-            totalUsers: data.totalUsers || 0,
-            totalActivities: data.totalActivities || 0,
-            totalCalories: data.totalCalories || 0,
-            totalMeditations: data.totalMeditations || 0
-          })
-          setChartData({
-            weeklyActivity: data.weeklyActivity || [],
-            dailyCalories: data.dailyCalories || [],
-            detailedStats: data.detailedStats || []
-          })
-          return
-        }
-      } catch (apiError) {
-        console.log('Backend API not available, falling back to Firebase')
+      // Load stats directly from Firebase Firestore
+      console.log('🔥 Loading stats from Firestore...')
+      const { auth } = getFirebase()
+      if (!auth.currentUser || auth.currentUser.isAnonymous) {
+        console.warn('⚠️ No authenticated user, setting empty stats')
+        setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
+        setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
+        return
       }
       
-      // Fallback to Firebase if backend fails
+      console.log('👤 Current user:', { uid: auth.currentUser.uid, email: auth.currentUser.email })
+      
+      // Load users (including admin)
+      const usersSnap = await getDocs(collection(db, 'users'))
+      console.log('✅ Loaded users:', usersSnap.size)
+      
+      const adminsSnap = await getDocs(collection(db, 'admin'))
+      console.log('✅ Loaded admins:', adminsSnap.size)
+      
+      // Try to load activities from multiple possible collections
+      let activitiesSnap: any = { docs: [], size: 0 }
+      let activityLogsSnap: any = { docs: [], size: 0 }
+      
       try {
-        const { auth } = getFirebase()
-        if (!auth.currentUser || auth.currentUser.isAnonymous) {
-          setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
-          setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
-          return
+        activitiesSnap = await getDocs(collection(db, 'run_activities'))
+        console.log('✅ Loaded run_activities:', activitiesSnap.size)
+      } catch (runActivitiesError: any) {
+        console.warn('⚠️ run_activities collection not accessible, trying running_sessions:', runActivitiesError)
+        try {
+          activitiesSnap = await getDocs(collection(db, 'running_sessions'))
+          console.log('✅ Loaded running_sessions:', activitiesSnap.size)
+        } catch (runningSessionsError) {
+          console.warn('⚠️ running_sessions not accessible, trying activity_logs:', runningSessionsError)
+          try {
+            activityLogsSnap = await getDocs(collection(db, 'activity_logs'))
+            console.log('✅ Loaded activity_logs:', activityLogsSnap.size)
+          } catch (activityLogsError) {
+            console.warn('⚠️ activity_logs not accessible:', activityLogsError)
+          }
         }
-        const usersSnap = await getDocs(collection(db, 'users'))
-        const activitiesSnap = await getDocs(collection(db, 'run_activities'))
-        const meditationsSnap = await getDocs(collection(db, 'meditation_sessions'))
+      }
+      
+      // Load meditation sessions
+      let meditationsSnap: any = { docs: [], size: 0 }
+      try {
+        meditationsSnap = await getDocs(collection(db, 'meditation_sessions'))
+        console.log('✅ Loaded meditation_sessions:', meditationsSnap.size)
+      } catch (meditationError) {
+        console.warn('⚠️ meditation_sessions not accessible:', meditationError)
+      }
+      
+      // Load nutrition entries for calories
+      let nutritionSnap: any = { docs: [], size: 0 }
+      try {
+        nutritionSnap = await getDocs(collection(db, 'nutrition_entries'))
+        console.log('✅ Loaded nutrition_entries:', nutritionSnap.size)
+      } catch (nutritionError) {
+        console.warn('⚠️ nutrition_entries not accessible:', nutritionError)
+      }
 
-        // Calculate total calories from activities
-        const totalCalories = activitiesSnap.docs.reduce((sum, doc) => {
+      // Calculate total calories from activities and nutrition
+      const totalCalories = 
+        (activitiesSnap?.docs || []).reduce((sum: number, doc: any) => {
+          const data = doc.data()
+          return sum + (data.calories || data.calories_burned || 0)
+        }, 0) +
+        (activityLogsSnap?.docs || []).reduce((sum: number, doc: any) => {
+          const data = doc.data()
+          return sum + (data.calories || 0)
+        }, 0) +
+        (nutritionSnap?.docs || []).reduce((sum: number, doc: any) => {
           const data = doc.data()
           return sum + (data.calories || 0)
         }, 0)
 
-        setStats({
-          totalUsers: usersSnap.size,
-          totalActivities: activitiesSnap.size,
-          totalCalories,
-          totalMeditations: meditationsSnap.size
-        })
-      } catch (firebaseError) {
-        setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
-        setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
+      // Calculate total activities
+      const totalActivities = (activitiesSnap?.size || 0) + (activityLogsSnap?.size || 0)
+
+      const stats = {
+        totalUsers: usersSnap.size + adminsSnap.size,
+        totalActivities,
+        totalCalories,
+        totalMeditations: meditationsSnap.size
       }
-    } catch (error) {
-      console.error('Error loading stats:', error)
-      // Set default values if both API and Firebase fail
-      setStats({
-        totalUsers: 0,
-        totalActivities: 0,
-        totalCalories: 0,
-        totalMeditations: 0
+      
+      // Generate chart data from Firestore data
+      const now = new Date()
+      const weeklyActivity: any[] = []
+      const dailyCalories: any[] = []
+      
+      // Weekly activity (last 7 days)
+      const weekDays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
+      for (let i = 6; i >= 0; i--) {
+        const date = new Date(now)
+        date.setDate(date.getDate() - i)
+        const dayStart = new Date(date)
+        dayStart.setHours(0, 0, 0, 0)
+        const dayEnd = new Date(date)
+        dayEnd.setHours(23, 59, 59, 999)
+        
+        const dayActivities = [...(activitiesSnap?.docs || []), ...(activityLogsSnap?.docs || [])].filter((doc: any) => {
+          const data = doc.data()
+          const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
+          if (!activityDate) return false
+          return activityDate >= dayStart && activityDate <= dayEnd
+        })
+        
+        weeklyActivity.push({
+          name: weekDays[6 - i],
+          value: dayActivities.length
+        })
+      }
+      
+      // Daily calories (last 30 days)
+      for (let i = 29; i >= 0; i--) {
+        const date = new Date(now)
+        date.setDate(date.getDate() - i)
+        const dayStart = new Date(date)
+        dayStart.setHours(0, 0, 0, 0)
+        const dayEnd = new Date(date)
+        dayEnd.setHours(23, 59, 59, 999)
+        
+        const dayCalories = 
+          [...(activitiesSnap?.docs || [])].reduce((sum: number, doc: any) => {
+            const data = doc.data()
+            const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
+            if (!activityDate || activityDate < dayStart || activityDate > dayEnd) return sum
+            return sum + (data.calories || data.calories_burned || 0)
+          }, 0) +
+          [...(activityLogsSnap?.docs || [])].reduce((sum: number, doc: any) => {
+            const data = doc.data()
+            const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
+            if (!activityDate || activityDate < dayStart || activityDate > dayEnd) return sum
+            return sum + (data.calories || 0)
+          }, 0) +
+          [...(nutritionSnap?.docs || [])].reduce((sum: number, doc: any) => {
+            const data = doc.data()
+            const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
+            if (!activityDate || activityDate < dayStart || activityDate > dayEnd) return sum
+            return sum + (data.calories || 0)
+          }, 0)
+        
+        dailyCalories.push({
+          name: `${i + 1}`,
+          value: Math.round(dayCalories)
+        })
+      }
+      
+      console.log('✅ Stats loaded:', stats)
+      setStats(stats)
+      setChartData({
+        weeklyActivity,
+        dailyCalories,
+        detailedStats: [] // Can be populated later if needed
       })
+    } catch (firebaseError: any) {
+      console.error('❌ Firestore error loading stats:', firebaseError)
+      const errorCode = firebaseError?.code || 'unknown'
+      const errorMessage = firebaseError?.message || 'Lỗi không xác định'
+      
+      if (errorCode === 'permission-denied') {
+        console.error('❌ Permission denied - check Firestore rules')
+      } else {
+        console.error(`❌ Error: ${errorMessage}`)
+      }
+      
+      setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
+      setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
     } finally {
       setLoading(false)
     }
@@ -304,7 +408,7 @@ export default function Reports() {
             📈 Xuất CSV
           </button>
         </div>
-        <p className="text-xs text-white/50 mt-3">💡 Báo cáo sẽ bao gồm dữ liệu từ Firebase và MySQL</p>
+        <p className="text-xs text-white/50 mt-3">💡 Báo cáo được lấy trực tiếp từ Firebase Firestore</p>
       </div>
     </div>
   )
