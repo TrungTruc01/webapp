@@ -1,91 +1,480 @@
-// Mock data (in-memory)
+// Mock data (in-memory) - Đặc tả Use Case phần Người dùng
 let usecasesData = [
   {
     id: "UC001",
-    name: "Đăng nhập",
+    name: "Đăng ký tài khoản",
     actor: "Người dùng",
-    precondition: "Người dùng đã có tài khoản.",
-    description:
-      "Cho phép người dùng đăng nhập vào ứng dụng T-Zone để truy cập dữ liệu cá nhân.",
+    precondition: "Người dùng chưa có tài khoản trong hệ thống",
+    description: "Cho phép người dùng tạo tài khoản mới để sử dụng ứng dụng T-Zone",
     flow: [
-      "Hệ thống hiển thị giao diện đăng nhập.",
-      "Người dùng nhập email và mật khẩu.",
-      "Hệ thống kiểm tra thông tin xác thực.",
-      "Nếu đúng, chuyển đến Dashboard cá nhân.",
-      "Nếu sai, kích hoạt ngoại lệ A1.",
+      "Hệ thống hiển thị giao diện đăng ký",
+      "Người dùng nhập họ tên, tên người dùng, email, số điện thoại",
+      "Người dùng nhập mật khẩu và xác nhận mật khẩu",
+      "Người dùng đánh dấu đồng ý với điều khoản sử dụng",
+      "Hệ thống kiểm tra tính hợp lệ của dữ liệu (client-side validation)",
+      "Nếu dữ liệu hợp lệ, hệ thống gửi yêu cầu đăng ký đến máy chủ",
+      "Máy chủ xử lý và tạo tài khoản, nếu thành công thì A1, nếu thất bại thì A2",
+      "Hệ thống đồng bộ tài khoản với hệ thống xác thực",
+      "Hệ thống lưu thông tin người dùng vào cơ sở dữ liệu",
+      "Hệ thống hiển thị thông báo đăng ký thành công",
+      "Hệ thống chuyển đến màn hình thiết lập mục tiêu"
     ],
-    exception:
-      "A1: Hiển thị thông báo 'Sai thông tin đăng nhập', yêu cầu nhập lại.",
-    postcondition: "Người dùng đăng nhập thành công.",
+    exception: "A1: Dữ liệu không hợp lệ → Hiển thị lỗi kiểm tra dữ liệu, quay lại bước 2\nA2: Máy chủ trả về lỗi (email đã tồn tại, username không hợp lệ...) → Hiển thị thông báo lỗi từ máy chủ, quay lại màn hình đăng ký",
+    postcondition: "Người dùng đã có tài khoản và được chuyển đến màn hình thiết lập mục tiêu"
   },
   {
     id: "UC002",
-    name: "Theo dõi chế độ ăn",
+    name: "Đăng nhập",
     actor: "Người dùng",
-    precondition:
-      "Người dùng đã đăng nhập và có quyền truy cập mục 'Chế độ ăn'.",
-    description:
-      "Cho phép người dùng ghi nhận và theo dõi lượng calo, protein, carb và fat tiêu thụ mỗi ngày.",
+    precondition: "Người dùng đã có tài khoản trong hệ thống",
+    description: "Cho phép người dùng đăng nhập vào ứng dụng bằng email/số điện thoại/username và mật khẩu",
     flow: [
-      "Người dùng truy cập mục 'Chế độ ăn'.",
-      "Hệ thống hiển thị tổng kết ngày hiện tại.",
-      "Người dùng thêm món ăn hoặc điều chỉnh khẩu phần.",
-      "Hệ thống cập nhật dữ liệu dinh dưỡng trong biểu đồ tổng hợp.",
+      "Hệ thống hiển thị giao diện đăng nhập",
+      "Người dùng nhập email/số điện thoại/username và mật khẩu",
+      "Hệ thống kiểm tra tính hợp lệ của thông tin",
+      "Hệ thống xác định email thực tế từ thông tin nhập (nếu nhập phone/username thì tra cứu trong cơ sở dữ liệu)",
+      "Hệ thống thử đăng nhập qua máy chủ để lấy mã xác thực, nếu thành công thì A1, nếu thất bại thì A2",
+      "Hệ thống xác thực người dùng",
+      "Hệ thống chuyển đến trang chủ hoặc dashboard"
     ],
-    exception:
-      "A1: Không thể tải dữ liệu hoặc thêm món ăn → Hiển thị thông báo lỗi mạng.",
-    postcondition: "Dữ liệu chế độ ăn được cập nhật trong hồ sơ người dùng.",
+    exception: "A1: Đăng nhập máy chủ thành công → Xác thực bằng mã từ máy chủ\nA2: Đăng nhập máy chủ thất bại → Thử đăng nhập trực tiếp bằng email và mật khẩu, nếu thất bại thì A3\nA3: Thông tin đăng nhập không đúng → Hiển thị lỗi đăng nhập (sai mật khẩu, tài khoản không tồn tại...), quay lại màn hình đăng nhập",
+    postcondition: "Người dùng đã đăng nhập thành công và được chuyển đến trang chủ"
   },
   {
     id: "UC003",
-    name: "Quản lý người dùng",
-    actor: "Admin",
-    precondition: "Admin đã đăng nhập vào hệ thống quản trị.",
-    description:
-      "Cho phép admin xem, tìm kiếm, và khóa tài khoản người dùng vi phạm.",
+    name: "Tìm kiếm nội dung",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập hoặc đang sử dụng ứng dụng",
+    description: "Cho phép người dùng tìm kiếm và lọc các nội dung trong ứng dụng (bài tập, thiền, dinh dưỡng...)",
     flow: [
-      "Admin truy cập trang 'Quản lý người dùng'.",
-      "Hệ thống hiển thị danh sách người dùng.",
-      "Admin chọn tài khoản cụ thể để xem chi tiết.",
-      "Admin có thể khóa hoặc xóa người dùng khỏi hệ thống.",
+      "Người dùng mở chức năng tìm kiếm",
+      "Người dùng nhập từ khóa vào ô tìm kiếm",
+      "Hệ thống tìm kiếm nội dung khớp với từ khóa theo thời gian thực",
+      "Hệ thống hiển thị danh sách kết quả tìm kiếm",
+      "Nếu người dùng muốn áp dụng bộ lọc, hệ thống hiển thị các tùy chọn lọc (loại nội dung, cấp độ, thời lượng...)",
+      "Người dùng chọn các tiêu chí lọc",
+      "Hệ thống cập nhật kết quả theo bộ lọc",
+      "Người dùng chọn một kết quả từ danh sách",
+      "Hệ thống chuyển đến trang chi tiết nội dung đã chọn"
     ],
-    exception:
-      "A1: Không thể tải danh sách người dùng → Hiển thị thông báo 'Lỗi hệ thống'.",
-    postcondition: "Tài khoản người dùng bị cập nhật trạng thái thành công.",
+    exception: "A1: Không tìm thấy kết quả → Hiển thị thông báo 'Không tìm thấy kết quả'",
+    postcondition: "Người dùng đã tìm thấy và xem được nội dung mong muốn"
   },
   {
     id: "UC004",
-    name: "Báo cáo hoạt động",
+    name: "Bắt đầu buổi chạy GPS",
     actor: "Người dùng",
-    precondition: "Người dùng đã có lịch sử luyện tập.",
-    description:
-      "Cho phép người dùng xem báo cáo tổng hợp về mức độ hoạt động trong tuần hoặc tháng.",
+    precondition: "Người dùng đã đăng nhập và thiết bị có hỗ trợ GPS",
+    description: "Cho phép người dùng bắt đầu một buổi chạy bộ với theo dõi GPS, tính toán quãng đường, thời gian và calo",
     flow: [
-      "Người dùng truy cập mục 'Báo cáo'.",
-      "Hệ thống hiển thị biểu đồ hoạt động (theo thời gian).",
-      "Người dùng có thể chuyển đổi giữa các chế độ xem: ngày / tuần / tháng.",
+      "Người dùng truy cập màn hình chạy bộ",
+      "Người dùng chọn loại hoạt động (chạy bộ hoặc đi bộ)",
+      "Người dùng đặt mục tiêu khoảng cách hoặc thời gian",
+      "Người dùng tùy chọn chọn nhạc nền",
+      "Người dùng nhấn nút 'Bắt đầu'",
+      "Hệ thống yêu cầu quyền truy cập vị trí, nếu được cấp thì A1, nếu không thì A2",
+      "Hệ thống bắt đầu theo dõi vị trí GPS",
+      "Hệ thống tạo phiên chạy bộ mới và bắt đầu đếm thời gian",
+      "Hệ thống cập nhật vị trí, quãng đường, thời gian theo thời gian thực",
+      "Hệ thống hiển thị thông tin trên bản đồ và bảng điều khiển",
+      "Nếu người dùng nhấn tạm dừng, hệ thống tạm dừng đếm thời gian, nếu nhấn tiếp tục thì quay lại bước 9, nếu nhấn kết thúc thì A3",
+      "Người dùng nhấn kết thúc buổi chạy",
+      "Hệ thống lưu thông tin phiên chạy bộ vào cơ sở dữ liệu",
+      "Hệ thống tính toán và cộng điểm kinh nghiệm",
+      "Hệ thống cập nhật tiến độ các kế hoạch liên quan",
+      "Hệ thống hiển thị tóm tắt kết quả chạy bộ"
     ],
-    exception:
-      "A1: Dữ liệu trống hoặc lỗi truy cập biểu đồ → Hiển thị 'Chưa có dữ liệu hoạt động'.",
-    postcondition: "Người dùng nắm được thống kê hoạt động cá nhân.",
+    exception: "A1: Có quyền truy cập vị trí → Tiếp tục luồng chính\nA2: Không có quyền truy cập vị trí → Hiển thị thông báo yêu cầu cấp quyền, quay lại bước 1\nA3: Người dùng kết thúc buổi chạy → Chuyển đến bước 12",
+    postcondition: "Phiên chạy bộ đã được lưu, điểm kinh nghiệm đã được cộng, tiến độ kế hoạch đã được cập nhật"
   },
   {
     id: "UC005",
+    name: "Xem bảng điều khiển chạy bộ",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng xem tổng quan thống kê về hoạt động chạy bộ của mình",
+    flow: [
+      "Người dùng truy cập bảng điều khiển chạy bộ",
+      "Hệ thống tải dữ liệu thống kê chạy bộ từ cơ sở dữ liệu",
+      "Hệ thống hiển thị tổng quãng đường đã chạy",
+      "Hệ thống hiển thị tổng số phiên chạy",
+      "Hệ thống hiển thị tổng thời gian chạy",
+      "Hệ thống hiển thị tổng calo đã đốt cháy",
+      "Hệ thống hiển thị tốc độ trung bình",
+      "Nếu người dùng muốn xem lịch sử, hệ thống chuyển đến màn hình lịch sử chạy bộ",
+      "Nếu người dùng muốn xem báo cáo, hệ thống chuyển đến màn hình báo cáo vận động"
+    ],
+    exception: "Không có",
+    postcondition: "Người dùng đã xem được thống kê tổng quan về hoạt động chạy bộ"
+  },
+  {
+    id: "UC006",
+    name: "Thực hiện bài thiền",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng thực hiện các bài thiền định và theo dõi tiến độ",
+    flow: [
+      "Người dùng truy cập màn hình thiền định",
+      "Hệ thống tải danh sách các bài thiền từ cơ sở dữ liệu",
+      "Hệ thống hiển thị danh sách bài thiền với thông tin cơ bản",
+      "Người dùng tìm kiếm hoặc chọn một bài thiền",
+      "Hệ thống hiển thị chi tiết bài thiền (mô tả, thời lượng, cấp độ, đánh giá)",
+      "Người dùng nhấn nút 'Bắt đầu thiền'",
+      "Hệ thống tạo phiên thiền mới",
+      "Hệ thống bắt đầu phát âm thanh hướng dẫn",
+      "Hệ thống hiển thị bộ đếm thời gian",
+      "Hệ thống ghi nhận hoạt động thiền",
+      "Hệ thống cập nhật tiến độ các thử thách thiền",
+      "Hệ thống tính toán và cộng điểm kinh nghiệm",
+      "Hệ thống cập nhật tiến độ các kế hoạch liên quan",
+      "Hệ thống hiển thị thông báo hoàn thành"
+    ],
+    exception: "A1: Người dùng chưa đăng nhập → Yêu cầu người dùng đăng nhập trước khi bắt đầu thiền",
+    postcondition: "Phiên thiền đã được ghi nhận, điểm kinh nghiệm đã được cộng, tiến độ thử thách và kế hoạch đã được cập nhật"
+  },
+  {
+    id: "UC007",
+    name: "Quản lý bài tập",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng xem, tìm kiếm và bắt đầu các bài tập luyện",
+    flow: [
+      "Người dùng truy cập màn hình luyện tập",
+      "Hệ thống tải danh sách bài tập từ cơ sở dữ liệu",
+      "Hệ thống hiển thị danh sách bài tập với thông tin cơ bản",
+      "Người dùng tìm kiếm hoặc lọc bài tập theo tiêu chí",
+      "Người dùng chọn một bài tập",
+      "Hệ thống hiển thị chi tiết bài tập (mô tả, video hướng dẫn, số set/rep)",
+      "Nếu người dùng nhấn 'Bắt đầu bài tập', hệ thống bắt đầu hướng dẫn thực hiện và ghi nhận hoạt động",
+      "Nếu người dùng nhấn 'Thêm vào yêu thích', hệ thống thêm bài tập vào danh sách yêu thích"
+    ],
+    exception: "Không có",
+    postcondition: "Người dùng đã xem được bài tập hoặc đã thêm vào yêu thích"
+  },
+  {
+    id: "UC008",
+    name: "Theo dõi dinh dưỡng",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng xem và quản lý thông tin dinh dưỡng của mình",
+    flow: [
+      "Người dùng truy cập màn hình dinh dưỡng",
+      "Hệ thống tải dữ liệu dinh dưỡng từ cơ sở dữ liệu",
+      "Hệ thống hiển thị bảng tổng hợp dinh dưỡng (calo, protein, carbs, fat)",
+      "Hệ thống hiển thị danh sách thực phẩm",
+      "Nếu người dùng muốn thêm thực phẩm, hệ thống hiển thị form nhập thông tin thực phẩm",
+      "Người dùng nhập thông tin thực phẩm",
+      "Hệ thống tính toán giá trị dinh dưỡng",
+      "Hệ thống cập nhật tổng dinh dưỡng",
+      "Nếu người dùng muốn tìm kiếm thực phẩm, hệ thống hiển thị kết quả tìm kiếm"
+    ],
+    exception: "Không có",
+    postcondition: "Thông tin dinh dưỡng đã được cập nhật"
+  },
+  {
+    id: "UC009",
+    name: "Quản lý thử thách",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng xem, tham gia và theo dõi tiến độ các thử thách",
+    flow: [
+      "Người dùng truy cập màn hình thử thách",
+      "Hệ thống tải danh sách thử thách từ cơ sở dữ liệu",
+      "Hệ thống hiển thị danh sách thử thách với thông tin cơ bản",
+      "Người dùng chọn một thử thách",
+      "Hệ thống hiển thị chi tiết thử thách (mục tiêu, thời gian, phần thưởng)",
+      "Nếu người dùng chưa tham gia và nhấn 'Tham gia', hệ thống ghi nhận người dùng tham gia và bắt đầu theo dõi tiến độ",
+      "Nếu người dùng đã tham gia, hệ thống hiển thị tiến độ hiện tại và các nhiệm vụ cần hoàn thành",
+      "Hệ thống tự động cập nhật tiến độ dựa trên hoạt động của người dùng",
+      "Nếu người dùng hoàn thành mục tiêu, hệ thống cập nhật trạng thái hoàn thành, tính toán và trao phần thưởng, hiển thị thông báo hoàn thành"
+    ],
+    exception: "Không có",
+    postcondition: "Người dùng đã tham gia thử thách hoặc đã hoàn thành thử thách và nhận phần thưởng"
+  },
+  {
+    id: "UC010",
+    name: "Theo dõi bảng xếp hạng",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng xem bảng xếp hạng người dùng theo các tiêu chí khác nhau",
+    flow: [
+      "Người dùng truy cập màn hình xếp hạng",
+      "Hệ thống tải dữ liệu bảng xếp hạng từ cơ sở dữ liệu",
+      "Hệ thống hiển thị top 3 người dùng hàng đầu",
+      "Hệ thống hiển thị bảng xếp hạng chi tiết",
+      "Nếu người dùng muốn tìm kiếm người dùng, hệ thống hiển thị kết quả tìm kiếm",
+      "Nếu người dùng muốn lọc theo tiêu chí, hệ thống cập nhật bảng xếp hạng theo tiêu chí",
+      "Nếu người dùng muốn lọc theo thời gian, hệ thống cập nhật dữ liệu theo khoảng thời gian"
+    ],
+    exception: "Không có",
+    postcondition: "Người dùng đã xem được bảng xếp hạng theo tiêu chí mong muốn"
+  },
+  {
+    id: "UC011",
+    name: "Xem báo cáo cá nhân",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng xem các báo cáo và thống kê về hoạt động luyện tập của mình",
+    flow: [
+      "Người dùng truy cập màn hình báo cáo",
+      "Hệ thống tải dữ liệu thống kê từ cơ sở dữ liệu",
+      "Hệ thống hiển thị các chỉ số tổng quan (người dùng, hoạt động, calo, thiền)",
+      "Hệ thống hiển thị biểu đồ xu hướng luyện tập 12 tháng",
+      "Hệ thống hiển thị biểu đồ phút tập mỗi tuần",
+      "Hệ thống hiển thị biểu đồ calo tiêu thụ 30 ngày",
+      "Nếu người dùng muốn lọc theo thời gian, hệ thống cập nhật dữ liệu theo khoảng thời gian (tuần, tháng, năm)",
+      "Nếu người dùng muốn xem chi tiết, hệ thống hiển thị báo cáo chi tiết"
+    ],
+    exception: "Không có",
+    postcondition: "Người dùng đã xem được báo cáo và thống kê theo nhu cầu"
+  },
+  {
+    id: "UC012",
+    name: "Quản lý hồ sơ",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng xem và chỉnh sửa thông tin hồ sơ cá nhân",
+    flow: [
+      "Người dùng truy cập màn hình hồ sơ",
+      "Hệ thống tải thông tin người dùng từ cơ sở dữ liệu",
+      "Hệ thống hiển thị thông tin cá nhân (tên, email, số điện thoại)",
+      "Hệ thống hiển thị ảnh đại diện",
+      "Hệ thống hiển thị các chỉ số sức khỏe",
+      "Nếu người dùng muốn chỉnh sửa thông tin, hệ thống chuyển đến màn hình chỉnh sửa hồ sơ",
+      "Người dùng cập nhật thông tin",
+      "Hệ thống lưu thông tin đã chỉnh sửa",
+      "Nếu người dùng muốn xem thành tích, hệ thống chuyển đến màn hình thành tích",
+      "Nếu người dùng muốn cài đặt, hệ thống chuyển đến màn hình cài đặt"
+    ],
+    exception: "Không có",
+    postcondition: "Thông tin hồ sơ đã được cập nhật (nếu có chỉnh sửa)"
+  },
+  {
+    id: "UC013",
+    name: "Hoàn thành khảo sát cá nhân",
+    actor: "Người dùng",
+    precondition: "Người dùng đã đăng nhập",
+    description: "Cho phép người dùng hoàn thành khảo sát để hệ thống cá nhân hóa trải nghiệm",
+    flow: [
+      "Hệ thống hiển thị lời nhắc khảo sát cho người dùng",
+      "Người dùng bắt đầu khảo sát",
+      "Hệ thống hiển thị câu hỏi hiện tại",
+      "Người dùng trả lời câu hỏi",
+      "Hệ thống lưu câu trả lời",
+      "Nếu còn câu hỏi tiếp theo, hệ thống chuyển sang câu hỏi tiếp theo và quay lại bước 3",
+      "Nếu đã hoàn thành tất cả câu hỏi, hệ thống lưu kết quả khảo sát vào cơ sở dữ liệu",
+      "Hệ thống hiển thị thông báo hoàn thành khảo sát"
+    ],
+    exception: "Không có",
+    postcondition: "Kết quả khảo sát đã được lưu và hệ thống có thể sử dụng để cá nhân hóa trải nghiệm"
+  },
+  {
+    id: "UC014",
+    name: "Chat với trợ lý AI",
+    actor: "Người dùng",
+    precondition: "Người dùng đang sử dụng ứng dụng (có thể đăng nhập ẩn danh)",
+    description: "Cho phép người dùng trò chuyện với trợ lý AI để nhận tư vấn và gợi ý về luyện tập",
+    flow: [
+      "Người dùng truy cập trợ lý AI",
+      "Hệ thống kiểm tra trạng thái đăng nhập",
+      "Nếu người dùng chưa đăng nhập, hệ thống tự động đăng nhập ẩn danh",
+      "Hệ thống thiết lập mã định danh người dùng",
+      "Hệ thống tải lịch sử trò chuyện từ cơ sở dữ liệu",
+      "Nếu không có lịch sử trò chuyện, hệ thống tạo lịch sử mới và thêm tin nhắn chào mừng",
+      "Hệ thống hiển thị lịch sử trò chuyện",
+      "Người dùng nhập tin nhắn",
+      "Hệ thống thêm tin nhắn vào giao diện",
+      "Hệ thống lưu tin nhắn vào cơ sở dữ liệu",
+      "Hệ thống gửi tin nhắn đến dịch vụ AI",
+      "Hệ thống nhận phản hồi từ AI",
+      "Hệ thống hiển thị phản hồi trong giao diện",
+      "Hệ thống lưu phản hồi vào cơ sở dữ liệu",
+      "Quay lại bước 8 nếu người dùng tiếp tục trò chuyện"
+    ],
+    exception: "A1: Lỗi kết nối dịch vụ AI → Hiển thị thông báo lỗi, yêu cầu thử lại",
+    postcondition: "Cuộc trò chuyện đã được lưu và người dùng đã nhận được phản hồi từ AI"
+  },
+  {
+    id: "UC_OverviewMain",
+    name: "Tổng quan hệ thống",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin xem tổng quan các chỉ số và thống kê quan trọng của hệ thống",
+    flow: [
+      "Admin truy cập trang tổng quan",
+      "Hệ thống tải các chỉ số tổng quan (số người dùng, hoạt động, user mới, yêu cầu hỗ trợ)",
+      "Hệ thống hiển thị các thẻ KPI",
+      "Hệ thống hiển thị thẻ nội dung (bài tập, thử thách, thành tích)",
+      "Hệ thống vẽ biểu đồ xu hướng luyện tập 12 tháng",
+      "Hệ thống vẽ biểu đồ phút tập mỗi tuần",
+      "Nếu Admin chọn 'Xem chi tiết', hệ thống chuyển đến trang báo cáo chi tiết"
+    ],
+    exception: "A1: Không tải được dữ liệu → Hiển thị thông báo lỗi và sử dụng dữ liệu mặc định",
+    postcondition: "Dashboard hiển thị số liệu mới nhất; Admin có thể điều hướng nhanh đến các mục khác"
+  },
+  {
+    id: "UC_ReportsMain",
+    name: "Báo cáo & Thống kê",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin xem và quản lý các báo cáo thống kê chi tiết của hệ thống",
+    flow: [
+      "Admin mở trang báo cáo",
+      "Hệ thống tải dữ liệu thống kê theo chu kỳ mặc định (tháng)",
+      "Hệ thống hiển thị các KPI (người dùng, hoạt động, calo, phiên thiền)",
+      "Hệ thống vẽ biểu đồ tăng trưởng người dùng 12 tháng",
+      "Hệ thống hiển thị biểu đồ hoạt động theo tuần",
+      "Hệ thống hiển thị biểu đồ calo tiêu thụ 30 ngày",
+      "Nếu Admin chọn bộ lọc thời gian (Tuần/Tháng/Năm), hệ thống tải lại dữ liệu theo lựa chọn",
+      "Nếu Admin muốn xuất báo cáo, hệ thống tạo và tải file CSV/Excel/PDF"
+    ],
+    exception: "A1: Lỗi API hoặc không tải được dữ liệu → Hiển thị thông báo lỗi, sử dụng dữ liệu từ Firestore làm dự phòng",
+    postcondition: "Số liệu và biểu đồ hiển thị đúng; file báo cáo được tải về khi xuất"
+  },
+  {
+    id: "UC_UserMain",
+    name: "Quản lý người dùng",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin xem, tìm kiếm, quản lý và thay đổi trạng thái tài khoản người dùng",
+    flow: [
+      "Admin mở trang quản lý người dùng",
+      "Hệ thống tải danh sách người dùng, tổng số và bộ lọc",
+      "Hệ thống hiển thị bảng người dùng với thông tin chi tiết",
+      "Nếu Admin tìm kiếm/lọc, hệ thống áp dụng từ khóa hoặc bộ lọc và cập nhật danh sách",
+      "Nếu Admin nhấn 'Thêm người dùng', hệ thống hiển thị form tạo mới, Admin nhập thông tin và gửi yêu cầu tạo tài khoản, hệ thống cập nhật bảng",
+      "Nếu Admin chỉnh sửa người dùng, hệ thống mở form chỉnh sửa, Admin cập nhật thông tin và vai trò, hệ thống lưu thay đổi",
+      "Nếu Admin khóa hoặc xóa, hệ thống xác nhận thao tác, thực hiện khóa/xóa tài khoản và cập nhật danh sách"
+    ],
+    exception: "A1: Không tải được danh sách người dùng → Hiển thị thông báo lỗi hệ thống\nA2: Thao tác thất bại (khóa/xóa/tạo) → Hiển thị thông báo lỗi cụ thể",
+    postcondition: "Danh sách người dùng phản ánh thay đổi trạng thái; tài khoản được cập nhật thành công"
+  },
+  {
+    id: "UC_ExerciseMain",
+    name: "Quản lý bài tập",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin quản lý danh sách bài tập trong hệ thống (thêm, sửa, xóa, lọc)",
+    flow: [
+      "Admin mở trang bài tập",
+      "Hệ thống tải danh sách bài tập và thống kê tổng từ Firestore",
+      "Hệ thống hiển thị thẻ bộ lọc (danh mục, độ khó) và danh sách thẻ bài tập",
+      "Nếu Admin tìm kiếm/lọc, hệ thống áp dụng bộ lọc và cập nhật danh sách",
+      "Nếu Admin nhấn 'Thêm bài tập', hệ thống hiển thị form tạo mới (tiêu đề, mô tả, hình ảnh, thông số), Admin nhập thông tin, hệ thống lưu vào cơ sở dữ liệu và cập nhật danh sách",
+      "Nếu Admin chỉnh sửa bài tập, hệ thống mở form chỉnh sửa, Admin cập nhật thông tin, hệ thống lưu thay đổi",
+      "Nếu Admin xóa bài tập, hệ thống xác nhận xóa, gỡ bài tập khỏi danh sách"
+    ],
+    exception: "A1: Không tải được dữ liệu từ Firestore → Hiển thị thông báo lỗi\nA2: Dữ liệu không hợp lệ hoặc lưu thất bại → Hiển thị thông báo lỗi cụ thể",
+    postcondition: "Bộ sưu tập bài tập được cập nhật đúng; UI phản ánh ngay các thay đổi"
+  },
+  {
+    id: "UC_RunMain",
+    name: "Hoạt động chạy bộ",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin xem và quản lý thống kê về hoạt động chạy bộ của người dùng",
+    flow: [
+      "Admin mở trang hoạt động chạy bộ",
+      "Hệ thống tải thống kê tổng (quãng đường, thời gian, calo, tốc độ, số người tham gia)",
+      "Hệ thống hiển thị các thẻ KPI",
+      "Hệ thống hiển thị bảng tổng hợp theo người dùng",
+      "Nếu Admin tìm kiếm theo người dùng, hệ thống nhập từ khóa và lọc bảng theo người dùng",
+      "Nếu Admin lọc theo thời gian, hệ thống chọn khoảng thời gian và cập nhật dữ liệu thống kê",
+      "Nếu Admin xem chi tiết người dùng, hệ thống mở bảng thống kê chi tiết cho người dùng đó"
+    ],
+    exception: "A1: Không tải được dữ liệu → Hiển thị thông báo lỗi",
+    postcondition: "Danh sách hiển thị đúng bộ lọc; thống kê được cập nhật theo yêu cầu"
+  },
+  {
+    id: "UC_NutriMain",
+    name: "Quản lý dinh dưỡng",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin quản lý danh mục thực phẩm và xem thống kê dinh dưỡng tổng hợp",
+    flow: [
+      "Admin mở trang dinh dưỡng",
+      "Hệ thống tải danh sách thực phẩm và thống kê tổng dinh dưỡng",
+      "Hệ thống hiển thị các thẻ tổng (calo, protein, carbs, fat)",
+      "Hệ thống hiển thị danh sách thực phẩm và biểu đồ phân bố",
+      "Nếu Admin thêm thực phẩm, hệ thống mở form thêm mới (tên, ảnh, nhóm, chỉ số dinh dưỡng), Admin nhập thông tin, hệ thống lưu vào cơ sở dữ liệu và cập nhật danh sách",
+      "Nếu Admin chỉnh sửa, hệ thống mở form chỉnh sửa, Admin cập nhật thông tin và dinh dưỡng, hệ thống lưu thay đổi",
+      "Nếu Admin xóa thực phẩm, hệ thống xác nhận xóa và gỡ khỏi danh sách"
+    ],
+    exception: "A1: Lỗi API hoặc không tải được dữ liệu → Hiển thị thông báo lỗi, sử dụng mock data làm dự phòng\nA2: Dữ liệu không hợp lệ hoặc lưu thất bại → Hiển thị thông báo lỗi cụ thể",
+    postcondition: "Danh mục thực phẩm được cập nhật; thống kê tổng thay đổi theo dữ liệu mới"
+  },
+  {
+    id: "UC_MediaMain",
+    name: "Thư viện Media",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin quản lý thư viện media (hình ảnh, video, âm thanh) của hệ thống",
+    flow: [
+      "Admin mở trang thư viện media",
+      "Hệ thống tải danh sách media hiện có",
+      "Hệ thống hiển thị bộ lọc loại media",
+      "Nếu Admin tìm kiếm/lọc, hệ thống áp dụng bộ lọc hoặc từ khóa và cập nhật danh sách",
+      "Nếu Admin thêm media mới, hệ thống mở form tải lên (tiêu đề, mô tả, loại, file), Admin chọn file và nhập thông tin, hệ thống tải file lên và lưu metadata, cập nhật danh sách",
+      "Nếu Admin chỉnh sửa media, hệ thống mở form chỉnh sửa thông tin, Admin cập nhật và hệ thống lưu",
+      "Nếu Admin xóa media, hệ thống xác nhận xóa và gỡ media khỏi thư viện"
+    ],
+    exception: "A1: Lỗi API hoặc không tải được danh sách → Hiển thị thông báo lỗi, sử dụng mock data\nA2: Lỗi tải file lên → Hiển thị thông báo lỗi cụ thể",
+    postcondition: "Media được lưu/xóa qua API; danh sách hiển thị đúng"
+  },
+  {
+    id: "UC_ChallengeMain",
     name: "Quản lý thử thách",
     actor: "Admin",
-    precondition: "Admin có quyền tạo hoặc chỉnh sửa thử thách.",
-    description:
-      "Cho phép admin tạo, chỉnh sửa hoặc xóa các thử thách cho người dùng tham gia.",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin tạo, chỉnh sửa, xóa và theo dõi tiến độ các thử thách trong hệ thống",
     flow: [
-      "Admin truy cập mục 'Thử thách'.",
-      "Hệ thống hiển thị danh sách thử thách hiện tại.",
-      "Admin chọn 'Tạo thử thách mới' hoặc 'Chỉnh sửa' thử thách cũ.",
-      "Hệ thống lưu mock data vào bộ nhớ tạm để hiển thị lại khi tải trang.",
+      "Admin mở trang thử thách",
+      "Hệ thống tải danh sách thử thách và tiến độ từ cơ sở dữ liệu",
+      "Hệ thống hiển thị thẻ tổng quan tiến độ",
+      "Nếu Admin lọc/tìm kiếm, hệ thống áp dụng bộ lọc danh mục và cập nhật danh sách",
+      "Nếu Admin thêm thử thách, hệ thống mở form tạo thử thách (tiêu đề, mô tả, loại, mục tiêu, thưởng), Admin nhập thông tin, hệ thống lưu thử thách mới và cập nhật danh sách",
+      "Nếu Admin chỉnh sửa, hệ thống mở form chỉnh sửa, Admin cập nhật thông tin hoặc nhiệm vụ, hệ thống lưu thay đổi",
+      "Nếu Admin xóa thử thách, hệ thống xác nhận xóa và gỡ khỏi danh sách"
     ],
-    exception:
-      "A1: Lỗi khi tải mock data → Hiển thị thông báo 'Không thể tải dữ liệu thử thách'.",
-    postcondition: "Thử thách được cập nhật thành công trong danh sách mock.",
+    exception: "A1: Dữ liệu không hợp lệ hoặc lưu thất bại → Hiển thị thông báo lỗi",
+    postcondition: "Thử thách hiển thị theo phiên bản mới; danh sách được cập nhật thành công"
   },
+  {
+    id: "UC_AchievementMain",
+    name: "Quản lý thành tích",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin quản lý các thành tích và huy hiệu trong hệ thống",
+    flow: [
+      "Admin mở trang thành tích",
+      "Hệ thống tải danh sách huy hiệu và trạng thái từ cơ sở dữ liệu",
+      "Hệ thống hiển thị thống kê số thành tích hoạt động",
+      "Nếu Admin lọc theo cấp độ, hệ thống áp dụng bộ lọc cấp độ và cập nhật danh sách",
+      "Nếu Admin thêm huy hiệu, hệ thống mở form tạo thành tích (tiêu chí, điểm thưởng, biểu tượng), Admin nhập thông tin, hệ thống lưu vào cơ sở dữ liệu và cập nhật danh sách",
+      "Nếu Admin chỉnh sửa thành tích, hệ thống mở form chỉnh sửa, Admin cập nhật mục tiêu và trạng thái, hệ thống lưu thay đổi",
+      "Nếu Admin xóa thành tích, hệ thống xác nhận xóa và gỡ khỏi hệ thống"
+    ],
+    exception: "A1: Lỗi API hoặc không tải được dữ liệu → Hiển thị thông báo lỗi, đọc từ Firestore làm dự phòng\nA2: Dữ liệu không hợp lệ → Hiển thị thông báo lỗi cụ thể",
+    postcondition: "Thành tích được cập nhật; người dùng có thể nhận theo điều kiện đã thiết lập"
+  },
+  {
+    id: "UC_RankingMain",
+    name: "Quản lý bảng xếp hạng",
+    actor: "Admin",
+    precondition: "Admin đã đăng nhập vào hệ thống quản trị",
+    description: "Cho phép Admin xem và quản lý bảng xếp hạng người dùng theo các tiêu chí khác nhau",
+    flow: [
+      "Admin mở trang bảng xếp hạng",
+      "Hệ thống tải dữ liệu xếp hạng người dùng từ Firestore",
+      "Hệ thống hiển thị top 3 người dùng hàng đầu",
+      "Hệ thống hiển thị bảng chi tiết",
+      "Nếu Admin tìm kiếm người dùng, hệ thống nhập tên người dùng và lọc bảng xếp hạng",
+      "Nếu Admin chọn tiêu chí xếp hạng, hệ thống chọn tiêu chí (điểm tích lũy, thử thách, thành tích...) và cập nhật bảng theo tiêu chí",
+      "Nếu Admin chọn khoảng thời gian, hệ thống chọn thời gian (tuần/tháng/toàn thời gian) và cập nhật dữ liệu theo thời gian"
+    ],
+    exception: "A1: Không tải được dữ liệu từ Firestore → Hiển thị thông báo lỗi",
+    postcondition: "Danh sách xếp hạng được hiển thị theo bộ lọc hiện tại; dữ liệu được cập nhật đúng"
+  }
 ];
 
 // Auto-generate additional mock Use Cases from detected features (admin, mobile, auth)
@@ -288,8 +677,6 @@ const dtPost = document.getElementById("dtPost");
 const btnAdd = document.getElementById("btnAdd");
 const btnEdit = document.getElementById("btnEdit");
 const btnDelete = document.getElementById("btnDelete");
-const diagramEl = document.getElementById("diagram");
-const plantumlEl = document.getElementById("plantuml");
 
 // Dialog & Form
 const dialog = document.getElementById("usecaseDialog");
@@ -306,8 +693,6 @@ const fDesc = document.getElementById("fDesc");
 const fFlow = document.getElementById("fFlow");
 const fEx = document.getElementById("fEx");
 const fPost = document.getElementById("fPost");
-const fMermaid = document.getElementById("fMermaid");
-const fPlantuml = document.getElementById("fPlantuml");
 
 // Render functions
 function renderList() {
@@ -355,10 +740,6 @@ function selectUsecase(id) {
   dtPost.textContent = uc.postcondition || "";
   dtFlow.innerHTML = "";
   (uc.flow || []).forEach((step) => dtFlow.append(createEl("li", null, step)));
-
-  renderDiagram(uc);
-  // Build PlantUML source for copy
-  plantumlEl.textContent = uc.plantuml || buildPlantUML(uc);
 }
 
 // CRUD Handlers
@@ -392,8 +773,6 @@ function openForm(uc) {
   fFlow.value = (uc?.flow || []).join("\n");
   fEx.value = uc?.exception || "";
   fPost.value = uc?.postcondition || "";
-  fMermaid.value = uc?.mermaid || "";
-  fPlantuml.value = uc?.plantuml || "";
   dialog.showModal();
 }
 
@@ -414,8 +793,6 @@ form.addEventListener("submit", (e) => {
       .filter(Boolean),
     exception: fEx.value.trim(),
     postcondition: fPost.value.trim(),
-    mermaid: fMermaid.value.trim() || undefined,
-    plantuml: fPlantuml.value.trim() || undefined,
   };
 
   if (!data.id || !data.name) return;
@@ -445,84 +822,9 @@ document.addEventListener("keydown", (e) => {
 });
 
 // Initial render
-augmentWithDetectedFeatures();
-enrichCustomSpecs();
+// augmentWithDetectedFeatures(); // Đã thay thế bằng dữ liệu use case phần người dùng
+// enrichCustomSpecs(); // Đã thay thế bằng dữ liệu use case phần người dùng
 renderList();
-
-// Mermaid setup and diagram rendering
-if (window.mermaid) {
-  window.mermaid.initialize({
-    startOnLoad: false,
-    theme: "dark",
-    securityLevel: "loose",
-    fontFamily: "Inter, ui-sans-serif, system-ui",
-  });
-}
-
-async function renderDiagram(uc) {
-  // Theo yêu cầu: xóa sơ đồ hoạt động (Mermaid). Chỉ hiển thị PlantUML code.
-  if (!diagramEl) return;
-  diagramEl.innerHTML = "";
-  diagramEl.style.display = "none";
-}
-
-function escapeMermaid(text) {
-  return String(text).replaceAll("[", "(").replaceAll("]", ")");
-}
-
-// Build PlantUML activity diagram code (new syntax)
-function buildPlantUML(uc) {
-  const isLogin = uc.id === "UC001" || uc.id === "AUTH_LOGIN" || /đăng nhập/i.test(uc.name);
-  if (isLogin) {
-    return [
-      "@startuml",
-      "title Sơ đồ Hoạt động Đăng nhập",
-      "",
-      "start",
-      ":Người dùng nhập email và mật khẩu;",
-      ":Xác thực thông tin đăng nhập với cơ sở dữ liệu;",
-      "",
-      "if (Thông tin đăng nhập hợp lệ?) then (có)",
-      "  :Cấp quyền truy cập;",
-      "  :Chuyển hướng đến trang chính;",
-      "else (không)",
-      "  :Hiển thị thông báo lỗi;",
-      "  :Yêu cầu người dùng thử lại;",
-      "endif",
-      "",
-      "end",
-      "@enduml",
-    ].join("\n");
-  }
-
-  const flow = Array.isArray(uc.flow) ? uc.flow.slice() : [];
-  const step1 = flow[0] || `Người dùng thực hiện '${uc.name}'`;
-  const step2 = flow[1] || "Hệ thống xử lý yêu cầu";
-  const success1 = flow[2] || (uc.postcondition ? uc.postcondition : "Hoàn tất tác vụ");
-  const success2 = flow[3] || "Chuyển hướng/kết thúc";
-  const fail1 = uc.exception || "Hiển thị thông báo lỗi";
-  const fail2 = "Yêu cầu người dùng thử lại";
-
-  return [
-    "@startuml",
-    `title ${uc.name} — Sơ đồ hoạt động`,
-    "",
-    "start",
-    `:${step1};`,
-    `:${step2};`,
-    "",
-    "if (Thông tin/Thao tác hợp lệ?) then (có)",
-    `  :${success1};`,
-    `  :${success2};`,
-    "else (không)",
-    `  :${fail1};`,
-    `  :${fail2};`,
-    "endif",
-    "",
-    "end",
-    "@enduml",
-  ].join("\n");
-}
 
 // Add richer flows + custom diagrams for key Admin/User features
 function enrichCustomSpecs() {

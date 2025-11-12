@@ -407,16 +407,29 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       setUsername(uname)
 
       // Check admin collection FIRST to determine role before applying MySQL data
+      // Also check if user should be admin based on email pattern
       let isAdminUser = false
+      const isAdminEmail = user.email?.toLowerCase().includes('admin@') || 
+                          user.email?.toLowerCase().endsWith('@tzone.app') ||
+                          user.email?.toLowerCase() === 'admin@tzone.app'
+      
       try {
         const adminRef = doc(db, 'admin', uname)
         const adminDoc = await getDoc(adminRef)
         isAdminUser = adminDoc.exists()
         if (isAdminUser) {
           console.log('👑 Admin user detected early, will set role to admin')
+        } else if (isAdminEmail) {
+          // Admin email detected but document doesn't exist - will create admin document later
+          console.log('👑 Admin email detected but document missing, will create admin document')
+          isAdminUser = true // Mark as admin to create admin document instead of user document
         }
       } catch (adminCheckErr) {
         console.warn('Error checking admin status:', adminCheckErr)
+        // If error but email suggests admin, still mark as admin
+        if (isAdminEmail) {
+          isAdminUser = true
+        }
       }
 
       // Merge MySQL baseline if available - PRIORITIZE MySQL data
@@ -544,6 +557,65 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
             }
           })
         } else {
+          // Check if this should be an admin user based on email but document is missing
+          const isAdminEmail = user.email?.toLowerCase().includes('admin@') || 
+                              user.email?.toLowerCase().endsWith('@tzone.app') ||
+                              user.email?.toLowerCase() === 'admin@tzone.app'
+          
+          if (isAdminEmail) {
+            // Admin email detected but admin document doesn't exist - create it
+            console.log('👑 Admin email detected but document missing, creating admin document')
+            const adminRef = doc(db, 'admin', uname)
+            const adminDataToSave: any = {
+              username: uname,
+              email: mysql?.email || user.email || '',
+              fullName: mysql?.fullName || user.displayName || '',
+              name: mysql?.fullName || user.displayName || '',
+              phone: mysql?.phone ?? user.phoneNumber ?? null,
+              gender: mysql?.gender || 'other',
+              acceptedTerms: mysql?.acceptedTerms !== undefined ? Boolean(mysql.acceptedTerms) : true,
+              role: 'admin',
+              ai_id: `admin:${uname}`,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            }
+            
+            try {
+              await setDoc(adminRef, adminDataToSave)
+              console.log('✅ Created admin document for', uname)
+              
+              // Subscribe to admin collection
+              docUnsub = onSnapshot(adminRef, (d) => {
+                try {
+                  const fs = d.exists() ? (d.data() as UserData) : null
+                  console.log('🔥 Firestore admin data loaded for', uname, ':', fs)
+                  if (fs) {
+                    setData((prev) => mergeUserDataPreferExisting(prev, fs, 'admin', 'firestore'))
+                    console.log('👑 Applied Firestore admin data (priority)')
+                  }
+                } catch (snapshotErr) {
+                  console.error('Error processing admin snapshot:', snapshotErr)
+                }
+              }, (err) => {
+                const isHarmless = err?.code === 'cancelled' || 
+                                  err?.code === 'unavailable' || 
+                                  err?.message?.includes('terminate') ||
+                                  err?.message?.includes('Write/channel')
+                if (!isHarmless) {
+                  console.error('Firestore admin onSnapshot error:', err)
+                }
+              })
+              
+              // Skip user collection setup since we're using admin collection
+              setLoading(false)
+              isProcessing = false
+              return
+            } catch (createAdminErr) {
+              console.warn('Failed to create admin document, falling back to user collection:', createAdminErr)
+              // Fall through to regular user flow
+            }
+          }
+          
           // Regular user - subscribe to users collection
           console.log('👤 Regular user detected, subscribing to users collection')
           console.log('🔍 Looking for Firestore document:', `users/${uname}`)

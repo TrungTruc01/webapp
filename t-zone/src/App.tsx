@@ -37,7 +37,6 @@ import AdminSupport from './components/admin/pages/Support'
 import AdminReports from './components/admin/pages/Reports'
 import AdminSettings from './components/admin/pages/Settings'
 import AdminLogin from './components/admin/pages/Login'
-import AdminExplore from './components/admin/pages/Explore'
 // Desktop uses dedicated pages; keep mobile-only components unimported here
 import { RunHistory } from './components/mobile/RunHistory'
 import { Login } from './components/auth/Login'
@@ -136,7 +135,6 @@ function AppShell() {
             <Route path="/admin/support" element={<AdminSupport />} />
             <Route path="/admin/reports" element={<AdminReports />} />
             <Route path="/admin/settings" element={<AdminSettings />} />
-            <Route path="/admin/explore" element={<AdminExplore />} />
           </Route>
 
           {isMobile ? (

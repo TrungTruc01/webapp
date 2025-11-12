@@ -96,16 +96,6 @@
                     <h4>Hậu điều kiện</h4>
                     <p id="dtPost"></p>
                 </div>
-                <div class="section">
-                    <h4>Sơ đồ hoạt động</h4>
-                    <div id="diagramWrap" class="diagram-wrap">
-                        <div id="diagram" class="mermaid">flowchart TD; A[Đang tải...]</div>
-                    </div>
-                </div>
-                <div class="section">
-                    <h4>Mã PlantUML (copy/paste vào PlantUML)</h4>
-                    <pre id="plantuml" class="code-block"></pre>
-                </div>
             </div>
         </section>
     </main>
@@ -159,20 +149,6 @@
                 </div>
             </div>
 
-            <div class="section">
-                <h4>Tùy biến sơ đồ (nâng cao, không bắt buộc)</h4>
-                <div class="grid">
-                    <div class="field">
-                        <label for="fMermaid">Mermaid (flowchart)</label>
-                        <textarea id="fMermaid" rows="6" placeholder="Để trống để tự sinh"></textarea>
-                    </div>
-                    <div class="field">
-                        <label for="fPlantuml">PlantUML (activity)</label>
-                        <textarea id="fPlantuml" rows="6" placeholder="Để trống để tự sinh"></textarea>
-                    </div>
-                </div>
-            </div>
-
             <div class="dialog-footer">
                 <div class="spacer"></div>
                 <button type="button" class="btn" id="btnCancel">Hủy</button>
@@ -181,7 +157,6 @@
         </form>
     </dialog>
 
-    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
     <script src="app.js"></script>
     <noscript>Trang này cần JavaScript để hoạt động.</noscript>
 </body>

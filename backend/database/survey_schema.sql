@@ -1,6 +1,7 @@
 -- Survey System Database Schema
 -- Tạo bảng để lưu trữ dữ liệu khảo sát người dùng
-
+CREATE DATABASE IF NOT EXISTS tzone CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE tzone;
 -- Bảng chính lưu thông tin khảo sát
 CREATE TABLE IF NOT EXISTS user_surveys (
     id INT PRIMARY KEY AUTO_INCREMENT,

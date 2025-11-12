@@ -88,3 +88,6 @@ Nếu bạn cần fix ngay lập tức:
 Role "Editor" sẽ cho phép service account truy cập Firestore và fix lỗi 16 UNAUTHENTICATED.
 
 
+
+
+
