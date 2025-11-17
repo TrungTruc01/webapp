@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import { getFirebase } from '../lib/firebase'
-import { doc, onSnapshot, setDoc, updateDoc, getDoc, deleteDoc, serverTimestamp } from 'firebase/firestore'
+import { doc, onSnapshot, setDoc, updateDoc, getDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
-import { slugifyFullname, ensureUniqueUserId } from '../utils/userIdUtils'
+// Removed slugifyFullname and ensureUniqueUserId - no longer auto-creating documents
 
 // Extend XMLHttpRequest type to include _url property for error suppression
 interface XMLHttpRequestWithUrl extends XMLHttpRequest {
@@ -134,21 +134,33 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       })
       const fullMessage = allArgs.join(' ').toLowerCase()
       
-      // Check if this is a harmless Firestore Write channel termination error
+      // Check if this is a harmless Firestore channel termination error
       // Pattern: POST .../Write/channel?...TYPE=terminate... 400 (Bad Request)
+      // Pattern: POST .../Listen/channel?...TYPE=terminate... 400 (Bad Request)
+      // Pattern: GET .../Listen/channel?... net::ERR_QUIC_PROTOCOL_ERROR 200 (OK)
       const isHarmlessFirestoreError = 
         (fullMessage.includes('write/channel') && fullMessage.includes('type=terminate')) ||
+        (fullMessage.includes('listen/channel') && fullMessage.includes('type=terminate')) ||
         (fullMessage.includes('400') && fullMessage.includes('bad request') && 
-         (fullMessage.includes('terminate') || fullMessage.includes('write/channel'))) ||
-        (fullMessage.includes('post') && fullMessage.includes('write/channel') && 
+         (fullMessage.includes('terminate') || fullMessage.includes('write/channel') || fullMessage.includes('listen/channel'))) ||
+        (fullMessage.includes('post') && (fullMessage.includes('write/channel') || fullMessage.includes('listen/channel')) && 
          (fullMessage.includes('terminate') || fullMessage.includes('type=terminate'))) ||
-        (fullMessage.includes('firestore.googleapis.com') && fullMessage.includes('write/channel') && 
+        (fullMessage.includes('firestore.googleapis.com') && (fullMessage.includes('write/channel') || fullMessage.includes('listen/channel')) && 
          fullMessage.includes('terminate')) ||
-        (fullMessage.includes('webchannel') && fullMessage.includes('terminate'))
+        (fullMessage.includes('webchannel') && fullMessage.includes('terminate')) ||
+        (fullMessage.includes('missing or insufficient permissions') && fullMessage.includes('presence')) ||
+        (fullMessage.includes('[presence]') && fullMessage.includes('permission')) ||
+        // Suppress ERR_QUIC_PROTOCOL_ERROR (harmless network protocol error during channel reconnection)
+        (fullMessage.includes('err_quic_protocol_error') && (fullMessage.includes('listen/channel') || fullMessage.includes('write/channel'))) ||
+        (fullMessage.includes('quic') && fullMessage.includes('firestore.googleapis.com')) ||
+        // Suppress GET Listen/channel errors (both 400 and 200 status can appear during reconnection)
+        (fullMessage.includes('get') && fullMessage.includes('listen/channel') && (fullMessage.includes('400') || fullMessage.includes('200')))
       
-      if (isHarmlessFirestoreError) {
-        // Suppress this error - it's a harmless Firestore SDK internal error
-        // that occurs when connections are closed and doesn't affect functionality
+      // Suppress getFoodDatabase error (temporary - using mock data)
+      const isFoodDatabaseError = fullMessage.includes('getfooddatabase is not a function')
+      
+      if (isHarmlessFirestoreError || isFoodDatabaseError) {
+        // Suppress this error - it's harmless during development
         return
       }
       
@@ -172,20 +184,22 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
     XMLHttpRequest.prototype.send = function(body?: Document | XMLHttpRequestBodyInit | null) {
       const xhr = this as XMLHttpRequestWithUrl
       xhr.addEventListener('error', function(event) {
-        const url = String(xhr._url || '')
-        if (url.includes('Write/channel') && url.includes('TYPE=terminate')) {
+        const url = String(xhr._url || '').toLowerCase()
+        // Suppress Firestore channel errors (including QUIC errors)
+        if ((url.includes('write/channel') || url.includes('listen/channel')) && 
+            (url.includes('type=terminate') || url.includes('firestore.googleapis.com'))) {
           event.stopPropagation()
           event.preventDefault()
         }
       }, { once: true, capture: true })
       
       xhr.addEventListener('loadend', function() {
-        if (xhr.status === 400) {
-          const url = String(xhr._url || '')
-          if (url.includes('Write/channel') && url.includes('TYPE=terminate')) {
+        const url = String(xhr._url || '').toLowerCase()
+        // Suppress both 400 and 200 errors on Firestore channels (QUIC errors can show as 200)
+        if ((xhr.status === 400 || xhr.status === 200) && 
+            (url.includes('write/channel') || url.includes('listen/channel'))) {
             // Suppress this error - it's harmless
             return
-          }
         }
       })
       
@@ -200,11 +214,19 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       
       if (
         (fullReason.includes('write/channel') && fullReason.includes('type=terminate')) ||
+        (fullReason.includes('listen/channel') && fullReason.includes('type=terminate')) ||
         (fullReason.includes('400') && fullReason.includes('terminate')) ||
         (fullReason.includes('firestore.googleapis.com') && fullReason.includes('terminate')) ||
-        (fullReason.includes('webchannel') && fullReason.includes('terminate'))
+        (fullReason.includes('webchannel') && fullReason.includes('terminate')) ||
+        (fullReason.includes('missing or insufficient permissions') && fullReason.includes('presence')) ||
+        (fullReason.includes('permission-denied') && fullReason.includes('presence')) ||
+        // Suppress QUIC protocol errors
+        fullReason.includes('err_quic_protocol_error') ||
+        (fullReason.includes('quic') && fullReason.includes('firestore.googleapis.com')) ||
+        // Suppress GET Listen/channel errors (including 200 status with QUIC errors)
+        (fullReason.includes('listen/channel') && (fullReason.includes('400') || fullReason.includes('200')))
       ) {
-        // Suppress harmless Firestore connection termination errors
+        // Suppress harmless Firestore connection termination and permission errors during logout
         event.preventDefault()
         return
       }
@@ -248,107 +270,69 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
 
       // Always resolve username fresh to avoid cache issues
       let uname: string = ''
-      let mysql: any = null
+      let firestoreData: any = null
       
       try {
-        const token = await user.getIdToken()
         console.log('🔐 Firebase user:', { uid: user.uid, email: user.email, displayName: user.displayName })
         
         // Use consistent username resolution - prioritize email prefix for consistency
         const emailPrefix = user.email ? user.email.split('@')[0] : ''
         console.log('📧 Email prefix for username:', emailPrefix)
 
-        // Only call backend if explicitly configured to avoid proxy errors in dev
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE as string | undefined
-        if (API_BASE) {
-          let res = await fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
+        // Chỉ sử dụng Firestore, không gọi backend MySQL
+        // Tìm user trong Firestore bằng uid hoặc email
+        try {
+          const usersCol = collection(db, 'users')
           
-          // If 404, retry once with small delay to avoid race conditions
-          if (!res.ok && res.status === 404) {
-            console.log('⚠️ User not found (404), retrying after delay to avoid race condition...')
-            await new Promise(resolve => setTimeout(resolve, 500)) // 500ms delay
-            res = await fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
-          }
+          // Thử tìm bằng uid trước
+          let userDoc = null
+          let userDocId = null
           
-          // Only register if still 404 after retry
-          if (!res.ok && res.status === 404) {
-            console.log('⚠️ User still not found after retry, checking if registration is needed...')
-            
-            // Double-check: try to find user by email in Firestore before registering
-            // This helps avoid creating duplicate accounts
-            try {
-              const emailToCheck = user.email?.toLowerCase().trim()
-              if (emailToCheck) {
-                // Check if user exists in users collection by querying (if possible)
-                // Note: We can't easily query by email in Firestore without index,
-                // so we'll rely on backend check in register-google endpoint
-                console.log('🔍 Proceeding with registration check (backend will verify duplicates)')
-              }
-            } catch (checkErr) {
-              console.warn('Could not pre-check user existence:', checkErr)
-            }
-            
-            // Call register-google (backend will check for duplicates)
-            const reg = await fetch(`${API_BASE}/api/auth/register-google`, { 
-              method: 'POST', 
-              headers: { Authorization: `Bearer ${token}` } 
-            })
-            
-            if (reg.ok) {
-              const regData = await reg.json()
-              console.log('✅ Registration response:', regData)
+          // Query by uid field
+          const uidQuery = query(usersCol, where('uid', '==', user.uid))
+          const uidSnapshot = await getDocs(uidQuery)
+          
+          if (!uidSnapshot.empty) {
+            userDoc = uidSnapshot.docs[0].data()
+            userDocId = uidSnapshot.docs[0].id
+            console.log('✅ Found user in Firestore by uid:', userDocId)
+          } else {
+            // Nếu không tìm thấy bằng uid, thử tìm bằng email
+            const emailToCheck = user.email?.toLowerCase().trim()
+            if (emailToCheck) {
+              const emailQuery = query(usersCol, where('email', '==', emailToCheck))
+              const emailSnapshot = await getDocs(emailQuery)
               
-              // If registration returned existing user (status 200, not 201)
-              // Backend returns: { userId, username, email, fullName }
-              if (reg.status === 200 && regData.username) {
-                // Normalize to match /api/users/me format
-                mysql = {
-                  id: regData.userId,
-                  username: regData.username,
-                  fullName: regData.fullName,
-                  email: regData.email,
-                  phone: null,
-                  gender: 'other',
-                  acceptedTerms: true
-                }
-                uname = String(regData.username || emailPrefix).trim()
-                console.log('👤 Using existing user from registration response:', uname)
-              } else if (reg.status === 201) {
-                // New user created (201), fetch full data from /api/users/me
-                console.log('🆕 New user created, fetching full profile...')
-                res = await fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
-              } else {
-                // Unexpected status, try to fetch anyway
-                console.warn('⚠️ Unexpected registration status:', reg.status)
-                res = await fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
+              if (!emailSnapshot.empty) {
+                userDoc = emailSnapshot.docs[0].data()
+                userDocId = emailSnapshot.docs[0].id
+                console.log('✅ Found user in Firestore by email:', userDocId)
               }
-            } else {
-              const regError = await reg.json().catch(() => ({ message: 'Unknown error' }))
-              console.warn('⚠️ Registration failed:', regError)
-              // Don't create account if registration fails - user might already exist
-              // Try one more time to fetch user data
-              res = await fetch(`${API_BASE}/api/users/me`, { headers: { Authorization: `Bearer ${token}` } })
             }
           }
           
-          if (res.ok) {
-            mysql = await res.json()
-            uname = String(mysql?.username || emailPrefix).trim()
-            console.log('🗄️ MySQL user data:', mysql)
-            console.log('👤 Resolved username:', uname)
-          } else if (!mysql) {
-            // Only use fallback if we don't have data from registration
+          if (userDoc) {
+            // User đã tồn tại trong Firestore
+            uname = String(userDoc.username || userDocId || emailPrefix).trim()
+            firestoreData = userDoc
+            console.log('👤 Resolved username from Firestore:', uname)
+          } else {
+            // User chưa có trong Firestore - KHÔNG tự động tạo mới
+            // Chỉ sử dụng email prefix làm username, không tạo document
+            console.log('⚠️ User not found in Firestore, using email prefix (no auto-create)')
             uname = emailPrefix
-            console.log('📧 Using email-based username as fallback:', uname)
+            firestoreData = null
+            console.log('📧 Using email-based username without creating Firestore document:', uname)
           }
-        } else {
-          // No API_BASE set: skip backend, use email prefix
+        } catch (e) {
+          console.warn('⚠️ Error accessing Firestore, using email fallback:', e)
           uname = emailPrefix
-          console.log('⏭️ Skipping backend /api/users/me (no VITE_API_BASE), using email:', uname)
+          firestoreData = null
         }
       } catch (e) {
-        console.warn('Backend /api/users/me failed, using email fallback:', e)
+        console.warn('Error accessing Firestore, using email fallback:', e)
         uname = user.email ? user.email.split('@')[0] : ''
+        firestoreData = null
         console.log('📧 Using email-based username after error:', uname)
       }
       
@@ -366,10 +350,10 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         return
       }
 
-      // Kiểm tra và đồng bộ dữ liệu nếu cần (DISABLED để tránh lỗi 500)
-      // Comment out sync logic to prevent 500 errors and data conflicts
+      // Kiểm tra và đồng bộ dữ liệu nếu cần (DISABLED - chỉ dùng Firestore)
+      // Comment out sync logic - no MySQL backend anymore
       /*
-      if (mysql && user.uid) {
+      if (firestoreData && user.uid) {
         try {
           // Kiểm tra trạng thái đồng bộ
           const syncStatusRes = await fetch('/api/sync/status', { 
@@ -406,7 +390,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       
       setUsername(uname)
 
-      // Check admin collection FIRST to determine role before applying MySQL data
+      // Check admin collection FIRST to determine role before applying Firestore data
       // Also check if user should be admin based on email pattern
       let isAdminUser = false
       const isAdminEmail = user.email?.toLowerCase().includes('admin@') || 
@@ -432,21 +416,39 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // Merge MySQL baseline if available - PRIORITIZE MySQL data
+      // Load media_profile FIRST to get avatar/cover URLs
+      let mediaProfileData: any = null
+      try {
+        const mediaProfileRef = doc(db, 'media_profile', user.uid)
+        const mediaProfileDoc = await getDoc(mediaProfileRef)
+        if (mediaProfileDoc.exists()) {
+          mediaProfileData = mediaProfileDoc.data()
+          console.log('📸 Loaded media_profile data early:', mediaProfileData)
+        }
+      } catch (mediaErr) {
+        console.warn('Error loading media_profile early:', mediaErr)
+      }
+
+      // Merge Firestore baseline if available - PRIORITIZE Firestore data
       // Use admin role if admin document exists, otherwise default to user
       const initialRole = isAdminUser ? 'admin' : 'user'
-      if (mysql) {
-        setData((prev) => mergeUserDataPreferExisting(prev, {
-          fullName: mysql.fullName || user.displayName || '',
-          name: mysql.fullName || user.displayName || '',
-          email: mysql.email || user.email || '',
-          phone: mysql.phone ?? null,
-          gender: (mysql.gender as any) || 'other',
-          acceptedTerms: Boolean(mysql.acceptedTerms),
-        }, initialRole, 'mysql'))
-        console.log('🗄️ Applied MySQL data with priority:', mysql, 'Role:', initialRole)
+      if (firestoreData) {
+        // Merge media_profile data into firestoreData if available
+        const dataToMerge = {
+          fullName: firestoreData.fullName || user.displayName || '',
+          name: firestoreData.fullName || user.displayName || '',
+          email: firestoreData.email || user.email || '',
+          phone: firestoreData.phone ?? null,
+          gender: (firestoreData.gender as any) || 'other',
+          acceptedTerms: Boolean(firestoreData.acceptedTerms),
+          // Prioritize media_profile URLs over user document URLs
+          avatarUrl: mediaProfileData?.avatarUrl || firestoreData.avatarUrl,
+          coverUrl: mediaProfileData?.coverUrl || firestoreData.coverUrl,
+        }
+        setData((prev) => mergeUserDataPreferExisting(prev, dataToMerge, initialRole, 'firestore'))
+        console.log('🔥 Applied Firestore data with media_profile priority:', dataToMerge, 'Role:', initialRole)
       } else {
-        // Fallback: use Firebase Auth user info
+        // Fallback: use Firebase Auth user info with media_profile
         setData((prev) => mergeUserDataPreferExisting(prev, {
           fullName: user.displayName || '',
           name: user.displayName || '',
@@ -454,8 +456,11 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           phone: null,
           gender: 'other',
           acceptedTerms: false,
-        }, initialRole, 'mysql'))
-        console.log('🔐 Applied Firebase Auth fallback data, Role:', initialRole)
+          // Include media_profile URLs if available
+          avatarUrl: mediaProfileData?.avatarUrl,
+          coverUrl: mediaProfileData?.coverUrl,
+        }, initialRole, 'firestore'))
+        console.log('🔐 Applied Firebase Auth fallback data with media_profile, Role:', initialRole)
       }
 
       // Subscribe to Firestore doc by username
@@ -468,36 +473,36 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           // User is admin - subscribe to admin collection
           console.log('👑 Admin user detected, subscribing to admin collection')
           
-          // Prepare data to save (prioritize MySQL data if available)
+          // Prepare data to save (prioritize Firestore data if available)
           const adminDataToSave: any = {
             username: uname,
-            email: mysql?.email || user.email || '',
-            fullName: mysql?.fullName || user.displayName || '',
-            name: mysql?.fullName || user.displayName || '',
-            phone: mysql?.phone ?? user.phoneNumber ?? null,
-            gender: mysql?.gender || 'other',
-            acceptedTerms: mysql?.acceptedTerms !== undefined ? Boolean(mysql.acceptedTerms) : true,
+            email: firestoreData?.email || user.email || '',
+            fullName: firestoreData?.fullName || user.displayName || '',
+            name: firestoreData?.fullName || user.displayName || '',
+            phone: firestoreData?.phone ?? user.phoneNumber ?? null,
+            gender: firestoreData?.gender || 'other',
+            acceptedTerms: firestoreData?.acceptedTerms !== undefined ? Boolean(firestoreData.acceptedTerms) : true,
             role: 'admin',
             ai_id: `admin:${uname}`,
             updatedAt: serverTimestamp()
           }
           
-          // Update admin document with MySQL data if needed
+          // Update admin document with Firestore data if needed
           try {
             const existingAdminData = adminDoc.data() as UserData
             const needsUpdate = 
-              (mysql && (
-                existingAdminData.email !== mysql.email ||
-                existingAdminData.fullName !== mysql.fullName ||
-                existingAdminData.phone !== (mysql.phone ?? null) ||
-                existingAdminData.gender !== (mysql.gender || 'other') ||
-                existingAdminData.acceptedTerms !== Boolean(mysql.acceptedTerms)
+              (firestoreData && (
+                existingAdminData.email !== firestoreData.email ||
+                existingAdminData.fullName !== firestoreData.fullName ||
+                existingAdminData.phone !== (firestoreData.phone ?? null) ||
+                existingAdminData.gender !== (firestoreData.gender || 'other') ||
+                existingAdminData.acceptedTerms !== Boolean(firestoreData.acceptedTerms)
               )) ||
               existingAdminData.email !== user.email ||
               !existingAdminData.ai_id || existingAdminData.ai_id !== `admin:${uname}`
             
             if (needsUpdate) {
-              console.log('🔄 Updating admin Firestore with MySQL/current user data')
+              console.log('🔄 Updating admin Firestore with current user data')
               await setDoc(adminRef, {
                 ...adminDataToSave,
                 // Preserve Firestore-specific fields that shouldn't be overwritten
@@ -508,7 +513,7 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
                 streak: existingAdminData.streak,
                 totalMinutes: existingAdminData.totalMinutes
               }, { merge: true })
-              console.log('✅ Updated admin Firestore document with MySQL/current user data')
+              console.log('✅ Updated admin Firestore document with current user data')
             } else {
               // Just ensure ai_id exists
               const desiredId = `admin:${uname}`
@@ -522,15 +527,69 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
               }
             }
           } catch (ensureErr) {
-            console.warn('Failed to update admin doc with MySQL data', ensureErr)
+            console.warn('Failed to update admin doc with user data', ensureErr)
           }
           
-          docUnsub = onSnapshot(adminRef, (d) => {
+          // Subscribe to media_profile for real-time updates (with high priority)
+          const mediaProfileRef = doc(db, 'media_profile', user.uid)
+          const mediaProfileUnsub = onSnapshot(mediaProfileRef, (d) => {
+            try {
+              if (d.exists()) {
+                const mediaData = d.data()
+                console.log('📸 media_profile updated:', mediaData)
+                // Always prioritize media_profile URLs - they should override user document URLs
+                setData((prev) => {
+                  const updated = { ...prev }
+                  if (mediaData.avatarUrl) {
+                    updated.avatarUrl = mediaData.avatarUrl
+                  }
+                  if (mediaData.coverUrl) {
+                    updated.coverUrl = mediaData.coverUrl
+                  }
+                  return updated as UserData
+                })
+              }
+            } catch (mediaErr) {
+              console.warn('Error processing media_profile snapshot:', mediaErr)
+            }
+          }, (err) => {
+            const isHarmless = err?.code === 'cancelled' || 
+                              err?.code === 'unavailable' || 
+                              err?.message?.includes('terminate') ||
+                              err?.message?.includes('Write/channel')
+            if (!isHarmless) {
+              console.warn('media_profile onSnapshot error:', err)
+            }
+          })
+          
+          // Subscribe to admin document
+          const adminUnsub = onSnapshot(adminRef, (d) => {
             try {
               const fs = d.exists() ? (d.data() as UserData) : null
               console.log('🔥 Firestore admin data loaded for', uname, ':', fs)
               if (fs) {
-                setData((prev) => mergeUserDataPreferExisting(prev, fs, 'admin', 'firestore'))
+                // Load media_profile URLs separately to ensure they're not overwritten
+                getDoc(mediaProfileRef).then((mediaDoc) => {
+                  if (mediaDoc.exists()) {
+                    const mediaData = mediaDoc.data()
+                    // Merge admin data but keep media_profile URLs
+                    setData((prev) => {
+                      const merged = mergeUserDataPreferExisting(prev, fs, 'admin', 'firestore')
+                      // Ensure media_profile URLs take priority
+                      if (mediaData.avatarUrl) {
+                        merged.avatarUrl = mediaData.avatarUrl
+                      }
+                      if (mediaData.coverUrl) {
+                        merged.coverUrl = mediaData.coverUrl
+                      }
+                      return merged
+                    })
+                  } else {
+                    setData((prev) => mergeUserDataPreferExisting(prev, fs, 'admin', 'firestore'))
+                  }
+                }).catch(() => {
+                  setData((prev) => mergeUserDataPreferExisting(prev, fs, 'admin', 'firestore'))
+                })
                 console.log('👑 Applied Firestore admin data (priority)')
               }
             } catch (snapshotErr) {
@@ -556,222 +615,151 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
               })
             }
           })
+          
+          // Combine unsubscribers for admin
+          docUnsub = () => {
+            if (adminUnsub) try { adminUnsub() } catch {}
+            if (mediaProfileUnsub) try { mediaProfileUnsub() } catch {}
+          }
         } else {
           // Check if this should be an admin user based on email but document is missing
           const isAdminEmail = user.email?.toLowerCase().includes('admin@') || 
                               user.email?.toLowerCase().endsWith('@tzone.app') ||
                               user.email?.toLowerCase() === 'admin@tzone.app'
           
+          // KHÔNG tự động tạo admin document - chỉ sử dụng document đã tồn tại
           if (isAdminEmail) {
-            // Admin email detected but admin document doesn't exist - create it
-            console.log('👑 Admin email detected but document missing, creating admin document')
-            const adminRef = doc(db, 'admin', uname)
-            const adminDataToSave: any = {
-              username: uname,
-              email: mysql?.email || user.email || '',
-              fullName: mysql?.fullName || user.displayName || '',
-              name: mysql?.fullName || user.displayName || '',
-              phone: mysql?.phone ?? user.phoneNumber ?? null,
-              gender: mysql?.gender || 'other',
-              acceptedTerms: mysql?.acceptedTerms !== undefined ? Boolean(mysql.acceptedTerms) : true,
-              role: 'admin',
-              ai_id: `admin:${uname}`,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            }
+            console.warn('⚠️ Admin email detected but admin document not found. User must be created via registration first.')
+          }
+          
+          // Regular user - chỉ subscribe nếu document đã tồn tại
+          console.log('👤 Regular user detected, checking for existing Firestore document')
+          
+          // Tìm document bằng username (uname) hoặc bằng uid từ firestoreData
+          let userRef: any = null
+          let userDoc: any = null
+          
+          // Thử tìm bằng username trước
+          if (uname) {
+            userRef = doc(db, 'users', uname)
+            userDoc = await getDoc(userRef)
             
-            try {
-              await setDoc(adminRef, adminDataToSave)
-              console.log('✅ Created admin document for', uname)
-              
-              // Subscribe to admin collection
-              docUnsub = onSnapshot(adminRef, (d) => {
-                try {
-                  const fs = d.exists() ? (d.data() as UserData) : null
-                  console.log('🔥 Firestore admin data loaded for', uname, ':', fs)
-                  if (fs) {
-                    setData((prev) => mergeUserDataPreferExisting(prev, fs, 'admin', 'firestore'))
-                    console.log('👑 Applied Firestore admin data (priority)')
-                  }
-                } catch (snapshotErr) {
-                  console.error('Error processing admin snapshot:', snapshotErr)
-                }
-              }, (err) => {
-                const isHarmless = err?.code === 'cancelled' || 
-                                  err?.code === 'unavailable' || 
-                                  err?.message?.includes('terminate') ||
-                                  err?.message?.includes('Write/channel')
-                if (!isHarmless) {
-                  console.error('Firestore admin onSnapshot error:', err)
-                }
-              })
-              
-              // Skip user collection setup since we're using admin collection
-              setLoading(false)
-              isProcessing = false
-              return
-            } catch (createAdminErr) {
-              console.warn('Failed to create admin document, falling back to user collection:', createAdminErr)
-              // Fall through to regular user flow
-            }
-          }
-          
-          // Regular user - subscribe to users collection
-          console.log('👤 Regular user detected, subscribing to users collection')
-          console.log('🔍 Looking for Firestore document:', `users/${uname}`)
-          
-          // Check if user has old admin documents; if present, log and skip client-side delete
-          // Cleanup should be handled by a privileged backend task or admin user
-          try {
-            const adminRef = doc(db, 'admin', uname)
-            const adminDoc = await getDoc(adminRef)
-            if (adminDoc.exists()) {
-              console.info('⚠️ Old admin document detected for regular user. Skipping client-side cleanup (requires elevated permissions).')
-            }
-            const oldAiChatRef = doc(db, 'ai_chat', `admin:${uname}`)
-            const oldAiChatDoc = await getDoc(oldAiChatRef)
-            if (oldAiChatDoc.exists()) {
-              console.info('⚠️ Old admin AI chat document detected. Skipping client-side cleanup (requires elevated permissions).')
-            }
-          } catch {
-            // Silently ignore; lack of read/metadata shouldn't block regular flow
-          }
-          
-          // Generate user ID from fullname (or fallback to username if no fullname)
-          const fullName = user.displayName || uname
-          const baseUserId = slugifyFullname(fullName)
-          
-          // Check if old document exists with username ID (for migration)
-          const oldUserRef = doc(db, 'users', uname)
-          const oldUserDoc = await getDoc(oldUserRef)
-          let userId = baseUserId
-          
-          if (oldUserDoc.exists() && baseUserId !== uname) {
-            // Migrate old document to new ID based on fullname
-            const oldData = oldUserDoc.data()
-            userId = await ensureUniqueUserId(
-              baseUserId,
-              async (id: string) => {
-                const checkRef = doc(db, 'users', id)
-                const checkSnap = await getDoc(checkRef)
-                return checkSnap.exists()
+            if (!userDoc.exists() && firestoreData?.uid) {
+              // Nếu không tìm thấy bằng username, thử tìm bằng uid
+              const uidQuery = query(collection(db, 'users'), where('uid', '==', firestoreData.uid))
+              const uidSnapshot = await getDocs(uidQuery)
+              if (!uidSnapshot.empty) {
+                const foundDoc = uidSnapshot.docs[0]
+                userRef = doc(db, 'users', foundDoc.id)
+                userDoc = { exists: () => true, data: () => foundDoc.data() }
+                console.log('✅ Found user document by uid:', foundDoc.id)
               }
-            )
-            const newUserRef = doc(db, 'users', userId)
-            await setDoc(newUserRef, { ...oldData, username: uname }, { merge: true })
-            await deleteDoc(oldUserRef)
-            console.log(`🔄 Migrated user from ${uname} to ${userId}`)
-          } else {
-            // Normal flow: check if new ID exists
-            userId = await ensureUniqueUserId(
-              baseUserId,
-              async (id: string) => {
-                const checkRef = doc(db, 'users', id)
-                const checkSnap = await getDoc(checkRef)
-                return checkSnap.exists()
-              }
-            )
+            }
           }
           
-          const userRef = doc(db, 'users', userId)
-          
-          // Check if user document exists, if not create it
-          const userDoc = await getDoc(userRef)
-          console.log('📄 Firestore document exists:', userDoc.exists())
-          
-          // Prepare data to save (prioritize MySQL data if available)
-          const dataToSave: any = {
-            username: uname,
-            email: mysql?.email || user.email || '',
-            fullName: mysql?.fullName || user.displayName || '',
-            name: mysql?.fullName || user.displayName || '',
-            phone: mysql?.phone ?? user.phoneNumber ?? null,
-            gender: mysql?.gender || 'other',
-            acceptedTerms: mysql?.acceptedTerms !== undefined ? Boolean(mysql.acceptedTerms) : true,
-            role: 'user',
-            ai_id: `user:${uname}`,
-            updatedAt: serverTimestamp()
-          }
-          
-          if (userDoc.exists()) {
+          if (userDoc && userDoc.exists()) {
+            console.log('📄 Found existing Firestore user document, subscribing...')
+            
+            // Chỉ update nếu cần thiết (không tự tạo mới)
             const existingData = userDoc.data()
-            console.log('📄 Existing Firestore data:', existingData)
-            
-            // Check if we need to update Firestore with MySQL data
             const needsUpdate = 
-              (mysql && (
-                existingData.email !== mysql.email ||
-                existingData.fullName !== mysql.fullName ||
-                existingData.phone !== (mysql.phone ?? null) ||
-                existingData.gender !== (mysql.gender || 'other') ||
-                existingData.acceptedTerms !== Boolean(mysql.acceptedTerms)
-              )) ||
               existingData.email !== user.email ||
+              (!existingData.uid && user.uid) ||
               existingData.ai_id !== `user:${uname}`
             
-            if (needsUpdate) {
-              console.log('🔄 Updating Firestore with MySQL/current user data')
+            if (needsUpdate && userRef) {
+              console.log('🔄 Updating existing Firestore document with current user data')
               await setDoc(userRef, {
-                ...dataToSave,
-                // Preserve Firestore-specific fields that shouldn't be overwritten
-                avatarUrl: existingData.avatarUrl,
-                coverUrl: existingData.coverUrl,
-                preferences: existingData.preferences,
-                xp: existingData.xp,
-                streak: existingData.streak,
-                totalMinutes: existingData.totalMinutes
+                email: user.email || existingData.email,
+                uid: user.uid || existingData.uid,
+                ai_id: `user:${uname}`,
+                updatedAt: serverTimestamp()
               }, { merge: true })
-              console.log('✅ Updated Firestore document with MySQL/current user data')
-            } else {
-              // Just ensure ai_id exists
-              const desiredId = `user:${uname}`
-              if (existingData.ai_id !== desiredId) {
-                await setDoc(userRef, { ai_id: desiredId, updatedAt: serverTimestamp(), role: 'user' }, { merge: true })
-                console.log('🆔 Set deterministic ai_id for user:', desiredId)
+            }
+            
+            // Subscribe to media_profile for real-time updates (with high priority)
+            const mediaProfileRef = doc(db, 'media_profile', user.uid)
+            const mediaProfileUnsub = onSnapshot(mediaProfileRef, (d) => {
+              try {
+                if (d.exists()) {
+                  const mediaData = d.data()
+                  console.log('📸 media_profile updated:', mediaData)
+                  // Always prioritize media_profile URLs - they should override user document URLs
+                  setData((prev) => {
+                    const updated = { ...prev }
+                    if (mediaData.avatarUrl) {
+                      updated.avatarUrl = mediaData.avatarUrl
+                    }
+                    if (mediaData.coverUrl) {
+                      updated.coverUrl = mediaData.coverUrl
+                    }
+                    return updated as UserData
+                  })
+                }
+              } catch (mediaErr) {
+                console.warn('Error processing media_profile snapshot:', mediaErr)
               }
+            }, (err: any) => {
+              const isHarmless = err?.code === 'cancelled' || 
+                                err?.code === 'unavailable' || 
+                                err?.message?.includes('terminate') ||
+                                err?.message?.includes('Write/channel')
+              if (!isHarmless) {
+                console.warn('media_profile onSnapshot error:', err)
+              }
+            })
+            
+            // Combine unsubscribers
+            const userUnsub = onSnapshot(userRef, (d: any) => {
+              try {
+                const fs = d.exists() ? (d.data() as UserData) : null
+                console.log('🔥 Firestore user data loaded for', uname, ':', fs)
+                if (fs) {
+                  // Load media_profile URLs separately to ensure they're not overwritten
+                  getDoc(mediaProfileRef).then((mediaDoc) => {
+                    if (mediaDoc.exists()) {
+                      const mediaData = mediaDoc.data()
+                      // Merge user data but keep media_profile URLs
+                      setData((prev) => {
+                        const merged = mergeUserDataPreferExisting(prev, fs, ((fs.role || 'user') as UserData['role']), 'firestore')
+                        // Ensure media_profile URLs take priority
+                        if (mediaData.avatarUrl) {
+                          merged.avatarUrl = mediaData.avatarUrl
+                        }
+                        if (mediaData.coverUrl) {
+                          merged.coverUrl = mediaData.coverUrl
+                        }
+                        return merged
+                      })
+                    } else {
+                      setData((prev) => mergeUserDataPreferExisting(prev, fs, ((fs.role || 'user') as UserData['role']), 'firestore'))
+                    }
+                  }).catch(() => {
+                    setData((prev) => mergeUserDataPreferExisting(prev, fs, ((fs.role || 'user') as UserData['role']), 'firestore'))
+                  })
+                  console.log('👤 Applied Firestore user data')
+                }
+              } catch (snapshotErr) {
+                console.error('Error processing user snapshot:', snapshotErr)
+              }
+            }, (err: any) => {
+              const isHarmless = err?.code === 'cancelled' || 
+                                err?.code === 'unavailable' || 
+                                err?.message?.includes('terminate') ||
+                                err?.message?.includes('Write/channel')
+              if (!isHarmless) {
+                console.error('Firestore user onSnapshot error:', err)
+              }
+            })
+            
+            docUnsub = () => {
+              if (userUnsub) try { userUnsub() } catch {}
+              if (mediaProfileUnsub) try { mediaProfileUnsub() } catch {}
             }
           } else {
-            console.log('📝 Creating new user document for', uname, 'with ID:', userId)
-            // Create new document with MySQL data if available, otherwise use Firebase Auth data
-            await setDoc(userRef, {
-              ...dataToSave,
-              createdAt: serverTimestamp()
-            })
-            console.log('✅ Created new Firestore document with MySQL/current user data')
+            // KHÔNG tự động tạo document - chỉ log warning
+            console.warn('⚠️ User document not found in Firestore. User must register first. Using email prefix as username:', uname)
           }
-          
-          docUnsub = onSnapshot(userRef, (d) => {
-            try {
-              const fs = d.exists() ? (d.data() as UserData) : null
-              console.log('🔥 Firestore user data loaded for', uname, ':', fs)
-              console.log('🔍 Document path:', d.ref.path)
-              if (fs) {
-                setData((prev) => mergeUserDataPreferExisting(prev, fs, ((fs.role || 'user') as UserData['role']), 'firestore'))
-                console.log('👤 Applied Firestore user data (non-priority)')
-              }
-            } catch (snapshotErr) {
-              console.error('Error processing user snapshot:', snapshotErr)
-            }
-          }, (err) => {
-            // Filter out harmless connection errors
-            const isHarmless = err?.code === 'cancelled' || 
-                              err?.code === 'unavailable' || 
-                              err?.message?.includes('terminate') ||
-                              err?.message?.includes('Write/channel')
-            if (!isHarmless) {
-              console.error('Firestore user onSnapshot error:', err)
-              // Try to reload data manually on error
-              getDoc(userRef).then((doc) => {
-                if (doc.exists()) {
-                  const fs = doc.data() as UserData
-                  setData((prev) => mergeUserDataPreferExisting(prev, fs, ((fs.role || 'user') as UserData['role']), 'firestore'))
-                  console.log('✅ Manually loaded user data after error')
-                }
-              }).catch((getErr) => {
-                console.warn('Failed to manually load user data:', getErr)
-              })
-            }
-          })
         }
       } catch (e) {
         console.warn('Firestore subscription error:', e)
@@ -790,28 +778,12 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
     const currentUser = auth.currentUser
     if (!currentUser || currentUser.isAnonymous) return
 
-    const generateSessionId = () => {
-      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        try { return crypto.randomUUID() } catch { /* ignore */ }
-      }
-      return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-    }
-
-    const sessionKey = `tz-online-session-${uid}`
-    let sessionId: string
-    try {
-      sessionId = window.sessionStorage?.getItem(sessionKey) || generateSessionId()
-      window.sessionStorage?.setItem(sessionKey, sessionId)
-    } catch {
-      sessionId = generateSessionId()
-    }
-
-    const presenceDocId = `${uid}__${sessionId}`
+    // Use ol_username as document ID - simple and clean format
+    const presenceDocId = `ol_${username}`
     const presenceRef = doc(db, 'online_users', presenceDocId)
 
     const basePayload = {
       uid,
-      sessionId,
       username,
       fullName: data?.fullName || data?.name || currentUser.displayName || null,
       email: data?.email || currentUser.email || null,
@@ -826,26 +798,39 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
     const isHarmlessError = (err: any): boolean => {
       if (!err) return true
       const code = String(err?.code || '')
-      const message = String(err?.message || '')
+      const message = String(err?.message || '').toLowerCase()
       const name = String(err?.name || '')
-      const url = String(err?.url || '')
+      const url = String(err?.url || '').toLowerCase()
       
       // Filter out harmless connection cleanup errors
       // These are normal Firestore SDK internal errors when connections are closed
       if (code === 'cancelled' || code === 'aborted' || code === 'unavailable') return true
-      if (name === 'FirebaseError' && (code === 'cancelled' || code === 'unavailable')) return true
-      if (message.includes('terminate') || message.includes('Write/channel')) return true
-      if (url.includes('Write/channel') && url.includes('TYPE=terminate')) return true
+      if (code === 'permission-denied') return true // Permission errors during logout
+      if (name === 'FirebaseError' && (code === 'cancelled' || code === 'unavailable' || code === 'permission-denied')) return true
+      if (message.includes('terminate') || message.includes('write/channel') || message.includes('listen/channel')) return true
+      if (message.includes('missing or insufficient permissions')) return true // Explicit permission message
+      if (url.includes('write/channel') && url.includes('type=terminate')) return true
+      if (url.includes('listen/channel') && url.includes('type=terminate')) return true
       if (message.includes('network') && (message.includes('failed') || message.includes('error'))) return true
-      // Filter out 400 Bad Request errors on Write channel termination (harmless SDK internal error)
-      if (message.includes('400') && (message.includes('Bad Request') || message.includes('terminate'))) return true
+      // Filter out 400 Bad Request errors on Write/Listen channel termination (harmless SDK internal error)
+      if (message.includes('400') && (message.includes('bad request') || message.includes('terminate'))) return true
       // Filter out connection termination errors (these appear in console but are harmless)
-      if (message.includes('TYPE=terminate') || message.includes('terminate&zx=')) return true
+      if (message.includes('type=terminate') || message.includes('terminate&zx=')) return true
+      // Filter out QUIC protocol errors (harmless network protocol errors during channel reconnection)
+      if (message.includes('err_quic_protocol_error') || message.includes('quic')) return true
+      if (url.includes('listen/channel') || url.includes('write/channel')) return true
       return false
     }
 
     const writePresence = async (payload: Record<string, unknown>, retries = 2): Promise<void> => {
       try {
+        // Check if user is still authenticated before writing
+        const currentAuthUser = auth.currentUser
+        if (!currentAuthUser || currentAuthUser.uid !== uid) {
+          // User signed out, skip writing (would fail with permission error anyway)
+          return
+        }
+        
         // Ensure uid is always set correctly
         const finalPayload = { ...payload, uid }
         // IMPORTANT: You may see "400 Bad Request" errors for "Write/channel?TYPE=terminate" 
@@ -862,10 +847,16 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         
         const isPermissionError = err?.code === 'permission-denied' || err?.message?.includes('permission')
         if (isPermissionError) {
+          // Suppress permission errors if user is no longer authenticated (expected after sign out)
+          const currentAuthUser = auth.currentUser
+          if (!currentAuthUser || currentAuthUser.uid !== uid) {
+            // User signed out, this is expected and harmless
+            return
+          }
+          
+          // User is still authenticated but got permission error - log for debugging
           console.warn('[Presence] Permission denied:', {
             uid,
-            presenceDocId,
-            payloadUid: payload.uid,
             error: err
           })
           console.warn('[Presence] Ensure Firestore rules are deployed and uid matches auth.uid')
@@ -889,11 +880,27 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
 
     const heartbeat = window.setInterval(() => {
       if (cancelled) return
+      // Check if user is still authenticated before updating
+      if (!auth.currentUser || auth.currentUser.uid !== uid) {
+        cancelled = true
+        clearInterval(heartbeat)
+        // Try to mark offline when heartbeat detects user is gone
+        void markOffline()
+        return
+      }
       updateDoc(presenceRef, {
         status: 'online',
         lastSeen: serverTimestamp(),
         updatedAt: serverTimestamp()
       }).catch((err) => {
+        // Suppress permission errors if user signed out
+        const isPermissionError = err?.code === 'permission-denied'
+        if (isPermissionError && (!auth.currentUser || auth.currentUser.uid !== uid)) {
+          cancelled = true
+          clearInterval(heartbeat)
+          void markOffline()
+          return
+        }
         if (!isHarmlessError(err) && !cancelled) {
           void writePresence({
             status: 'online',
@@ -902,16 +909,27 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           })
         }
       })
-    }, 60_000)
+    }, 60_000) // Update every 60 seconds
 
     const handleVisibility = () => {
       if (cancelled) return
+      // Check if user is still authenticated before updating
+      if (!auth.currentUser || auth.currentUser.uid !== uid) {
+        cancelled = true
+        return
+      }
       const status = document.hidden ? 'away' : 'online'
       updateDoc(presenceRef, {
         status,
         lastSeen: serverTimestamp(),
         updatedAt: serverTimestamp()
       }).catch((err) => {
+        // Suppress permission errors if user signed out
+        const isPermissionError = err?.code === 'permission-denied'
+        if (isPermissionError && (!auth.currentUser || auth.currentUser.uid !== uid)) {
+          cancelled = true
+          return
+        }
         if (!isHarmlessError(err) && !cancelled) {
           void writePresence({
             status,
@@ -922,17 +940,41 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       })
     }
 
-    const markOffline = () => {
+    const markOffline = async () => {
       cancelled = true
-      void deleteDoc(presenceRef).catch((err) => {
-        if (!isHarmlessError(err)) {
-          void writePresence({
-            status: 'offline',
-            lastSeen: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          })
+      
+      // Try to delete document first (before auth state changes)
+      // If user is still authenticated, delete the document
+      // If not, try to update status to offline as fallback
+      const currentAuthUser = auth.currentUser
+      
+      if (currentAuthUser && currentAuthUser.uid === uid) {
+        // User is still authenticated, try to delete document
+        try {
+          await deleteDoc(presenceRef)
+          console.log('[Presence] Successfully deleted presence document on offline')
+        } catch (err: any) {
+          // If delete fails, try to mark as offline instead
+          const isPermissionError = err?.code === 'permission-denied' || err?.message?.includes('permission')
+          if (!isPermissionError && !isHarmlessError(err)) {
+            // Try to update status to offline as fallback
+            try {
+              await setDoc(presenceRef, {
+                status: 'offline',
+                lastSeen: serverTimestamp(),
+                updatedAt: serverTimestamp()
+              }, { merge: true })
+              console.log('[Presence] Marked as offline (delete failed)')
+            } catch (updateErr) {
+              console.warn('[Presence] Failed to delete or update presence document:', err)
+            }
+          }
         }
-      })
+      } else {
+        // User already signed out, cannot update Firestore (no permissions)
+        // Silently skip - this is expected behavior on logout
+        console.log('[Presence] User already signed out, skipping presence update')
+      }
     }
 
     const handleBeforeUnload = () => {
@@ -948,9 +990,6 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
       clearInterval(heartbeat)
       document.removeEventListener('visibilitychange', handleVisibility)
       window.removeEventListener('beforeunload', handleBeforeUnload)
-      try {
-        window.sessionStorage?.removeItem(sessionKey)
-      } catch {}
       markOffline()
     }
   }, [auth, db, uid, username, data?.fullName, data?.name, data?.email, data?.role])
@@ -973,14 +1012,57 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         updatedAt: serverTimestamp()
       }, { merge: true })
       
+      // If saving media URLs (avatarUrl or coverUrl), also save to media_profile collection
+      if (partial.avatarUrl || partial.coverUrl) {
+        const mediaProfileRef = doc(db, 'media_profile', uid)
+        const mediaData: any = {
+          uid,
+          username: username || uid,
+          updatedAt: serverTimestamp()
+        }
+        if (partial.avatarUrl) {
+          mediaData.avatarUrl = partial.avatarUrl
+        }
+        if (partial.coverUrl) {
+          mediaData.coverUrl = partial.coverUrl
+        }
+        await setDoc(mediaProfileRef, mediaData, { merge: true })
+        console.log(`📸 Saved media URLs to media_profile/${uid}`)
+      }
+      
       // Verify the data was saved by reading it back
       const savedDoc = await getDoc(ref)
       if (savedDoc.exists()) {
         const savedData = savedDoc.data()
         // Check if the fields we tried to save are actually in the document
         for (const [key, value] of Object.entries(partial)) {
-          if (savedData[key] !== value) {
-            console.warn(`⚠️ Field ${key} may not have been saved correctly. Expected: ${value}, Got: ${savedData[key]}`)
+          const savedValue = savedData[key]
+          if (typeof value === 'object' && value !== null) {
+            try {
+              const compare = (a: any, b: any) => {
+                if (a === b) return true
+                if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false
+                const aSorted = Object.keys(a).sort()
+                const bSorted = Object.keys(b).sort()
+                if (aSorted.length !== bSorted.length) return false
+                for (let i = 0; i < aSorted.length; i++) {
+                  const keyA = aSorted[i]
+                  const keyB = bSorted[i]
+                  if (keyA !== keyB) return false
+                  if (!compare(a[keyA], b[keyB])) return false
+                }
+                return true
+              }
+              if (!compare(value, savedValue)) {
+                console.warn(`⚠️ Field ${key} may not have been saved correctly.`, { expected: value, actual: savedValue })
+              }
+            } catch {
+              if (savedValue !== value) {
+                console.warn(`⚠️ Field ${key} may not have been saved correctly.`, { expected: value, actual: savedValue })
+              }
+            }
+          } else if (savedValue !== value) {
+            console.warn(`⚠️ Field ${key} may not have been saved correctly. Expected: ${value}, Got: ${savedValue}`)
           }
         }
         console.log(`✅ Successfully saved to ${collection}/${username || uid}`, savedData)

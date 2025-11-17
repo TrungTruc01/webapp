@@ -65,6 +65,18 @@ export function Home() {
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
     }
   }, [isHome, location.pathname])
+  const displayName =
+    userData?.fullName ||
+    userData?.name ||
+    (profile as any)?.fullName ||
+    profile?.username ||
+    (profile as any)?.name ||
+    user?.displayName ||
+    (user?.email ? user.email.split('@')[0] : '') ||
+    'T-Zone User'
+
+  const displayInitial = (displayName || 'T').toString().trim().charAt(0).toUpperCase()
+
   return (
     <SurveyProvider userId={user?.uid || undefined}>
       <Box sx={{ pb: 8 }}>
@@ -101,8 +113,8 @@ export function Home() {
                       }}
                     >
                       {userData?.avatarUrl ? null : (
-                        (profile?.username || (profile as any)?.name || profile?.fullName || user?.displayName || (user?.email?.[0]) || 'T')
-                      ).toString().charAt(0).toUpperCase()}
+                        displayInitial
+                      )}
                     </Avatar>
                     <Box sx={{
                       position: 'absolute',
@@ -121,7 +133,7 @@ export function Home() {
                       Xin chào 👋
                     </Typography>
                     <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '14px', lineHeight: 1.2, mt: 0.3 }}>
-                      {profile?.username || (profile as any)?.name || profile?.fullName || user?.displayName || (user?.email?.split('@')[0]) || 'T-Zone User'}
+                      {displayName}
                     </Typography>
                   </Box>
                 </Stack>

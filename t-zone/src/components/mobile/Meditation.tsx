@@ -26,22 +26,28 @@ import {
   Nightlight,
   WbSunny,
   FilterList,
-  TrendingUp
+  History,
+  Favorite,
+  FavoriteBorder
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
-import { motion } from 'framer-motion'
+import { useState, useEffect, useCallback } from 'react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { collection, query, where, getDocs, getDoc, doc } from 'firebase/firestore'
+import { db } from '../../lib/firebase'
 import { useMeditationSessions, useAuth, useMeditations, useActivityLogs, useUserChallenges, useChallenges } from '../../hooks/useFirebase'
 import firebaseService from '../../services/firebaseService'
 import { useUserData } from '../../services/userData'
 import { updateAllUserPlansProgress } from '../../services/planProgressService'
+import { playCelebrationSound, getRandomCongratulation, speakCongratulation, loadVoices, generateAICongratulation } from '../../utils/soundUtils'
+import { MeditationPlayer } from './MeditationPlayer'
 
 
 export function Meditation() {
   const navigate = useNavigate()
   const { isAuthenticated, user } = useAuth()
   const { username } = useUserData() // Lấy username để lưu XP đúng document
-  const { addSession } = useMeditationSessions()
+  const { addSession, sessions: meditationSessions } = useMeditationSessions(50)
   const { items, loading } = useMeditations()
   const { addActivityLog } = useActivityLogs(50)
   const { updateProgress, userChallenges } = useUserChallenges()
@@ -51,11 +57,149 @@ export function Meditation() {
   const [searchTerm, setSearchTerm] = useState('')
   const [showDetail, setShowDetail] = useState(false)
   const [selectedMeditation, setSelectedMeditation] = useState<any>(null)
-  const [isPlaying, setIsPlaying] = useState(false)
+  const [isPlaying, _setIsPlaying] = useState(false)
+  const [showPlayer, setShowPlayer] = useState(false)
+  const [showHistory, setShowHistory] = useState(false)
+  const [showFavorites, setShowFavorites] = useState(false)
+  const [favorites, setFavorites] = useState<string[]>([])
+  const [showAIChat, setShowAIChat] = useState(true)
+  const [aiMessage, setAiMessage] = useState<string>('')
+  
+  // Load favorites from localStorage
+  useEffect(() => {
+    if (user?.uid) {
+      const savedFavorites = localStorage.getItem(`meditation_favorites_${user.uid}`)
+      if (savedFavorites) {
+        try {
+          setFavorites(JSON.parse(savedFavorites))
+        } catch (e) {
+          console.error('Error loading favorites:', e)
+        }
+      }
+    }
+  }, [user?.uid])
+  
+  // Save favorites to localStorage
+  const saveFavorites = (favs: string[]) => {
+    if (user?.uid) {
+      localStorage.setItem(`meditation_favorites_${user.uid}`, JSON.stringify(favs))
+      setFavorites(favs)
+    }
+  }
+  
+  // Toggle favorite
+  const toggleFavorite = (meditationId: string) => {
+    const newFavorites = favorites.includes(meditationId)
+      ? favorites.filter(id => id !== meditationId)
+      : [...favorites, meditationId]
+    saveFavorites(newFavorites)
+  }
+
+  // Function to analyze meditation data and generate personalized message
+  const analyzeAndGenerateMessage = useCallback((sessions: any[], _profile: any) => {
+    const meditationCount = sessions.length
+    
+    // Nếu chưa thiền lần nào trong 7 ngày
+    if (meditationCount === 0) {
+      return '🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!'
+    }
+
+    // Nếu đã thiền trong tuần
+    if (meditationCount >= 1 && meditationCount <= 2) {
+      return '👏 Tuyệt vời! Bạn đã thiền ' + meditationCount + ' buổi tuần này. Hãy duy trì thói quen này để cảm nhận sự thay đổi tích cực nhé!'
+    } else if (meditationCount >= 3 && meditationCount <= 4) {
+      return '🔥 Xuất sắc! ' + meditationCount + ' buổi thiền rồi! Bạn đang trên đà hoàn thành mục tiêu tuần này! Tiếp tục phát huy nhé!'
+    } else if (meditationCount >= 5) {
+      return '🏆 Wow! ' + meditationCount + ' buổi thiền trong tuần! Bạn thật kiên trì và tận tâm! Hãy tiếp tục nuôi dưỡng tâm trí mỗi ngày!'
+    }
+
+    // Phân tích thời lượng thiền trung bình
+    const totalDuration = sessions.reduce((sum, s) => sum + (s.completedDuration || s.duration || 0), 0)
+    const avgDuration = meditationCount > 0 ? totalDuration / meditationCount : 0
+
+    if (avgDuration >= 20) {
+      return '🌟 Bạn đang thiền với thời lượng rất tốt! Hãy tiếp tục duy trì để đạt được những lợi ích sâu sắc hơn!'
+    } else if (avgDuration >= 10) {
+      return '✨ Thời lượng thiền của bạn đang ổn định! Hãy thử tăng dần thời gian để có trải nghiệm tốt hơn!'
+    }
+
+    return '🧘 Tuyệt vời! Hãy tiếp tục hành trình thiền định của bạn để tìm thấy sự bình yên và cân bằng trong cuộc sống!'
+  }, [])
+
+  // Generate AI message based on user meditation data
+  useEffect(() => {
+    async function generateAIMessage() {
+      if (!user?.uid) {
+        setAiMessage('🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!')
+        return
+      }
+
+      try {
+        // Lấy dữ liệu thiền gần đây (7 ngày gần nhất)
+        const sevenDaysAgo = new Date()
+        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
+        
+        const recentSessionsQuery = query(
+          collection(db, 'meditation_sessions'),
+          where('userId', '==', user.uid),
+          where('date', '>=', sevenDaysAgo)
+        )
+        const sessionsSnapshot = await getDocs(recentSessionsQuery)
+        const recentSessions = sessionsSnapshot.docs.map(doc => doc.data())
+
+        // Lấy dữ liệu khảo sát/profile người dùng
+        const userProfileDoc = await getDoc(doc(db, 'users', user.uid))
+        const userProfile = userProfileDoc.data()
+
+        // Phân tích và tạo gợi ý
+        const message = analyzeAndGenerateMessage(recentSessions, userProfile)
+        setAiMessage(message)
+      } catch (error) {
+        console.error('Error generating AI message:', error)
+        setAiMessage('🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!')
+      }
+    }
+
+    generateAIMessage()
+  }, [user, analyzeAndGenerateMessage])
+
+  // Auto-hide AI chat after 10 seconds
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowAIChat(false)
+    }, 10000) // 10 seconds
+
+    return () => clearTimeout(timer)
+  }, [])
   
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
+  }, [])
+
+  // Load speech synthesis voices on component mount
+  useEffect(() => {
+    loadVoices().then(() => {
+      console.log('🗣️ Text-to-speech voices loaded for meditation')
+      
+      // Get all available voices for debugging
+      const voices = window.speechSynthesis?.getVoices() || []
+      console.log(`📢 Total voices available: ${voices.length}`)
+      
+      // Log Vietnamese voices if any
+      const viVoices = voices.filter(v => v.lang.startsWith('vi') || v.lang.includes('VN'))
+      if (viVoices.length > 0) {
+        console.log('🇻🇳 Vietnamese voices found:', viVoices.map(v => v.name))
+      } else {
+        console.log('⚠️ No Vietnamese voices found, will use default voice')
+      }
+    })
+    
+    // Ensure speech synthesis is ready
+    if ('speechSynthesis' in window) {
+      // This helps ensure voices are loaded in Chrome/Edge
+      window.speechSynthesis.getVoices()
+    }
   }, [])
 
   // Handle meditation selection
@@ -65,20 +209,52 @@ export function Meditation() {
   }
 
   // Handle starting meditation session
-  const handleStartMeditation = async (meditation: any) => {
+  const handleStartMeditation = async (_meditation: any) => {
     if (!isAuthenticated) {
       alert('Vui lòng đăng nhập để bắt đầu thiền!')
       return
     }
 
+    // Allow meditation without audioUrl if it has YouTube URL
+    // The player will handle YouTube URLs separately
+
+    // Prime speech synthesis on user interaction
+    // This ensures speech will work later when meditation completes
+    if ('speechSynthesis' in window) {
+      try {
+        // Create and immediately cancel a silent utterance
+        // This "unlocks" speech synthesis for later use
+        const silent = new SpeechSynthesisUtterance('')
+        silent.volume = 0
+        window.speechSynthesis.speak(silent)
+        window.speechSynthesis.cancel()
+        console.log('🔓 Speech synthesis primed for meditation completion')
+      } catch (e) {
+        console.log('Could not prime speech synthesis:', e)
+      }
+    }
+
+    // Close detail modal and show player
+    setShowDetail(false)
+    setShowPlayer(true)
+  }
+
+  // Handle meditation completion
+  const handleMeditationComplete = async (meditation: any) => {
+    if (!isAuthenticated) return
+
     try {
-      setIsPlaying(true)
+      // Check if meditation uses YouTube (has audio/video with Vietnamese already)
+      const { extractVideoId } = await import('../../utils/youtubeUtils')
+      const isYouTube = !!(meditation.audioUrl && extractVideoId(meditation.audioUrl)) || 
+                        !!(meditation.youtubeUrl && extractVideoId(meditation.youtubeUrl))
+      
       // Add meditation session to Firebase
       await addSession({
         meditationId: String(meditation.id),
         title: String(meditation.title || 'Bài thiền'),
         duration: typeof meditation.duration === 'number' ? meditation.duration : parseInt(String(meditation.duration || '0')), 
-        completedDuration: 0,
+        completedDuration: typeof meditation.duration === 'number' ? meditation.duration : parseInt(String(meditation.duration || '0')),
         rating: null as any,
         notes: '',
         date: new Date() as any
@@ -126,16 +302,55 @@ export function Meditation() {
         }
       }
       
-      // Simulate meditation session
-      setTimeout(() => {
-        setIsPlaying(false)
-        alert(`Hoàn thành bài thiền: ${meditation.title}`)
-      }, 2000) // Simulate 2 seconds for demo
+      // 🎉 Play celebration sound and speak congratulation message
+      console.log('🧘 Meditation completed! Triggering celebration...')
       
+      // Play celebration sound immediately
+      playCelebrationSound()
+      console.log('🎵 Sound playing...')
+      
+      // Generate AI congratulation message with context
+      try {
+        const duration = typeof meditation.duration === 'number' 
+          ? meditation.duration 
+          : parseInt(String(meditation.duration || '0'))
+        
+        const context = {
+          activityType: 'meditation' as const,
+          duration: duration // in minutes
+        }
+        
+        // Generate AI message (with fallback if AI fails)
+        const congratulationMsg = await generateAICongratulation(context)
+        console.log('💬 AI Message:', congratulationMsg)
+        
+        // Only speak if NOT using YouTube (YouTube videos already have Vietnamese audio)
+        if (!isYouTube) {
+        // Speak the congratulation message
+        setTimeout(() => {
+          console.log('🗣️ Starting speech...')
+          speakCongratulation(congratulationMsg)
+        }, 300)
+        } else {
+          console.log('🔇 Skipping text-to-speech (YouTube video already has Vietnamese audio)')
+        }
+        
+        // Show success message with congratulation
+        alert(`${congratulationMsg}\n\nBài thiền: ${meditation.title}`)
+      } catch (error) {
+        console.error('Error generating AI message:', error)
+        // Fallback to random message
+        const fallback = getRandomCongratulation()
+        // Only speak if NOT using YouTube
+        if (!isYouTube) {
+        setTimeout(() => speakCongratulation(fallback), 300)
+        } else {
+          console.log('🔇 Skipping text-to-speech (YouTube video already has Vietnamese audio)')
+        }
+        alert(`${fallback}\n\nBài thiền: ${meditation.title}`)
+      }
     } catch (error) {
-      console.error('Error starting meditation:', error)
-      setIsPlaying(false)
-      alert('Có lỗi xảy ra khi bắt đầu thiền!')
+      console.error('Error completing meditation:', error)
     }
   }
 
@@ -193,6 +408,24 @@ export function Meditation() {
       case 'Nâng cao': return '#ef4444'
       default: return '#6b7280'
     }
+  }
+
+  // Show player if active
+  if (showPlayer && selectedMeditation) {
+    return (
+      <MeditationPlayer
+        meditation={selectedMeditation}
+        onBack={() => {
+          setShowPlayer(false)
+          setSelectedMeditation(null)
+        }}
+        onComplete={() => {
+          handleMeditationComplete(selectedMeditation)
+          setShowPlayer(false)
+          setSelectedMeditation(null)
+        }}
+      />
+    )
   }
 
   return (
@@ -262,25 +495,129 @@ export function Meditation() {
         >
           🧘 Thiền
         </Typography>
-        <IconButton 
-          sx={{
-            color: '#00E0C7',
-            background: 'rgba(0, 224, 199, 0.1)',
-            backdropFilter: 'blur(10px)',
-            border: '1px solid rgba(0, 224, 199, 0.2)',
-            borderRadius: '12px',
-            '&:hover': {
-              background: 'rgba(0, 224, 199, 0.2)',
-              transform: 'scale(1.05)',
-              boxShadow: '0 0 20px rgba(0, 224, 199, 0.3)'
-            }
-          }}
-        >
-          <TrendingUp />
-        </IconButton>
+        <Stack direction="row" spacing={1}>
+          <IconButton 
+            onClick={() => setShowFavorites(true)}
+            sx={{
+              color: favorites.length > 0 ? '#FF6B6B' : '#00E0C7',
+              background: favorites.length > 0 ? 'rgba(255, 107, 107, 0.1)' : 'rgba(0, 224, 199, 0.1)',
+              backdropFilter: 'blur(10px)',
+              border: favorites.length > 0 ? '1px solid rgba(255, 107, 107, 0.2)' : '1px solid rgba(0, 224, 199, 0.2)',
+              borderRadius: '12px',
+              '&:hover': {
+                background: favorites.length > 0 ? 'rgba(255, 107, 107, 0.2)' : 'rgba(0, 224, 199, 0.2)',
+                transform: 'scale(1.05)',
+                boxShadow: favorites.length > 0 ? '0 0 20px rgba(255, 107, 107, 0.3)' : '0 0 20px rgba(0, 224, 199, 0.3)'
+              }
+            }}
+          >
+            <Favorite />
+          </IconButton>
+          <IconButton 
+            onClick={() => setShowHistory(true)}
+            sx={{
+              color: '#00E0C7',
+              background: 'rgba(0, 224, 199, 0.1)',
+              backdropFilter: 'blur(10px)',
+              border: '1px solid rgba(0, 224, 199, 0.2)',
+              borderRadius: '12px',
+              '&:hover': {
+                background: 'rgba(0, 224, 199, 0.2)',
+                transform: 'scale(1.05)',
+                boxShadow: '0 0 20px rgba(0, 224, 199, 0.3)'
+              }
+            }}
+          >
+            <History />
+          </IconButton>
+        </Stack>
       </Stack>
 
       <Container maxWidth={false} sx={{ px: 3, py: 3, position: 'relative', zIndex: 1, pb: 4 }}>
+        {/* AI Chat Bubble */}
+        <AnimatePresence>
+          {showAIChat && (
+            <motion.div
+              initial={{ opacity: 0, y: -20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.3 }}
+            >
+              <Paper
+                elevation={0}
+                sx={{
+                  background: 'linear-gradient(135deg, rgba(0, 70, 60, 0.95) 0%, rgba(0, 50, 45, 0.95) 100%)',
+                  backdropFilter: 'blur(20px)',
+                  border: '1px solid rgba(0, 255, 178, 0.25)',
+                  borderRadius: '20px',
+                  p: 2,
+                  mb: 3,
+                  position: 'relative',
+                  overflow: 'hidden',
+                  boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)'
+                }}
+              >
+                <Stack direction="row" spacing={1.5} alignItems="flex-start">
+                  {/* Robot Avatar */}
+                  <Box
+                    sx={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: '14px',
+                      background: 'linear-gradient(135deg, #00FFB2, #00DFA2)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '28px',
+                      flexShrink: 0,
+                      boxShadow: '0 4px 12px rgba(0, 255, 178, 0.3)'
+                    }}
+                  >
+                    🤖
+                  </Box>
+
+                  {/* Chat Content */}
+                  <Stack spacing={0} sx={{ flex: 1, pt: 0.5 }}>
+                    <Typography
+                      variant="body1"
+                      sx={{
+                        color: '#FFFFFF',
+                        fontFamily: 'Inter, sans-serif',
+                        fontSize: '14px',
+                        lineHeight: 1.5,
+                        fontWeight: 500,
+                        pr: 4
+                      }}
+                    >
+                      {aiMessage || '🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!'}
+                    </Typography>
+                  </Stack>
+
+                  {/* Close Button */}
+                  <IconButton
+                    size="small"
+                    onClick={() => setShowAIChat(false)}
+                    sx={{
+                      position: 'absolute',
+                      top: 12,
+                      right: 12,
+                      color: 'rgba(255, 255, 255, 0.5)',
+                      width: 24,
+                      height: 24,
+                      '&:hover': {
+                        color: '#fff',
+                        background: 'rgba(255, 255, 255, 0.1)'
+                      }
+                    }}
+                  >
+                    <Typography sx={{ fontSize: '18px' }}>✕</Typography>
+                  </IconButton>
+                </Stack>
+              </Paper>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Search and Filters */}
         <motion.div
           initial={{ opacity: 0, y: 20 }}
@@ -473,7 +810,7 @@ export function Meditation() {
                       transform: 'translateY(-4px)'
                     }
                   }}
-                  onClick={() => handleMeditationSelect({ ...meditation, title, duration: durationLabel, level, rating, tags, thumbnail, category, instructor })}
+                  onClick={() => handleMeditationSelect({ ...meditation, title: title || meditation?.name || meditation?.title, name: meditation?.name, duration: durationLabel, level, rating, tags, thumbnail, imageUrl: meditation?.imageUrl || thumbnail, category, description: meditation?.description || '', instructor })}
                 >
                   {/* Thumbnail - Full width with overlay */}
                   <Box sx={{ 
@@ -514,6 +851,32 @@ export function Meditation() {
                         background: 'linear-gradient(135deg, rgba(0, 0, 0, 0.3) 0%, rgba(0, 0, 0, 0.1) 100%)'
                       }}
                     />
+                    {/* Favorite Button */}
+                    <IconButton
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        const meditationId = String(meditation?.id || meditation?.seqId || '')
+                        toggleFavorite(meditationId)
+                      }}
+                      sx={{
+                        position: 'absolute',
+                        top: 12,
+                        left: 12,
+                        background: 'rgba(0, 0, 0, 0.6)',
+                        backdropFilter: 'blur(10px)',
+                        color: favorites.includes(String(meditation?.id || meditation?.seqId || '')) ? '#FF6B6B' : '#F0F5F5',
+                        '&:hover': {
+                          background: 'rgba(0, 0, 0, 0.8)',
+                          transform: 'scale(1.1)'
+                        }
+                      }}
+                    >
+                      {favorites.includes(String(meditation?.id || meditation?.seqId || '')) ? (
+                        <Favorite />
+                      ) : (
+                        <FavoriteBorder />
+                      )}
+                    </IconButton>
                     {/* Duration Badge */}
                     <Box
                       sx={{
@@ -671,9 +1034,6 @@ export function Meditation() {
         }}
       >
         <DialogTitle sx={{ 
-          display: 'flex', 
-          alignItems: 'center', 
-          justifyContent: 'space-between',
           fontFamily: 'Poppins, Inter, sans-serif',
           fontWeight: 700,
           color: '#F0F5F5',
@@ -683,20 +1043,6 @@ export function Meditation() {
           WebkitTextFillColor: 'transparent'
         }}>
           🧘 Chi tiết bài thiền
-          <IconButton 
-            onClick={() => setShowDetail(false)} 
-            sx={{ 
-              color: '#7DAAA0',
-              background: 'rgba(125, 170, 160, 0.1)',
-              borderRadius: '12px',
-              '&:hover': {
-                background: 'rgba(125, 170, 160, 0.2)',
-                color: '#F0F5F5'
-              }
-            }}
-          >
-            ×
-          </IconButton>
         </DialogTitle>
         
         <DialogContent>
@@ -840,6 +1186,256 @@ export function Meditation() {
             }}
           >
             {isPlaying ? 'Đang thiền...' : 'Phát ngay'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* History Dialog */}
+      <Dialog 
+        open={showHistory} 
+        onClose={() => setShowHistory(false)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{ 
+          sx: { 
+            borderRadius: '28px',
+            background: 'rgba(10, 14, 19, 0.95)',
+            backdropFilter: 'blur(30px)',
+            border: '1px solid rgba(0, 255, 198, 0.2)',
+            color: '#F0F5F5',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)'
+          } 
+        }}
+      >
+        <DialogTitle sx={{ 
+          fontFamily: 'Poppins, Inter, sans-serif',
+          fontWeight: 700,
+          color: '#F0F5F5',
+          background: 'linear-gradient(135deg, #F0F5F5, #00FFC6)',
+          backgroundClip: 'text',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent'
+        }}>
+          📜 Lịch sử thiền
+        </DialogTitle>
+        
+        <DialogContent>
+          {meditationSessions.length === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <Typography sx={{ color: '#7DAAA0' }}>Chưa có lịch sử thiền</Typography>
+            </Box>
+          ) : (
+            <Stack spacing={2} sx={{ mt: 1 }}>
+              {meditationSessions.map((session: any) => (
+                <Paper
+                  key={session.id}
+                  sx={{
+                    p: 2,
+                    background: 'rgba(42, 42, 42, 0.4)',
+                    backdropFilter: 'blur(30px)',
+                    border: '1px solid rgba(0, 255, 198, 0.2)',
+                    borderRadius: '16px'
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                    <Box>
+                      <Typography sx={{ color: '#F0F5F5', fontWeight: 600, mb: 0.5 }}>
+                        {session.title || 'Bài thiền'}
+                      </Typography>
+                      <Stack direction="row" spacing={2} alignItems="center">
+                        <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'flex', alignItems: 'center' }}>
+                          <Timer sx={{ fontSize: 14, mr: 0.5 }} />
+                          {session.completedDuration || session.duration || 0} phút
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: '#7DAAA0' }}>
+                          {session.date ? new Date(session.date).toLocaleDateString('vi-VN', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          }) : ''}
+                        </Typography>
+                      </Stack>
+                    </Box>
+                  </Stack>
+                </Paper>
+              ))}
+            </Stack>
+          )}
+        </DialogContent>
+        
+        <DialogActions sx={{ p: 3 }}>
+          <Button 
+            onClick={() => setShowHistory(false)}
+            sx={{ 
+              color: '#7DAAA0',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 600,
+              textTransform: 'none',
+              borderRadius: '20px',
+              px: 3,
+              py: 1.5,
+              '&:hover': {
+                background: 'rgba(125, 170, 160, 0.1)',
+                color: '#F0F5F5'
+              }
+            }}
+          >
+            Đóng
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Favorites Dialog */}
+      <Dialog 
+        open={showFavorites} 
+        onClose={() => setShowFavorites(false)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{ 
+          sx: { 
+            borderRadius: '28px',
+            background: 'rgba(10, 14, 19, 0.95)',
+            backdropFilter: 'blur(30px)',
+            border: '1px solid rgba(0, 255, 198, 0.2)',
+            color: '#F0F5F5',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)'
+          } 
+        }}
+      >
+        <DialogTitle sx={{ 
+          fontFamily: 'Poppins, Inter, sans-serif',
+          fontWeight: 700,
+          color: '#F0F5F5',
+          background: 'linear-gradient(135deg, #F0F5F5, #00FFC6)',
+          backgroundClip: 'text',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent'
+        }}>
+          ❤️ Bài thiền yêu thích
+        </DialogTitle>
+        
+        <DialogContent>
+          {favorites.length === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <FavoriteBorder sx={{ fontSize: 64, color: '#7DAAA0', mb: 2, opacity: 0.5 }} />
+              <Typography sx={{ color: '#7DAAA0' }}>Chưa có bài thiền yêu thích nào</Typography>
+              <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'block', mt: 1 }}>
+                Nhấn vào icon ❤️ trên các bài thiền để thêm vào yêu thích
+              </Typography>
+            </Box>
+          ) : (
+            <Stack spacing={2} sx={{ mt: 1 }}>
+              {(loading ? [] : items)
+                .filter((meditation: any) => {
+                  const meditationId = String(meditation?.id || meditation?.seqId || '')
+                  return favorites.includes(meditationId)
+                })
+                .map((meditation: any, index) => {
+                  const title = String(meditation?.title || meditation?.name || 'Bài thiền')
+                  const durationLabel = typeof meditation?.duration === 'number' ? `${meditation.duration} phút` : (meditation?.duration || '15 phút')
+                  const thumbnail = meditation?.thumbnail || meditation?.imageUrl || ''
+                  
+                  return (
+                    <Paper
+                      key={meditation.id || index}
+                      onClick={() => {
+                        setShowFavorites(false)
+                        handleMeditationSelect({ 
+                          ...meditation, 
+                          title: title || meditation?.name || meditation?.title, 
+                          name: meditation?.name, 
+                          duration: durationLabel, 
+                          thumbnail, 
+                          imageUrl: meditation?.imageUrl || thumbnail,
+                          description: meditation?.description || '',
+                          category: meditation?.category || ''
+                        })
+                      }}
+                      sx={{
+                        p: 2,
+                        background: 'rgba(42, 42, 42, 0.4)',
+                        backdropFilter: 'blur(30px)',
+                        border: '1px solid rgba(255, 107, 107, 0.2)',
+                        borderRadius: '16px',
+                        cursor: 'pointer',
+                        transition: 'all 0.3s ease',
+                        '&:hover': {
+                          border: '1px solid rgba(255, 107, 107, 0.4)',
+                          transform: 'translateY(-2px)',
+                          boxShadow: '0 8px 25px rgba(255, 107, 107, 0.2)'
+                        }
+                      }}
+                    >
+                      <Stack direction="row" spacing={2} alignItems="center">
+                        {thumbnail && (
+                          <Box
+                            component="img"
+                            src={thumbnail}
+                            alt={title}
+                            sx={{
+                              width: 80,
+                              height: 80,
+                              borderRadius: '12px',
+                              objectFit: 'cover'
+                            }}
+                          />
+                        )}
+                        <Box sx={{ flex: 1 }}>
+                          <Typography sx={{ color: '#F0F5F5', fontWeight: 600, mb: 0.5 }}>
+                            {title}
+                          </Typography>
+                          <Stack direction="row" spacing={2} alignItems="center">
+                            <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'flex', alignItems: 'center' }}>
+                              <Timer sx={{ fontSize: 14, mr: 0.5 }} />
+                              {durationLabel}
+                            </Typography>
+                            <IconButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                const meditationId = String(meditation?.id || meditation?.seqId || '')
+                                toggleFavorite(meditationId)
+                              }}
+                              sx={{
+                                color: '#FF6B6B',
+                                padding: 0.5,
+                                '&:hover': {
+                                  background: 'rgba(255, 107, 107, 0.1)'
+                                }
+                              }}
+                            >
+                              <Favorite fontSize="small" />
+                            </IconButton>
+                          </Stack>
+                        </Box>
+                      </Stack>
+                    </Paper>
+                  )
+                })}
+            </Stack>
+          )}
+        </DialogContent>
+        
+        <DialogActions sx={{ p: 3 }}>
+          <Button 
+            onClick={() => setShowFavorites(false)}
+            sx={{ 
+              color: '#7DAAA0',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 600,
+              textTransform: 'none',
+              borderRadius: '20px',
+              px: 3,
+              py: 1.5,
+              '&:hover': {
+                background: 'rgba(125, 170, 160, 0.1)',
+                color: '#F0F5F5'
+              }
+            }}
+          >
+            Đóng
           </Button>
         </DialogActions>
       </Dialog>

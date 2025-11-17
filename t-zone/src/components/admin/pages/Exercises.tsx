@@ -3,6 +3,7 @@ import { collection, getDocs, updateDoc, deleteDoc, doc, setDoc } from 'firebase
 import { db } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
+import { extractYouTubeChapters, convertChaptersToExercises, detectCategory, detectDifficulty, fetchYouTubeVideoInfo, extractVideoId, getYouTubeThumbnail } from '../../../utils/youtubeUtils'
 
 type Exercise = {
   id: string
@@ -19,7 +20,7 @@ type Exercise = {
   instructions: string[]
   benefits: string[]
   // Optional list of sub-exercises (for workout routines)
-  exercises?: Array<{ name: string; sets?: number; reps?: number; rest?: number; duration?: number; weight?: number }>
+  exercises?: Array<{ name: string; sets?: number; reps?: number; rest?: number; duration?: number; weight?: number; startTime?: number }> // startTime in seconds
   createdAt: Date
   updatedAt: Date
 }
@@ -38,6 +39,24 @@ const difficultyLabels = {
   advanced: '🔴 Nâng cao'
 }
 
+// Helper function to convert seconds to MM:SS format
+function formatTime(seconds: number | undefined): string {
+  if (seconds === undefined || seconds === null || isNaN(seconds)) return ''
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  return `${mins}:${String(secs).padStart(2, '0')}`
+}
+
+// Helper function to parse MM:SS or M:SS to seconds
+function parseTimeToSeconds(timeStr: string): number | undefined {
+  if (!timeStr || !timeStr.trim()) return undefined
+  const parts = timeStr.trim().split(':').map(Number)
+  if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+    return parts[0] * 60 + parts[1]
+  }
+  return undefined
+}
+
 export default function Exercises() {
   const { uid, loading: authLoading } = useUserData()
   const [exercises, setExercises] = useState<Exercise[]>([])
@@ -46,7 +65,10 @@ export default function Exercises() {
   const [filterCategory, setFilterCategory] = useState<string>('all')
   const [filterDifficulty, setFilterDifficulty] = useState<string>('all')
   const [showModal, setShowModal] = useState(false)
+  const [showYouTubeModal, setShowYouTubeModal] = useState(false)
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null)
+  const [extractingChapters, setExtractingChapters] = useState(false)
+  const [youtubeUrl, setYoutubeUrl] = useState('')
   const [formData, setFormData] = useState({
     name: '',
     category: 'cardio' as Exercise['category'],
@@ -60,7 +82,7 @@ export default function Exercises() {
     equipment: '',
     instructions: '',
     benefits: '',
-    exercises: [] as Array<{ name: string; sets?: number; reps?: number; rest?: number; duration?: number; weight?: number }>
+    exercises: [] as Array<{ name: string; sets?: number; reps?: number; rest?: number; duration?: number; weight?: number; startTime?: number }>
   })
 
   // Load exercises
@@ -137,6 +159,7 @@ export default function Exercises() {
             if (e.rest !== undefined && e.rest !== null && e.rest !== ('' as any)) obj.rest = Number(e.rest)
             if (e.duration !== undefined && e.duration !== null && e.duration !== ('' as any)) obj.duration = Number(e.duration)
             if (e.weight !== undefined && e.weight !== null && e.weight !== ('' as any)) obj.weight = Number(e.weight)
+            if (e.startTime !== undefined && e.startTime !== null && e.startTime !== ('' as any)) obj.startTime = Number(e.startTime)
             return obj
           })
           .filter((e): e is Record<string, any> => e !== null),
@@ -233,6 +256,122 @@ export default function Exercises() {
     setShowModal(true)
   }
 
+  const handleOpenYouTubeModal = () => {
+    setYoutubeUrl('')
+    setShowYouTubeModal(true)
+  }
+
+  const handleCloseYouTubeModal = () => {
+    setShowYouTubeModal(false)
+    setYoutubeUrl('')
+    setExtractingChapters(false)
+  }
+
+  // Extract and auto-fill from YouTube
+  const handleExtractFromYouTube = async () => {
+    if (!youtubeUrl) {
+      toast.error('Vui lòng nhập URL video YouTube')
+      return
+    }
+
+    setExtractingChapters(true)
+    try {
+      // First, get basic video info (this works without proxy)
+      const videoId = extractVideoId(youtubeUrl)
+      if (!videoId) {
+        toast.error('❌ URL không hợp lệ. Vui lòng kiểm tra lại.')
+        setExtractingChapters(false)
+        return
+      }
+
+      const videoInfo = await fetchYouTubeVideoInfo(videoId)
+      
+      // Try to get chapters (may fail due to CORS, but that's OK)
+      let result
+      try {
+        result = await extractYouTubeChapters(youtubeUrl)
+      } catch (chapterError) {
+        console.warn('Could not extract chapters, continuing with basic info:', chapterError)
+        result = {
+          videoId,
+          title: videoInfo.title || 'Bài tập từ YouTube',
+          chapters: [],
+          error: 'Không thể lấy chapters tự động (có thể do CORS). Bạn có thể thêm bài tập thủ công.'
+        }
+      }
+
+      // Auto-detect category and difficulty from title
+      const detectedCategory = detectCategory(result.title, result.title)
+      const detectedDifficulty = detectDifficulty(result.title, result.title)
+
+      // Extract clean description - use title if no description available
+      const cleanDescription = result.title 
+        ? `${result.title} - Bài tập được tạo từ video YouTube`
+        : 'Bài tập được tạo từ video YouTube'
+
+      // Calculate total duration from chapters
+      let totalDuration = 30 // default
+      if (result.chapters.length > 0) {
+        const lastChapter = result.chapters[result.chapters.length - 1]
+        totalDuration = Math.ceil((lastChapter.endTime || lastChapter.startTime + 60) / 60)
+      }
+
+      // Convert chapters to exercises
+      const exercisesFromChapters = result.chapters.length > 0
+        ? convertChaptersToExercises(result.chapters, youtubeUrl)
+        : []
+
+      // Get YouTube thumbnail
+      const thumbnailUrl = getYouTubeThumbnail(videoId, 'high')
+
+      // Auto-fill form data
+      setFormData({
+        name: result.title || 'Bài tập từ YouTube',
+        category: detectedCategory,
+        muscleGroup: 'Toàn thân', // Default, user can change
+        difficulty: detectedDifficulty,
+        duration: totalDuration,
+        calories: Math.round(totalDuration * 6.67), // Rough estimate: ~200 cal per 30 min
+        description: cleanDescription,
+        videoUrl: youtubeUrl,
+        imageUrl: thumbnailUrl, // Auto-fill with YouTube thumbnail
+        equipment: '',
+        instructions: '',
+        benefits: '',
+        exercises: exercisesFromChapters.map((ex) => {
+          // Ensure startTime is always included when available from chapters
+          return {
+            name: ex.name,
+            duration: ex.duration,
+            startTime: ex.startTime !== undefined && ex.startTime !== null ? Number(ex.startTime) : undefined, // Start time in seconds from chapter
+            sets: undefined,
+            reps: undefined,
+            rest: undefined,
+            weight: undefined
+          }
+        }).filter(ex => ex.name) // Only include exercises with names
+      })
+
+      // Close YouTube modal and open main form
+      setShowYouTubeModal(false)
+      setShowModal(true)
+      setYoutubeUrl('')
+
+      if (result.chapters.length > 0) {
+        toast.success(`✅ Đã tìm thấy ${result.chapters.length} bài tập và tự động điền thông tin!`)
+      } else {
+        toast.success('✅ Đã lấy thông tin video! Bạn có thể thêm bài tập thủ công trong form.')
+        toast.info('💡 Tip: Nếu video có chapters, bạn có thể copy description từ YouTube và paste vào phần "Hướng dẫn" để parse timestamps.')
+      }
+    } catch (error) {
+      console.error('Error extracting from YouTube:', error)
+      toast.error('❌ Có lỗi xảy ra khi lấy dữ liệu từ video. Vui lòng thử lại hoặc nhập thủ công.')
+    } finally {
+      setExtractingChapters(false)
+    }
+  }
+
+
   if (authLoading || loading) {
     return (
       <div className="text-center py-20">
@@ -254,13 +393,22 @@ export default function Exercises() {
             Tổng số: <span className="text-orange-400 font-semibold">{exercises.length}</span> bài tập
           </p>
         </div>
-        <button
-          onClick={handleAddNew}
-          className="px-6 py-3 bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center gap-2"
-        >
-          <span className="text-xl">➕</span>
-          Thêm bài tập mới
-        </button>
+        <div className="flex gap-3">
+          <button
+            onClick={handleOpenYouTubeModal}
+            className="px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center gap-2"
+          >
+            <span className="text-xl">🎬</span>
+            Thêm từ YouTube
+          </button>
+          <button
+            onClick={handleAddNew}
+            className="px-6 py-3 bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center gap-2"
+          >
+            <span className="text-xl">➕</span>
+            Thêm bài tập mới
+          </button>
+        </div>
       </div>
 
       {/* Filters */}
@@ -294,7 +442,7 @@ export default function Exercises() {
           >
             <option value="all">🎯 Tất cả độ khó</option>
             {Object.entries(difficultyLabels).map(([key, label]) => (
-              <option key={key} value={key}>{label}</option>
+              <option key={key} value={key} style={{ whiteSpace: 'nowrap' }}>{label}</option>
             ))}
           </select>
         </div>
@@ -452,7 +600,7 @@ export default function Exercises() {
                     className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-orange-500/50"
                   >
                     {Object.entries(difficultyLabels).map(([key, label]) => (
-                      <option key={key} value={key}>{label}</option>
+                      <option key={key} value={key} style={{ whiteSpace: 'nowrap' }}>{label}</option>
                     ))}
                   </select>
                 </div>
@@ -554,7 +702,7 @@ export default function Exercises() {
                     type="button"
                     onClick={() => setFormData({
                       ...formData,
-                      exercises: [...(formData.exercises || []), { name: '', sets: undefined, reps: undefined, rest: undefined }]
+                      exercises: [...(formData.exercises || []), { name: '', sets: undefined, reps: undefined, rest: undefined, startTime: undefined }]
                     })}
                     className="px-3 py-1.5 bg-orange-500/20 hover:bg-orange-500/30 text-orange-300 rounded-md text-sm"
                   >
@@ -567,7 +715,20 @@ export default function Exercises() {
                 ) : (
                   <div className="space-y-3">
                     {formData.exercises.map((item, idx) => (
-                      <div key={idx} className="grid grid-cols-1 md:grid-cols-6 gap-2 bg-white/5 border border-white/10 rounded-lg p-3">
+                      <div key={idx} className="grid grid-cols-1 md:grid-cols-7 gap-2 bg-white/5 border border-white/10 rounded-lg p-3">
+                        <input
+                          type="text"
+                          placeholder="0:00"
+                          value={formatTime(item.startTime)}
+                          onChange={(e) => {
+                            const next = [...formData.exercises]
+                            const seconds = parseTimeToSeconds(e.target.value)
+                            next[idx] = { ...next[idx], startTime: seconds }
+                            setFormData({ ...formData, exercises: next })
+                          }}
+                          className="bg-transparent border border-white/10 rounded-md px-3 py-2 text-white outline-none focus:border-orange-500/50"
+                          title="Thời gian bắt đầu (MM:SS), ví dụ: 0:00, 0:38, 1:13"
+                        />
                         <input
                           type="text"
                           placeholder={`Tên bài #${idx + 1}`}
@@ -645,7 +806,7 @@ export default function Exercises() {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-white/80 mb-2">URL Video</label>
+                  <label className="block text-sm font-medium text-white/80 mb-2">URL Video YouTube</label>
                   <input
                     type="url"
                     value={formData.videoUrl}
@@ -676,6 +837,77 @@ export default function Exercises() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* YouTube Import Modal */}
+      {showYouTubeModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-gradient-to-br from-gray-900 to-gray-800 rounded-2xl border border-white/10 max-w-2xl w-full shadow-2xl">
+            <div className="sticky top-0 bg-gradient-to-r from-blue-500/20 to-purple-500/20 border-b border-white/10 p-6 backdrop-blur-sm">
+              <h2 className="text-2xl font-bold text-white flex items-center gap-2">
+                <span>🎬</span>
+                Thêm bài tập từ YouTube
+              </h2>
+              <p className="text-white/60 text-sm mt-1">
+                Nhập link video YouTube có chapters để tự động tạo bài tập
+              </p>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-white/80 mb-2">
+                  URL Video YouTube *
+                </label>
+                <input
+                  type="url"
+                  value={youtubeUrl}
+                  onChange={(e) => setYoutubeUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=..."
+                  className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-blue-500/50"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !extractingChapters) {
+                      handleExtractFromYouTube()
+                    }
+                  }}
+                />
+                <p className="text-xs text-white/50 mt-2">
+                  💡 Video cần có chapters (timestamps) trong description để tự động tạo các bài tập.
+                  <br />
+                  ⚠️ Nếu không lấy được chapters tự động (do CORS), hệ thống vẫn sẽ điền thông tin cơ bản và bạn có thể thêm bài tập thủ công.
+                </p>
+              </div>
+
+              <div className="flex gap-3 pt-4">
+                <button
+                  type="button"
+                  onClick={handleCloseYouTubeModal}
+                  disabled={extractingChapters}
+                  className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg font-semibold text-white transition-colors"
+                >
+                  ❌ Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExtractFromYouTube}
+                  disabled={extractingChapters || !youtubeUrl}
+                  className="flex-1 px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 disabled:from-gray-500 disabled:to-gray-600 disabled:cursor-not-allowed rounded-lg font-semibold text-white shadow-lg transition-all flex items-center justify-center gap-2"
+                >
+                  {extractingChapters ? (
+                    <>
+                      <span className="inline-block w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                      <span>Đang lấy dữ liệu...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>🔍</span>
+                      <span>Lấy dữ liệu và điền form</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

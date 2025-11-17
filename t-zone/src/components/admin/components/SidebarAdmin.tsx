@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
+import { collection, getDocs } from 'firebase/firestore'
+import { getFirebase } from '../../../lib/firebase'
 
 const MENU_SECTIONS = [
   {
@@ -13,11 +16,9 @@ const MENU_SECTIONS = [
     items: [
       { label: 'Người dùng', path: '/admin/users', icon: '👥' },
       { label: 'Bài tập', path: '/admin/exercises', icon: '🏋️' },
-      { label: 'Khám phá', path: '/admin/explore', icon: '⚡' },
       { label: 'Hoạt động', path: '/admin/activities', icon: '🏃' },
       { label: 'Dinh dưỡng', path: '/admin/nutrition', icon: '🥗' },
       { label: 'Thiền', path: '/admin/meditation', icon: '🧘' },
-      { label: 'Thư viện Media', path: '/admin/media', icon: '🎬' },
     ]
   },
   {
@@ -45,6 +46,146 @@ const MENU_SECTIONS = [
 ]
 
 export function SidebarAdmin() {
+  const env = (import.meta as any)?.env ?? {}
+  const API_BASE = env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+  const ENABLE_ADMIN_API = String(env?.VITE_ENABLE_ADMIN_API ?? 'false').toLowerCase() === 'true'
+
+  const [quickStats, setQuickStats] = useState({
+    newUsers: 0,
+    activities: 0,
+    online: 0
+  })
+  const [statsLoading, setStatsLoading] = useState(true)
+
+  useEffect(() => {
+    let mounted = true
+
+    const toDate = (value: any): Date | null => {
+      if (value === null || value === undefined) return null
+      if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+      if (typeof value === 'number') {
+        const date = new Date(value)
+        return Number.isNaN(date.getTime()) ? null : date
+      }
+      if (typeof value === 'string') {
+        const date = new Date(value)
+        return Number.isNaN(date.getTime()) ? null : date
+      }
+      if (typeof value === 'object' && typeof value?.toDate === 'function') {
+        try {
+          const date = value.toDate()
+          return Number.isNaN(date.getTime()) ? null : date
+        } catch {
+          return null
+        }
+      }
+      return null
+    }
+
+    const loadStats = async () => {
+      const { auth, db } = getFirebase()
+      if (!auth.currentUser) {
+        setStatsLoading(false)
+        return
+      }
+
+      const now = new Date()
+      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      const ONLINE_TIMEOUT_MS = 2 * 60 * 1000
+
+      let newUsersTodayValue = 0
+      let todayActivitiesValue = 0
+
+      if (API_BASE && ENABLE_ADMIN_API) {
+        try {
+          const token = await auth.currentUser.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/overview`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            }
+          })
+          if (response.ok) {
+            const data = await response.json()
+            newUsersTodayValue = Number(data?.newUsersToday ?? data?.overview?.newUsersToday ?? 0)
+            todayActivitiesValue = Number(data?.activeUsers ?? data?.overview?.activeUsers ?? 0)
+          } else {
+            console.warn('[Sidebar] Overview API returned status', response.status)
+          }
+        } catch (apiError) {
+          console.warn('[Sidebar] Unable to load overview stats from API:', apiError)
+        }
+      }
+
+      if (!newUsersTodayValue || newUsersTodayValue < 0) {
+        const usersSnap = await getDocs(collection(db, 'users'))
+        newUsersTodayValue = usersSnap.docs.filter(docSnap => {
+          const created = toDate(docSnap.data()?.createdAt ?? docSnap.id)
+          return created ? created >= startOfDay : false
+        }).length
+      }
+
+      if (!todayActivitiesValue || todayActivitiesValue < 0) {
+        const [runningSnap, meditationSnap, nutritionSnap] = await Promise.all([
+          getDocs(collection(db, 'running_sessions')),
+          getDocs(collection(db, 'meditation_sessions')),
+          getDocs(collection(db, 'nutrition_logs'))
+        ])
+
+        const countToday = (snap: typeof runningSnap) =>
+          snap.docs.filter(docSnap => {
+            const data = docSnap.data()
+            const created = toDate(
+              data?.createdAt ??
+              data?.startTime ??
+              data?.endTime ??
+              data?.date ??
+              docSnap.id
+            )
+            return created ? created >= startOfDay : false
+          }).length
+
+        todayActivitiesValue = countToday(runningSnap) + countToday(meditationSnap) + countToday(nutritionSnap)
+      }
+
+      let onlineCount = 0
+      try {
+        const onlineSnap = await getDocs(collection(db, 'online_users'))
+        onlineCount = onlineSnap.docs.reduce((acc, docSnap) => {
+          const data = docSnap.data()
+          const lastSeen = toDate(
+            data?.lastSeen ??
+            data?.updatedAt ??
+            data?.timestamp ??
+            data?.connectedAt
+          )
+          const status = String(data?.status ?? 'online').toLowerCase()
+          if (!lastSeen || status === 'offline') return acc
+          return (now.getTime() - lastSeen.getTime()) <= ONLINE_TIMEOUT_MS ? acc + 1 : acc
+        }, 0)
+      } catch (err) {
+        console.warn('[Sidebar] Unable to read online_users collection:', err)
+      }
+
+      if (mounted) {
+        setQuickStats({
+          newUsers: newUsersTodayValue,
+          activities: todayActivitiesValue,
+          online: onlineCount
+        })
+        setStatsLoading(false)
+      }
+    }
+
+    void loadStats()
+
+    return () => {
+      mounted = false
+    }
+  }, [API_BASE, ENABLE_ADMIN_API])
+
   return (
     <aside className="hidden lg:block w-64 shrink-0">
       <div className="sticky top-4 space-y-3">
@@ -102,17 +243,23 @@ export function SidebarAdmin() {
           <div className="space-y-2 text-sm">
             <div className="flex justify-between items-center">
               <span className="text-white/60">Người dùng mới</span>
-              <span className="font-semibold text-green-400">+24</span>
+              <span className="font-semibold text-green-400">
+                {statsLoading ? '...' : `+${quickStats.newUsers.toLocaleString()}`}
+              </span>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-white/60">Hoạt động</span>
-              <span className="font-semibold text-blue-400">1,234</span>
+              <span className="font-semibold text-blue-400">
+                {statsLoading ? '...' : quickStats.activities.toLocaleString()}
+              </span>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-white/60">Đang online</span>
               <div className="flex items-center gap-1">
                 <span className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-                <span className="font-semibold">156</span>
+                <span className="font-semibold">
+                  {statsLoading ? '...' : quickStats.online.toLocaleString()}
+                </span>
               </div>
             </div>
           </div>

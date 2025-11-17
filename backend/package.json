@@ -11,6 +11,7 @@
     "lint": "echo \"No linter configured\""
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.81.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/multer": "^2.0.0",
     "bcryptjs": "^3.0.2",

@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { query } from '../config/db';
-import { getAdminFirestore, slugifyFullname, ensureUniqueUserId } from '../utils';
+import { getAdminFirestore, getAdminApp, createUserDocumentId, ensureUniqueUserId } from '../utils';
 import { dualWrite } from '../services/dualStore';
 
 // Thống kê tổng quan
@@ -922,9 +922,12 @@ export const createUser = async (req: Request, res: Response) => {
     
     // Create in Firebase first (primary for users)
     const adminDb = getAdminFirestore();
+    const adminApp = getAdminApp();
+    const auth = adminApp.auth();
+    const authIdentifiers = await resolveAuthIdentifiers(adminDb, userId);
     
-    // Generate user ID from fullname instead of random
-    const baseUserId = slugifyFullname(fullName);
+    // Generate user ID from username with "user_" prefix
+    const baseUserId = createUserDocumentId(username || email.split('@')[0]);
     const userId = await ensureUniqueUserId(adminDb, 'users', baseUserId);
     
     const userRef = adminDb.collection('users').doc(userId);
@@ -1054,8 +1057,23 @@ export const updateUser = async (req: Request, res: Response) => {
 export const deleteUser = async (req: Request, res: Response) => {
   try {
     const { userId } = req.params;
-    
+    const { email: providedEmail, authUid: providedAuthUid } = (req.body || {}) as {
+      email?: string
+      authUid?: string
+    };
+
+    if (!userId) {
+      return res.status(400).json({ error: 'userId is required' });
+    }
+
     const adminDb = getAdminFirestore();
+    const adminApp = getAdminApp();
+    const auth = adminApp.auth();
+    const authIdentifiers = await resolveAuthIdentifiers(adminDb, userId, {
+      firebaseUid: providedAuthUid,
+      email: providedEmail
+    });
+
     await dualWrite({
       id: `user:${userId}`,
       firestore: {
@@ -1074,12 +1092,331 @@ export const deleteUser = async (req: Request, res: Response) => {
       }
     });
 
+    await cleanupFirestoreUserData(adminDb, userId);
+    await cleanupMysqlUserData(userId);
+    await deleteAuthAccount(auth, authIdentifiers);
+
     res.json({ success: true });
   } catch (error) {
     console.error('Error deleting user:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 };
+
+type FirestoreCleanupConfig = {
+  collection: string
+  field: string
+}
+
+type FirestoreInstance = ReturnType<typeof getAdminFirestore>
+
+const FIRESTORE_DOCUMENT_COLLECTIONS = [
+  'user_challenge_state',
+  'user_stats',
+  'user_profiles'
+]
+
+const FIRESTORE_COLLECTION_CLEANUP_CONFIG: FirestoreCleanupConfig[] = [
+  { collection: 'run_activities', field: 'userId' },
+  { collection: 'running_sessions', field: 'userId' },
+  { collection: 'activity_logs', field: 'userId' },
+  { collection: 'meditation_sessions', field: 'userId' },
+  { collection: 'meditation_logs', field: 'userId' },
+  { collection: 'nutrition_entries', field: 'userId' },
+  { collection: 'nutrition_logs', field: 'userId' },
+  { collection: 'user_challenges', field: 'userId' },
+  { collection: 'user_workouts', field: 'userId' },
+  { collection: 'user_plans', field: 'userId' },
+  { collection: 'user_devices', field: 'userId' },
+  { collection: 'user_reminders', field: 'userId' },
+  { collection: 'notifications', field: 'userId' },
+  { collection: 'support_tickets', field: 'userId' },
+  { collection: 'support_requests', field: 'userId' },
+  { collection: 'fcm_tokens', field: 'userId' },
+  { collection: 'ai_chat', field: 'userId' },
+  { collection: 'ai_feedback', field: 'userId' },
+  { collection: 'XP_user', field: 'userId' },
+  { collection: 'online_users', field: 'uid' }
+]
+
+async function deleteDocsByField(
+  db: FirestoreInstance,
+  collection: string,
+  field: string,
+  value: string
+) {
+  const batchSize = 300
+  let hasMore = true
+
+  while (hasMore) {
+    const snapshot = await db.collection(collection).where(field, '==', value).limit(batchSize).get()
+    if (snapshot.empty) {
+      hasMore = false
+      break
+    }
+
+    const batch = db.batch()
+    snapshot.docs.forEach(docSnap => batch.delete(docSnap.ref))
+    await batch.commit()
+
+    if (snapshot.size < batchSize) {
+      hasMore = false
+    }
+  }
+}
+
+async function cleanupFirestoreUserData(db: FirestoreInstance, userId: string) {
+  await Promise.all(
+    FIRESTORE_DOCUMENT_COLLECTIONS.map(async collection => {
+      try {
+        await db.collection(collection).doc(userId).delete()
+      } catch (err) {
+        console.warn(`[deleteUser] Failed to delete document ${collection}/${userId}:`, err)
+      }
+    })
+  )
+
+  for (const cfg of FIRESTORE_COLLECTION_CLEANUP_CONFIG) {
+    try {
+      await deleteDocsByField(db, cfg.collection, cfg.field, userId)
+    } catch (err) {
+      console.warn(`[deleteUser] Failed to clean collection ${cfg.collection}:`, err)
+    }
+  }
+}
+
+async function cleanupMysqlUserData(userId: string) {
+  const tables = [
+    'personal_info',
+    'user_profiles',
+    'workout_logs',
+    'activity_logs',
+    'run_activities',
+    'nutrition_logs',
+    'user_meditations',
+    'user_meditation_sessions',
+    'user_challenges',
+    'rankings',
+    'reports',
+    'user_reports',
+    'user_stats',
+    'notifications',
+    'smartwatch_data',
+    'support_requests',
+    'support_tickets'
+  ]
+
+  for (const table of tables) {
+    try {
+      await query(`DELETE FROM ${table} WHERE user_id = ?`, [userId])
+    } catch (err) {
+      console.warn(`[deleteUser] Failed to delete rows from ${table}:`, err)
+    }
+  }
+}
+
+type AuthIdentifiers = {
+  firebaseUid?: string | null
+  email?: string | null
+}
+
+async function resolveAuthIdentifiers(db: FirestoreInstance, userId: string): Promise<AuthIdentifiers> {
+  let firebaseUid: string | null | undefined
+  let email: string | null | undefined
+
+  try {
+    const [rows] = await query<import('mysql2/promise').RowDataPacket[]>(
+      `SELECT firebase_uid, email FROM users WHERE id = ? LIMIT 1`,
+      [userId]
+    )
+    firebaseUid = rows?.[0]?.firebase_uid ?? null
+    email = rows?.[0]?.email ?? null
+  } catch (err) {
+    console.warn('[deleteUser] Unable to read firebase_uid/email from MySQL:', err)
+  }
+
+  if (!firebaseUid || !email) {
+    try {
+      const docSnap = await db.collection('users').doc(userId).get()
+      if (docSnap.exists) {
+        const data = docSnap.data() as Record<string, any> | undefined
+        if (!firebaseUid) {
+          const candidates = [
+            data?.firebaseUid,
+            data?.firebase_uid,
+            data?.authUid,
+            data?.auth_uid,
+            data?.uid,
+            data?.userId
+          ]
+          for (const candidate of candidates) {
+            if (candidate && typeof candidate === 'string' && candidate.trim()) {
+              firebaseUid = candidate.trim()
+              break
+            }
+          }
+        }
+        if (!email) {
+          const emailCandidate = data?.email ?? data?.mail ?? null
+          if (emailCandidate && typeof emailCandidate === 'string' && emailCandidate.trim()) {
+            email = emailCandidate.trim()
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[deleteUser] Unable to read Firestore user document when resolving auth identifiers:', err)
+    }
+  }
+
+  return { firebaseUid: firebaseUid ?? null, email: email ?? null }
+}
+
+async function deleteAuthAccount(auth: import('firebase-admin').auth.Auth, identifiers: AuthIdentifiers) {
+  const attempted = new Set<string>()
+
+  if (identifiers.firebaseUid && identifiers.firebaseUid.trim()) {
+    const uid = identifiers.firebaseUid.trim()
+    attempted.add(uid)
+    try {
+      await auth.deleteUser(uid)
+      console.log(`[deleteUser] Deleted Firebase Auth user ${uid}`)
+      return
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        console.info(`[deleteUser] Firebase Auth user ${uid} already removed`)
+      } else {
+        console.warn(`[deleteUser] Failed to delete Firebase Auth user ${uid}:`, err)
+      }
+    }
+  }
+
+  if (identifiers.email && identifiers.email.trim()) {
+    try {
+      const userRecord = await auth.getUserByEmail(identifiers.email.trim())
+      if (userRecord?.uid && !attempted.has(userRecord.uid)) {
+        await auth.deleteUser(userRecord.uid)
+        console.log(`[deleteUser] Deleted Firebase Auth user ${userRecord.uid} (resolved via email ${identifiers.email})`)
+      }
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        console.info(`[deleteUser] Firebase Auth email ${identifiers.email} already removed`)
+      } else {
+        console.warn(`[deleteUser] Failed to delete Firebase Auth user via email ${identifiers.email}:`, err)
+      }
+    }
+  }
+}
+
+type AuthIdentifiers = {
+  firebaseUid?: string | null
+  email?: string | null
+}
+
+async function resolveAuthIdentifiers(
+  db: FirestoreInstance,
+  userId: string,
+  fallback?: AuthIdentifiers
+): Promise<AuthIdentifiers> {
+  let firebaseUid: string | null | undefined = fallback?.firebaseUid ?? null
+  let email: string | null | undefined = fallback?.email ?? null
+
+  try {
+    const [rows] = await query<import('mysql2/promise').RowDataPacket[]>(
+      `SELECT firebase_uid, email FROM users WHERE id = ? LIMIT 1`,
+      [userId]
+    )
+    if (!firebaseUid) {
+      const candidate = rows?.[0]?.firebase_uid
+      if (candidate && typeof candidate === 'string' && candidate.trim()) {
+        firebaseUid = candidate.trim()
+      }
+    }
+    if (!email) {
+      const emailCandidate = rows?.[0]?.email
+      if (emailCandidate && typeof emailCandidate === 'string' && emailCandidate.trim()) {
+        email = emailCandidate.trim()
+      }
+    }
+  } catch (err) {
+    console.warn('[deleteUser] Unable to read firebase_uid/email from MySQL:', err)
+  }
+
+  if (!firebaseUid || !email) {
+    try {
+      const docSnap = await db.collection('users').doc(userId).get()
+      if (docSnap.exists) {
+        const data = docSnap.data() as Record<string, any> | undefined
+        if (!firebaseUid) {
+          const candidates = [
+            data?.firebaseUid,
+            data?.firebase_uid,
+            data?.authUid,
+            data?.auth_uid,
+            data?.uid,
+            data?.userId
+          ]
+          for (const candidate of candidates) {
+            if (candidate && typeof candidate === 'string' && candidate.trim()) {
+              firebaseUid = candidate.trim()
+              break
+            }
+          }
+        }
+        if (!email) {
+          const emailCandidate = data?.email ?? data?.mail ?? null
+          if (emailCandidate && typeof emailCandidate === 'string' && emailCandidate.trim()) {
+            email = emailCandidate.trim()
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[deleteUser] Unable to inspect Firestore user document when resolving auth identifiers:', err)
+    }
+  }
+
+  return {
+    firebaseUid: firebaseUid ?? null,
+    email: email ?? null
+  }
+}
+
+async function deleteAuthAccount(auth: import('firebase-admin').auth.Auth, identifiers: AuthIdentifiers) {
+  const attempted = new Set<string>()
+
+  if (identifiers.firebaseUid && identifiers.firebaseUid.trim()) {
+    const uid = identifiers.firebaseUid.trim()
+    attempted.add(uid)
+    try {
+      await auth.deleteUser(uid)
+      console.log(`[deleteUser] Deleted Firebase Auth user ${uid}`)
+      return
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        console.info(`[deleteUser] Firebase Auth user ${uid} already removed`)
+      } else {
+        console.warn(`[deleteUser] Failed to delete Firebase Auth user ${uid}:`, err)
+      }
+    }
+  }
+
+  if (identifiers.email && identifiers.email.trim()) {
+    try {
+      const userRecord = await auth.getUserByEmail(identifiers.email.trim())
+      if (userRecord?.uid && !attempted.has(userRecord.uid)) {
+        await auth.deleteUser(userRecord.uid)
+        console.log(
+          `[deleteUser] Deleted Firebase Auth user ${userRecord.uid} (resolved via email ${identifiers.email})`
+        )
+      }
+    } catch (err: any) {
+      if (err?.code === 'auth/user-not-found') {
+        console.info(`[deleteUser] Firebase Auth email ${identifiers.email} already removed`)
+      } else {
+        console.warn(`[deleteUser] Failed to delete Firebase Auth user via email ${identifiers.email}:`, err)
+      }
+    }
+  }
+}
 
 export const createActivity = async (req: Request, res: Response) => {
   try {

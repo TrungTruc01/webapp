@@ -1,5 +1,5 @@
 // Meditation service (Firebase-only)
-import { collection, getDocs, doc, getDoc, setDoc, updateDoc, deleteDoc } from 'firebase/firestore'
+import { collection, getDocs, doc, getDoc, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore'
 import { db } from '../lib/firebase'
 
 export interface Meditation {
@@ -13,6 +13,7 @@ export interface Meditation {
   status: 'hiển thị' | 'ẩn';
   audioUrl?: string;
   imageUrl?: string;
+  youtubeUrl?: string;
   createdAt: string;
 }
 
@@ -25,6 +26,7 @@ export interface CreateMeditationData {
   status?: 'hiển thị' | 'ẩn';
   audioUrl?: string;
   imageUrl?: string;
+  youtubeUrl?: string;
 }
 
 export interface UpdateMeditationData extends Partial<CreateMeditationData> {}
@@ -85,11 +87,37 @@ class MeditationService {
     const createdAtRaw = m.createdAt || m.created_at || m.createdOn || m.created_on || m.timestamp || m.dateCreated
     const createdAt = parseDate(createdAtRaw)
     
+    // Try to get ID from various sources, prioritizing document ID
     const docIdParsed = m._docId ? parseInt(String(m._docId), 10) : NaN
-    const baseId = (typeof m.id === 'number' && !Number.isNaN(m.id)) ? m.id
-      : (typeof m.seqId === 'number' && !Number.isNaN(m.seqId)) ? m.seqId
-      : (!Number.isNaN(docIdParsed) ? docIdParsed : Date.now())
-    const idNum = Number(baseId)
+    let baseId: number
+    
+    // Priority 1: id field (if it's a valid number)
+    if (typeof m.id === 'number' && !Number.isNaN(m.id) && m.id > 0) {
+      baseId = m.id
+    }
+    // Priority 2: seqId field (if it's a valid number)
+    else if (typeof m.seqId === 'number' && !Number.isNaN(m.seqId) && m.seqId > 0) {
+      baseId = m.seqId
+    }
+    // Priority 3: document ID (if it's a valid number)
+    else if (!Number.isNaN(docIdParsed) && docIdParsed > 0) {
+      baseId = docIdParsed
+    }
+    // Priority 4: Try parsing id as string
+    else if (m.id && typeof m.id === 'string') {
+      const parsed = parseInt(m.id, 10)
+      if (!Number.isNaN(parsed) && parsed > 0) {
+        baseId = parsed
+      } else {
+        baseId = 0 // Invalid ID, will be handled later
+      }
+    }
+    // Fallback: use 0 (will need to be fixed)
+    else {
+      baseId = 0
+    }
+    
+    const idNum = baseId > 0 ? baseId : 0
     
     return {
       id: idNum,
@@ -102,6 +130,7 @@ class MeditationService {
       status: (m.status || 'hiển thị') as Meditation['status'],
       audioUrl: String(m.audioUrl || m.audio_url || m.audio || ''),
       imageUrl: String(m.imageUrl || m.image_url || m.image || ''),
+      youtubeUrl: String(m.youtubeUrl || m.youtube_url || m.youtube || ''),
       createdAt,
     }
   }
@@ -120,6 +149,7 @@ class MeditationService {
         return { success: true, data: [], total: 0 }
       }
 
+      // Prioritize 'meditations' (plural) to match Firestore rules
       const collectionNames = ['meditations', 'meditation', 'meditation_content', 'meditation_items']
       const allDocs: Array<{ id: string; data: any }> = []
 
@@ -156,9 +186,14 @@ class MeditationService {
         }
       }).filter((m): m is Meditation => m !== null)
 
-      // Merge unique by id
+      // Merge unique by id, filter out invalid IDs (0 or negative)
       const byId: Record<number, Meditation> = {}
       for (const m of normalized) {
+        // Skip meditations with invalid IDs
+        if (m.id <= 0) {
+          console.warn(`[MeditationService] Skipping meditation with invalid ID: ${m.id}`, m)
+          continue
+        }
         if (!byId[m.id] || (m.createdAt && (!byId[m.id].createdAt || m.createdAt > byId[m.id].createdAt))) {
           byId[m.id] = m
         }
@@ -212,17 +247,69 @@ class MeditationService {
    */
   async getMeditationById(id: number): Promise<ApiResponse<Meditation>> {
     try {
-      // Try singular first
-      let ref = doc(db, 'meditation', String(id))
-      let snap = await getDoc(ref)
-      if (!snap.exists()) {
-        ref = doc(db, 'meditations', String(id))
-        snap = await getDoc(ref)
+      const docResult = await this.findDocumentById(id)
+      if (!docResult || !docResult.exists) {
+        return { success: false, error: 'Not found' }
       }
-      if (!snap.exists()) return { success: false, error: 'Not found' }
-      return { success: true, data: this.normalize({ id, ...snap.data() }) }
+      
+      const snap = await getDoc(docResult.ref)
+      const data = snap.data()
+      const dataObj = data || {}
+      return { success: true, data: this.normalize({ id, ...dataObj }) }
     } catch (error) {
       return { success: false, error: (error as Error).message }
+    }
+  }
+
+  /**
+   * Get next sequential ID
+   */
+  private async getNextId(): Promise<number> {
+    try {
+      // Directly query Firestore to avoid recursion
+      const { getFirebase } = await import('../lib/firebase')
+      const { auth: firebaseAuth } = getFirebase()
+      
+      if (!firebaseAuth.currentUser || firebaseAuth.currentUser.isAnonymous) {
+        return 1
+      }
+
+      // Get all documents from meditations collection
+      const snap = await getDocs(collection(db, 'meditations'))
+      if (snap.empty) return 1
+      
+      // Extract IDs from document IDs and data
+      const ids: number[] = []
+      snap.docs.forEach(doc => {
+        // Try document ID first
+        const docIdNum = parseInt(doc.id, 10)
+        if (!isNaN(docIdNum) && docIdNum > 0) {
+          ids.push(docIdNum)
+        }
+        
+        // Try id field in data
+        const data = doc.data()
+        if (data.id) {
+          const idNum = typeof data.id === 'number' ? data.id : parseInt(String(data.id), 10)
+          if (!isNaN(idNum) && idNum > 0) {
+            ids.push(idNum)
+          }
+        }
+        
+        // Try seqId field in data
+        if (data.seqId) {
+          const seqIdNum = typeof data.seqId === 'number' ? data.seqId : parseInt(String(data.seqId), 10)
+          if (!isNaN(seqIdNum) && seqIdNum > 0) {
+            ids.push(seqIdNum)
+          }
+        }
+      })
+      
+      if (ids.length === 0) return 1
+      return Math.max(...ids) + 1
+    } catch (error) {
+      console.error('[MeditationService] Error getting next ID:', error)
+      return 1 // Fallback to 1
     }
   }
 
@@ -231,14 +318,64 @@ class MeditationService {
    */
   async createMeditation(data: CreateMeditationData): Promise<ApiResponse<Meditation>> {
     try {
-      const id = Date.now()
+      const { getFirebase } = await import('../lib/firebase')
+      const { auth: firebaseAuth } = getFirebase()
+      
+      // Check authentication
+      if (!firebaseAuth.currentUser || firebaseAuth.currentUser.isAnonymous) {
+        return { success: false, error: 'Authentication required' }
+      }
+
+      // Get next sequential ID
+      const id = await this.getNextId()
       const payload = { ...data, status: data.status || 'hiển thị', createdAt: new Date().toISOString(), seqId: id }
-      // Write to singular collection
-      await setDoc(doc(db, 'meditation', String(id)), payload)
+      // Write to meditations collection (plural) to match Firestore rules
+      // Use ID as document ID for easy lookup
+      await setDoc(doc(db, 'meditations', String(id)), payload)
       return { success: true, data: this.normalize({ id, ...payload }) }
     } catch (error) {
+      console.error('[MeditationService] Error creating meditation:', error)
       return { success: false, error: (error as Error).message }
     }
+  }
+
+  /**
+   * Find document by id or seqId field
+   */
+  private async findDocumentById(id: number): Promise<{ ref: any; exists: boolean } | null> {
+    // Use meditations (plural) collection to match Firestore rules
+    const collName = 'meditations'
+    
+    // Try by document ID first
+    let ref = doc(db, collName, String(id))
+    let snap = await getDoc(ref)
+    if (snap.exists()) {
+      return { ref, exists: true }
+    }
+    
+    // Try by id field
+    try {
+      const q1 = query(collection(db, collName), where('id', '==', id))
+      const snap1 = await getDocs(q1)
+      if (!snap1.empty) {
+        return { ref: doc(db, collName, snap1.docs[0].id), exists: true }
+      }
+    } catch (err) {
+      console.warn('[MeditationService] Error querying by id field:', err)
+    }
+    
+    // Try by seqId field
+    try {
+      const q2 = query(collection(db, collName), where('seqId', '==', id))
+      const snap2 = await getDocs(q2)
+      if (!snap2.empty) {
+        return { ref: doc(db, collName, snap2.docs[0].id), exists: true }
+      }
+    } catch (err) {
+      console.warn('[MeditationService] Error querying by seqId field:', err)
+    }
+    
+    return null
   }
 
   /**
@@ -246,18 +383,25 @@ class MeditationService {
    */
   async updateMeditation(id: number, data: UpdateMeditationData): Promise<ApiResponse<Meditation>> {
     try {
-      // Try singular first; if missing then plural
-      const refPrimary = doc(db, 'meditation', String(id))
-      const snapPrimary = await getDoc(refPrimary)
-      if (snapPrimary.exists()) {
-        await updateDoc(refPrimary, { ...data })
-      } else {
-        await updateDoc(doc(db, 'meditations', String(id)), { ...data })
+      const { getFirebase } = await import('../lib/firebase')
+      const { auth: firebaseAuth } = getFirebase()
+      
+      // Check authentication
+      if (!firebaseAuth.currentUser || firebaseAuth.currentUser.isAnonymous) {
+        return { success: false, error: 'Authentication required' }
       }
+
+      const docResult = await this.findDocumentById(id)
+      if (!docResult || !docResult.exists) {
+        return { success: false, error: 'Meditation not found' }
+      }
+      
+      await updateDoc(docResult.ref, { ...data, updatedAt: new Date().toISOString() })
       const current = await this.getMeditationById(id)
-      if (!current.success || !current.data) return { success: false, error: 'Not found' }
+      if (!current.success || !current.data) return { success: false, error: 'Not found after update' }
       return { success: true, data: current.data }
     } catch (error) {
+      console.error('[MeditationService] Error updating meditation:', error)
       return { success: false, error: (error as Error).message }
     }
   }
@@ -267,16 +411,23 @@ class MeditationService {
    */
   async deleteMeditation(id: number): Promise<ApiResponse<void>> {
     try {
-      // Try singular first; if missing then plural
-      const refPrimary = doc(db, 'meditation', String(id))
-      const snapPrimary = await getDoc(refPrimary)
-      if (snapPrimary.exists()) {
-        await deleteDoc(refPrimary)
-      } else {
-        await deleteDoc(doc(db, 'meditations', String(id)))
+      const { getFirebase } = await import('../lib/firebase')
+      const { auth: firebaseAuth } = getFirebase()
+      
+      // Check authentication
+      if (!firebaseAuth.currentUser || firebaseAuth.currentUser.isAnonymous) {
+        return { success: false, error: 'Authentication required' }
       }
+
+      const docResult = await this.findDocumentById(id)
+      if (!docResult || !docResult.exists) {
+        return { success: false, error: 'Meditation not found' }
+      }
+      
+      await deleteDoc(docResult.ref)
       return { success: true }
     } catch (error) {
+      console.error('[MeditationService] Error deleting meditation:', error)
       return { success: false, error: (error as Error).message }
     }
   }
@@ -286,19 +437,26 @@ class MeditationService {
    */
   async toggleMeditationStatus(id: number): Promise<ApiResponse<{ status: string }>> {
     try {
-      // Try singular first; if missing then plural
-      let ref = doc(db, 'meditation', String(id))
-      let snap = await getDoc(ref)
-      if (!snap.exists()) {
-        ref = doc(db, 'meditations', String(id))
-        snap = await getDoc(ref)
+      const { getFirebase } = await import('../lib/firebase')
+      const { auth: firebaseAuth } = getFirebase()
+      
+      // Check authentication
+      if (!firebaseAuth.currentUser || firebaseAuth.currentUser.isAnonymous) {
+        return { success: false, error: 'Authentication required' }
       }
-      if (!snap.exists()) return { success: false, error: 'Not found' }
+
+      const docResult = await this.findDocumentById(id)
+      if (!docResult || !docResult.exists) {
+        return { success: false, error: 'Meditation not found' }
+      }
+      
+      const snap = await getDoc(docResult.ref)
       const cur: any = snap.data()
       const next = cur.status === 'hiển thị' ? 'ẩn' : 'hiển thị'
-      await updateDoc(ref, { status: next })
+      await updateDoc(docResult.ref, { status: next, updatedAt: new Date().toISOString() })
       return { success: true, data: { status: next } }
     } catch (error) {
+      console.error('[MeditationService] Error toggling meditation status:', error)
       return { success: false, error: (error as Error).message }
     }
   }

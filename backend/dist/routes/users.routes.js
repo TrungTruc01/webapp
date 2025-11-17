@@ -4,6 +4,7 @@ const express_1 = require("express");
 const firebaseAuth_1 = require("../middlewares/firebaseAuth");
 const db_1 = require("../config/db");
 const utils_1 = require("../utils");
+const cloudinary = require('../utils/cloudinary');
 const router = (0, express_1.Router)();
 // Debug endpoint to check Firebase Auth info
 router.get('/debug-auth', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
@@ -124,6 +125,54 @@ router.get('/me', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
         // eslint-disable-next-line no-console
         console.error('GET /api/users/me failed:', err);
         return res.status(500).json({ message: 'Lỗi máy chủ', error: String(err) });
+    }
+});
+router.post('/:userId/avatar', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
+    try {
+        const { userId } = req.params;
+        const { file } = req.body; // file: base64, url local, ...
+        if (!file)
+            return res.status(400).json({ message: 'Thiếu file avatar' });
+        // Upload avatar cloudinary folder riêng
+        const result = await cloudinary.uploader.upload(file, {
+            folder: `user_uploads/${userId}/avatar`,
+            use_filename: true,
+            unique_filename: false,
+            resource_type: 'auto'
+        });
+        const avatarUrl = result.secure_url;
+        // Update MySQL
+        await (0, db_1.query)('UPDATE users SET avatar_url = ? WHERE id = ?', [avatarUrl, userId]);
+        // Update Firestore nếu muốn
+        // const db = getAdminApp().firestore();
+        // await db.collection('users').doc(userId).update({ avatarUrl });
+        return res.json({ avatarUrl });
+    }
+    catch (err) {
+        console.error('Lỗi upload avatar:', err);
+        return res.status(500).json({ error: String(err) });
+    }
+});
+router.post('/:userId/cover', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
+    try {
+        const { userId } = req.params;
+        const { file } = req.body;
+        if (!file)
+            return res.status(400).json({ message: 'Thiếu file cover' });
+        const result = await cloudinary.uploader.upload(file, {
+            folder: `user_uploads/${userId}/cover`,
+            use_filename: true,
+            unique_filename: false,
+            resource_type: 'auto'
+        });
+        const coverUrl = result.secure_url;
+        await (0, db_1.query)('UPDATE users SET cover_url = ? WHERE id = ?', [coverUrl, userId]);
+        // Firestore sample cũng tương tự nếu cần
+        return res.json({ coverUrl });
+    }
+    catch (err) {
+        console.error('Lỗi upload cover:', err);
+        return res.status(500).json({ error: String(err) });
     }
 });
 exports.default = router;

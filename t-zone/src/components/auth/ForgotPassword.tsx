@@ -1,119 +1,97 @@
-import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { AuthLayout } from './AuthLayout'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { sendPasswordResetEmail } from 'firebase/auth'
 import { getFirebase } from '../../lib/firebase'
-import { sendPasswordResetEmail, signInWithPhoneNumber } from 'firebase/auth'
-import { getRecaptchaVerifier, resetRecaptcha } from '../../services/recaptcha'
-import { normalizePhoneVN } from '../../services/phone'
-import { collection, getDocs, limit, query, where } from 'firebase/firestore'
+import { AuthLayout } from './AuthLayout'
 
 export function ForgotPassword() {
-  const [identifier, setIdentifier] = useState('') // email or phone
-  const [step, setStep] = useState<'choose' | 'sms_code' | 'set_new'>('choose')
-  const [serverErr, setServerErr] = useState('')
-  const [smsCode, setSmsCode] = useState('')
-  const [verificationId, setVerificationId] = useState<import('firebase/auth').ConfirmationResult | null>(null)
-  const [emailForReset, setEmailForReset] = useState('')
-  const navigate = useNavigate()
-
-  useEffect(() => {
-    // container đảm bảo trong recaptcha service
-    return () => { resetRecaptcha() }
-  }, [])
+  const [email, setEmail] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string>('')
+  const [success, setSuccess] = useState<string>('')
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
-    setServerErr('')
-    try {
-      const { auth, db } = getFirebase()
-      const isEmail = /@/.test(identifier)
-      const isPhone = /^\d{6,10}$/.test(identifier)
-      if (!isEmail && !isPhone) {
-        setServerErr('Nhập email hoặc số điện thoại hợp lệ')
-        return
-      }
-
-      if (isEmail) {
-        await sendPasswordResetEmail(auth, identifier)
-        setEmailForReset(identifier)
-        alert('Đã gửi email đặt lại mật khẩu. Vui lòng kiểm tra hộp thư!')
-        navigate('/login')
-        return
-      }
-
-      // Phone flow: tìm email tương ứng để sau này đặt lại
-      const q = query(collection(db, 'users'), where('phone', '==', identifier), limit(1))
-      const snap = await getDocs(q)
-      if (snap.empty) {
-        setServerErr('Không tìm thấy tài khoản với số điện thoại này')
-        return
-      }
-      const email = String(snap.docs[0].get('email') || '')
-      setEmailForReset(email)
-
-      // Gửi mã SMS
-      const verifier = await getRecaptchaVerifier(auth)
-      const { e164 } = normalizePhoneVN(identifier)
-      const confirmation = await signInWithPhoneNumber(auth, e164, verifier)
-      setVerificationId(confirmation)
-      setStep('sms_code')
-    } catch (err: any) {
-      setServerErr('Không thể gửi xác thực. Vui lòng thử lại sau.')
+    if (!email) {
+      setError('Vui lòng nhập email')
+      return
     }
-  }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError('Email không hợp lệ')
+      return
+    }
 
-  async function onVerifyCode(e: React.FormEvent) {
-    e.preventDefault()
-    if (!verificationId) return
+    setLoading(true)
+    setError('')
+    setSuccess('')
+    
     try {
-      await verificationId.confirm(smsCode)
-      setStep('set_new')
-    } catch {
-      setServerErr('Mã SMS không chính xác')
+      const { auth } = getFirebase()
+      await sendPasswordResetEmail(auth, email)
+      setSuccess('Đã gửi email đặt lại mật khẩu. Vui lòng kiểm tra hộp thư của bạn.')
+      setEmail('')
+    } catch (err: any) {
+      const code: string = err?.code || ''
+      let msg = 'Không thể gửi email đặt lại mật khẩu. Vui lòng thử lại.'
+      if (code === 'auth/user-not-found') msg = 'Email này chưa được đăng ký.'
+      else if (code === 'auth/invalid-email') msg = 'Email không hợp lệ.'
+      else if (code === 'auth/too-many-requests') msg = 'Quá nhiều yêu cầu. Vui lòng thử lại sau.'
+      setError(msg)
+    } finally {
+      setLoading(false)
     }
   }
 
   return (
     <AuthLayout
-      title={step === 'choose' ? 'Quên mật khẩu' : step === 'sms_code' ? 'Nhập mã SMS' : 'Đặt lại mật khẩu'}
-      subtitle={step === 'choose' ? 'Nhập email hoặc số điện thoại đã đăng ký.' : ''}
-      bottomText={<span>Nhớ mật khẩu? <Link to="/login" className="text-tz-brandOrange hover:underline">Đăng nhập</Link></span>}
+      title="Quên mật khẩu? 🔑"
+      subtitle="Nhập email của bạn để nhận liên kết đặt lại mật khẩu."
+      bottomText={
+        <span>
+          Nhớ lại mật khẩu?{' '}
+          <Link to="/login" className="text-tz-brandOrange hover:underline">Đăng nhập ngay</Link>
+        </span>
+      }
     >
-      {step === 'choose' && (
-        <form onSubmit={onSubmit} className="space-y-4">
-          <div>
-            <label className="block text-sm mb-1">Email hoặc Số điện thoại</label>
-            <div className={`flex items-center gap-2 px-4 py-3 rounded-xl border border-white/10 bg-tz-card/60`}>
-              <input value={identifier} onChange={(e)=>setIdentifier(e.target.value)} type="text" className="bg-transparent outline-none flex-1 text-white placeholder-white/40" placeholder="you@example.com hoặc 0912345678" />
-            </div>
+      <form onSubmit={onSubmit} className="space-y-4">
+        <div>
+          <label className="block text-sm mb-1">Email</label>
+          <div className={`flex items-center gap-2 px-4 py-3 rounded-xl border ${error ? 'border-red-500' : 'border-white/10'} bg-tz-card/60`}>
+            <span className="text-white/60">📧</span>
+            <input
+              value={email}
+              onChange={(e) => {
+                setEmail(e.target.value)
+                setError('')
+              }}
+              type="email"
+              autoComplete="email"
+              className="bg-transparent outline-none flex-1 text-white placeholder-white/40"
+              placeholder="you@example.com"
+            />
           </div>
-          {serverErr ? <p className="text-red-500 text-sm">{serverErr}</p> : null}
-          <button type="submit" className="btn-primary">Tiếp tục</button>
-          <div id="recaptcha-container" />
-        </form>
-      )}
-
-      {step === 'sms_code' && (
-        <form onSubmit={onVerifyCode} className="space-y-4">
-          <div>
-            <label className="block text-sm mb-1">Mã xác thực SMS</label>
-            <div className={`flex items-center gap-2 px-4 py-3 rounded-xl border border-white/10 bg-tz-card/60`}>
-              <input value={smsCode} onChange={(e)=>setSmsCode(e.target.value)} type="text" className="bg-transparent outline-none flex-1 text-white placeholder-white/40" placeholder="Nhập mã 6 số" />
-            </div>
-          </div>
-          {serverErr ? <p className="text-red-500 text-sm">{serverErr}</p> : null}
-          <button type="submit" className="btn-primary">Xác nhận</button>
-        </form>
-      )}
-
-      {step === 'set_new' && (
-        <div className="space-y-2 text-white/80">
-          <p>Mã xác thực hợp lệ cho số này. Hãy vào email đã liên kết ({emailForReset}) để đặt lại mật khẩu an toàn.</p>
-          <button className="btn-primary" onClick={()=>navigate('/login')}>Quay lại đăng nhập</button>
+          {error ? <p className="text-red-500 text-xs mt-1">{error}</p> : null}
+          {success ? <p className="text-green-500 text-xs mt-1">{success}</p> : null}
         </div>
-      )}
+
+        <button
+          type="submit"
+          disabled={loading}
+          className="btn-primary"
+        >
+          {loading ? 'Đang gửi...' : 'Gửi email đặt lại mật khẩu'}
+        </button>
+
+        {loading ? (
+          <div className="flex justify-center mt-2">
+            <div className="h-5 w-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+          </div>
+        ) : null}
+
+        <div className="text-center text-sm text-white/60 mt-4">
+          <p>Bạn sẽ nhận được email với hướng dẫn đặt lại mật khẩu trong vài phút.</p>
+        </div>
+      </form>
     </AuthLayout>
   )
 }
-
-

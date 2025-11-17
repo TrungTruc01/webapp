@@ -14,7 +14,19 @@
   --tz-gradient-start: #10b981;
   --tz-gradient-mid: #34d399;
   --tz-gradient-end: #6ee7b7;
+  --tz-font-size: 16px;
   font-family: 'Inter', 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --tz-bg: #f4f7fb;
+  --tz-bg-glass: rgba(255, 255, 255, 0.8);
+  --tz-neon-green: #0f766e;
+  --tz-neon-green-glow: rgba(15, 118, 110, 0.2);
+  --tz-gradient-start: #ffffff;
+  --tz-gradient-mid: #e9f5f2;
+  --tz-gradient-end: #def4f0;
 }
 
 html, body, #root, #app {
@@ -23,8 +35,21 @@ html, body, #root, #app {
 }
 
 body {
+  margin: 0;
+  font-family: inherit;
+  font-size: var(--tz-font-size, 16px);
+  transition: background 0.4s ease, color 0.4s ease;
+}
+
+body.tz-dark {
   @apply bg-gradient-to-br from-[#0a0e14] via-[#0f1419] to-[#141b24] text-white;
   background-attachment: fixed;
+  color: #ffffff;
+}
+
+body.tz-light {
+  background: linear-gradient(135deg, #f5f7fa 0%, #e4ecf7 100%);
+  color: #0f172a;
 }
 
 /* 🎨 GLASSMORPHISM COMPONENTS */
@@ -43,11 +68,33 @@ body {
     transform: translateY(-2px);
   }
 
+  body.tz-light .tz-card {
+    background: linear-gradient(135deg, rgba(255, 255, 255, 0.95), rgba(240, 247, 244, 0.85));
+    border-color: rgba(15, 118, 110, 0.15);
+    box-shadow: 0 8px 24px rgba(15, 118, 110, 0.1),
+                inset 0 1px 1px rgba(255, 255, 255, 0.4);
+    color: #0f172a;
+  }
+
+  body.tz-light .tz-card:hover {
+    border-color: rgba(15, 118, 110, 0.35);
+    box-shadow: 0 12px 36px rgba(15, 118, 110, 0.2),
+                inset 0 1px 2px rgba(255, 255, 255, 0.6);
+  }
+
   .tz-card-neon {
     @apply bg-gradient-to-br from-emerald-500/20 to-teal-500/10 backdrop-blur-xl rounded-[22px] border border-emerald-400/30;
     box-shadow: 0 0 20px rgba(16, 185, 129, 0.3),
                 0 8px 32px rgba(0, 0, 0, 0.4),
                 inset 0 1px 2px rgba(255, 255, 255, 0.1);
+  }
+
+  body.tz-light .tz-card-neon {
+    background: linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(202, 255, 247, 0.4));
+    border-color: rgba(15, 118, 110, 0.3);
+    box-shadow: 0 0 20px rgba(15, 118, 110, 0.2),
+                0 8px 24px rgba(15, 118, 110, 0.15),
+                inset 0 1px 2px rgba(255, 255, 255, 0.5);
   }
 
   .tz-glow {
@@ -87,6 +134,10 @@ body {
 
   .tz-brand-gradient {
     @apply bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500;
+  }
+
+  body.tz-light .tz-brand-gradient {
+    background: linear-gradient(135deg, #14b8a6, #0ea5e9);
   }
 
   .tz-badge-glow {

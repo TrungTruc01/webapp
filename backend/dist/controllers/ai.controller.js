@@ -11,35 +11,14 @@ const utils_1 = require("../utils");
 const db_1 = require("../config/db");
 const env_1 = require("../config/env");
 const node_fetch_1 = __importDefault(require("node-fetch"));
+const dualStore_1 = require("../services/dualStore");
 // Minimal provider wrapper using environment-configured endpoint/key later
 async function callAIProvider(prompt, context) {
     const apiKey = env_1.env.ai.geminiApiKey;
     const model = env_1.env.ai.model;
     if (!apiKey) {
-        // Fallback responses when no API key is configured
-        const fallbackResponses = [
-            "Xin chào! Tôi là AI Huấn Luyện cá nhân của T-Zone. Hiện tại tôi đang trong chế độ demo. Để có trả lời thông minh, vui lòng cấu hình GEMINI_API_KEY.",
-            "Tôi có thể giúp bạn với các chủ đề về sức khỏe, tập luyện, dinh dưỡng và thiền định. Tuy nhiên, hiện tại tôi đang trong chế độ demo.",
-            "Để có trải nghiệm AI tốt nhất, hãy cấu hình API key trong backend. Trong khi đó, tôi có thể cung cấp thông tin cơ bản về sức khỏe.",
-            "Tôi là AI của T-Zone! Hiện tại tôi đang trong chế độ demo. Bạn có thể hỏi tôi về tập luyện, dinh dưỡng, hoặc thiền định.",
-            "Xin chào! Tôi sẵn sàng hỗ trợ bạn với các vấn đề về sức khỏe. Hiện tại tôi đang trong chế độ demo, nhưng vẫn có thể cung cấp lời khuyên cơ bản."
-        ];
-        // Simple keyword-based responses
-        const lowerPrompt = prompt.toLowerCase();
-        if (lowerPrompt.includes('tập') || lowerPrompt.includes('luyện') || lowerPrompt.includes('gym')) {
-            return "💪 Để tập luyện hiệu quả, hãy bắt đầu với các bài tập cơ bản như chống đẩy, squat, và plank. Tập đều đặn 30 phút mỗi ngày sẽ giúp bạn cải thiện sức khỏe đáng kể!";
-        }
-        if (lowerPrompt.includes('ăn') || lowerPrompt.includes('dinh dưỡng') || lowerPrompt.includes('thức ăn')) {
-            return "🥗 Chế độ dinh dưỡng lành mạnh bao gồm nhiều rau xanh, protein nạc, và carbohydrate phức hợp. Uống đủ nước và hạn chế đường tinh luyện sẽ giúp bạn có năng lượng tốt hơn!";
-        }
-        if (lowerPrompt.includes('thiền') || lowerPrompt.includes('thư giãn') || lowerPrompt.includes('stress')) {
-            return "🧘 Thiền định giúp giảm stress và cải thiện tinh thần. Hãy bắt đầu với 5-10 phút mỗi ngày, tập trung vào hơi thở và thả lỏng cơ thể.";
-        }
-        if (lowerPrompt.includes('sức khỏe') || lowerPrompt.includes('khỏe')) {
-            return "🏥 Sức khỏe tốt cần sự kết hợp của tập luyện đều đặn, dinh dưỡng cân bằng, ngủ đủ giấc và quản lý stress. Hãy bắt đầu từ những thay đổi nhỏ!";
-        }
-        // Return random fallback response
-        return fallbackResponses[Math.floor(Math.random() * fallbackResponses.length)];
+        // Safe fallback if not configured
+        return 'Vui lòng cấu hình GEMINI_API_KEY để bật trả lời thông minh.';
     }
     // Gemini 1.5 via REST
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
@@ -59,9 +38,10 @@ async function callAIProvider(prompt, context) {
         const text = j?.candidates?.[0]?.content?.parts?.[0]?.text || '...';
         return text;
     }
-    catch (error) {
-        console.warn('Gemini API error:', error);
-        return 'Xin lỗi, có lỗi xảy ra khi kết nối AI. Vui lòng thử lại sau.';
+    catch (networkErr) {
+        // eslint-disable-next-line no-console
+        console.warn('[AI Chat] Network error calling provider:', networkErr);
+        return 'Hiện không thể kết nối AI. Vui lòng thử lại sau.';
     }
 }
 function getUserDocId(req) {
@@ -79,37 +59,72 @@ async function handleChatMessage(req, res) {
         const input = (command && typeof command === 'string') ? command : String(message || '').trim();
         if (!input)
             return res.status(400).json({ success: false, message: 'Missing message' });
-        const db = (0, utils_1.getAdminFirestore)();
-        const chatRef = db.collection('ai_chat').doc(uid);
         const now = new Date();
-        // Load last messages for minimal context
-        const snap = await chatRef.get();
-        const prev = (snap.exists ? (snap.data()?.messages || []) : []);
+        // Try Firestore; if admin not configured (dev), fall back to in-memory flow
+        let prev = [];
+        let chatRef = null;
+        try {
+            const db = (0, utils_1.getAdminFirestore)();
+            chatRef = db.collection('ai_chat').doc(uid);
+            const snap = await chatRef.get();
+            prev = (snap.exists ? (snap.data()?.messages || []) : []);
+        }
+        catch (firestoreErr) {
+            // eslint-disable-next-line no-console
+            console.warn('[AI Chat] Firestore unavailable, continuing without persistence:', firestoreErr);
+        }
         // Save user message first
         const userMsg = { sender: 'user', text: input, type: 'text', timestamp: now.toISOString() };
         const aiText = await callAIProvider(input, { uid, historyLength: prev.length });
         const aiMsg = { sender: 'ai', text: aiText, type: 'text', timestamp: new Date().toISOString() };
         const messages = [...prev, userMsg, aiMsg].slice(-200); // cap history
-        await chatRef.set({ userId: uid, messages, lastInteraction: now }, { merge: true });
-        // Update MySQL summary
-        try {
-            await (0, db_1.query)(`CREATE TABLE IF NOT EXISTS ai_chat_summary (
-          user_id VARCHAR(128) PRIMARY KEY,
-          total_messages INT NOT NULL DEFAULT 0,
-          last_activity DATETIME NULL,
-          ai_response_rate DECIMAL(5,2) NOT NULL DEFAULT 100.00
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`);
-            await (0, db_1.query)(`INSERT INTO ai_chat_summary (user_id, total_messages, last_activity)
-         VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE total_messages = VALUES(total_messages), last_activity = VALUES(last_activity)`, [uid, messages.length, new Date()]);
-        }
-        catch (e) {
-            // swallow summary errors
-        }
+        // Dual write: Firestore + MySQL with retry queue
+        await (0, dualStore_1.dualWrite)({
+            id: `ai_chat:${uid}`,
+            firestore: chatRef
+                ? {
+                    op: async () => {
+                        await chatRef.set({ userId: uid, messages, lastInteraction: now }, { merge: true });
+                    },
+                    description: 'Save AI chat messages',
+                    serialize: {
+                        type: 'firestore.set',
+                        collection: 'ai_chat',
+                        docId: uid,
+                        data: { userId: uid, messages, lastInteraction: now.toISOString() },
+                        merge: true
+                    }
+                }
+                : undefined,
+            mysql: {
+                op: async () => {
+                    await (0, db_1.query)(`CREATE TABLE IF NOT EXISTS ai_chat_summary (
+              user_id VARCHAR(128) PRIMARY KEY,
+              total_messages INT NOT NULL DEFAULT 0,
+              last_activity DATETIME NULL,
+              ai_response_rate DECIMAL(5,2) NOT NULL DEFAULT 100.00
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`);
+                    await (0, db_1.query)(`INSERT INTO ai_chat_summary (user_id, total_messages, last_activity)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE total_messages = VALUES(total_messages), last_activity = VALUES(last_activity)`, [uid, messages.length, new Date()]);
+                },
+                description: 'Update AI chat summary in MySQL',
+                serialize: {
+                    type: 'mysql.query',
+                    sql: `INSERT INTO ai_chat_summary (user_id, total_messages, last_activity)
+                 VALUES (?, ?, ?)
+                 ON DUPLICATE KEY UPDATE total_messages = VALUES(total_messages), last_activity = VALUES(last_activity)`,
+                    params: [uid, messages.length, new Date().toISOString()]
+                }
+            }
+        });
         return res.json({ success: true, data: { message: aiMsg, messages } });
     }
     catch (err) {
-        return res.status(500).json({ success: false, message: 'AI chat failed', error: String(err) });
+        // eslint-disable-next-line no-console
+        console.error('[AI Chat] Unexpected error:', err);
+        const fallbackMsg = { sender: 'ai', text: 'Xin lỗi, hệ thống đang bận. Vui lòng thử lại sau.', type: 'text', timestamp: new Date().toISOString() };
+        return res.json({ success: true, data: { message: fallbackMsg, messages: [fallbackMsg] } });
     }
 }
 async function getChatHistory(req, res) {

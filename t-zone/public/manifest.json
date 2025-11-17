@@ -30,5 +30,13 @@
   ],
   "categories": ["health", "fitness", "lifestyle"],
   "lang": "vi",
-  "dir": "ltr"
+  "dir": "ltr",
+  "background_sync": {
+    "periodic": [
+      {
+        "tag": "check-reminders",
+        "minInterval": 60
+      }
+    ]
+  }
 }

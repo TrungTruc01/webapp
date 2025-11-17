@@ -3,7 +3,6 @@ import { Box, Typography, IconButton, Paper, Stack, Badge, ClickAwayListener } f
 import { motion, AnimatePresence } from 'framer-motion'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
 import CheckIcon from '@mui/icons-material/Check'
-import VisibilityIcon from '@mui/icons-material/Visibility'
 import { useNotifications } from '../../hooks/useFirebase'
 
 type UiNotification = {
@@ -312,41 +311,6 @@ export function Notifications() {
                   )}
                 </Box>
 
-                {/* Footer */}
-                {uiNotifications.length > 0 && (
-                  <Box
-                    sx={{
-                      p: 2,
-                      borderTop: '1px solid #2d2d2d',
-                      backgroundColor: 'rgba(0, 0, 0, 0.2)'
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        width: '100%',
-                        py: 1.5,
-                        px: 2,
-                        backgroundColor: '#22c55e',
-                        color: 'white',
-                        borderRadius: '12px',
-                        textAlign: 'center',
-                        cursor: 'pointer',
-                        transition: 'all 0.2s ease',
-                        '&:hover': {
-                          backgroundColor: '#16a34a',
-                          transform: 'translateY(-1px)'
-                        }
-                      }}
-                    >
-                      <Stack direction="row" alignItems="center" justifyContent="center" spacing={1}>
-                        <VisibilityIcon fontSize="small" />
-                        <Typography variant="body2" fontWeight={600}>
-                          Xem tất cả
-                        </Typography>
-                      </Stack>
-                    </Box>
-                  </Box>
-                )}
               </Paper>
             </motion.div>
           )}

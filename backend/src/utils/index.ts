@@ -1,4 +1,3 @@
-// Utility exports placeholder
 import admin from 'firebase-admin';
 import fs from 'fs';
 import path from 'path';
@@ -7,45 +6,49 @@ let adminApp: admin.app.App | undefined;
 let firestoreInitialized = false;
 
 // Helper function to normalize private key (ensure proper newlines)
-function normalizePrivateKey(key: string): string {
+function normalizePrivateKey(key: string | undefined): string | undefined {
   if (!key) return key;
-  
+
   // Replace escaped newlines with actual newlines (handles both \\n and \n)
   let normalized = key.replace(/\\n/g, '\n');
-  
+
   // If key doesn't have actual newlines but has \n sequences, replace them
   if (!normalized.includes('\n') && normalized.includes('\\n')) {
     normalized = normalized.replace(/\\n/g, '\n');
   }
-  
+
   // Ensure BEGIN marker is followed by newline
   if (!normalized.startsWith('-----BEGIN PRIVATE KEY-----\n')) {
     normalized = normalized.replace(/-----BEGIN PRIVATE KEY-----/g, '-----BEGIN PRIVATE KEY-----\n');
   }
-  
+
   // Ensure END marker is preceded by newline
   if (!normalized.includes('\n-----END PRIVATE KEY-----')) {
     normalized = normalized.replace(/-----END PRIVATE KEY-----/g, '\n-----END PRIVATE KEY-----');
   }
-  
+
   // Clean up any double newlines (but keep single newlines)
   normalized = normalized.replace(/\n{3,}/g, '\n\n');
-  
+
   // Validate format
   if (!normalized.includes('BEGIN PRIVATE KEY') || !normalized.includes('END PRIVATE KEY')) {
     console.warn('⚠️ [Firebase Admin] Private key format validation warning - missing BEGIN/END markers');
   }
-  
+
   return normalized;
 }
 
-export function getAdminApp() {
+export function getAdminApp(): admin.app.App {
   if (!adminApp) {
     // Flexible credential loading in this order:
     // 1) GOOGLE_APPLICATION_CREDENTIALS (file path)
     // 2) FB_SERVICE_ACCOUNT (JSON string)
     // 3) FB_PROJECT_ID + FB_CLIENT_EMAIL + FB_PRIVATE_KEY
-    let serviceAccount: admin.ServiceAccount | undefined;
+    let serviceAccount: {
+      projectId: string;
+      clientEmail: string;
+      privateKey: string;
+    } | undefined;
 
     const gacPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
     if (gacPath && fs.existsSync(gacPath)) {
@@ -55,7 +58,7 @@ export function getAdminApp() {
         serviceAccount = {
           projectId: json.project_id,
           clientEmail: json.client_email,
-          privateKey: normalizePrivateKey(json.private_key),
+          privateKey: normalizePrivateKey(json.private_key) || '',
         };
       } catch (e) {
         // eslint-disable-next-line no-console
@@ -65,57 +68,57 @@ export function getAdminApp() {
 
     // 1b) Local file fallback in project root: firebase-admin.json (development convenience)
     if (!serviceAccount) {
-      const localPath = process.cwd() + '/firebase-admin.json'
+      const localPath = process.cwd() + '/firebase-admin.json';
       if (fs.existsSync(localPath)) {
         try {
-          const raw = fs.readFileSync(localPath, 'utf8')
-          const json = JSON.parse(raw)
+          const raw = fs.readFileSync(localPath, 'utf8');
+          const json = JSON.parse(raw);
           serviceAccount = {
             projectId: json.project_id,
             clientEmail: json.client_email,
-            privateKey: normalizePrivateKey(json.private_key),
-          }
+            privateKey: normalizePrivateKey(json.private_key) || '',
+          };
         } catch (e) {
           // eslint-disable-next-line no-console
-          console.warn('Failed to read firebase-admin.json file:', e)
+          console.warn('Failed to read firebase-admin.json file:', e);
         }
       }
     }
 
     // 1c) Monorepo root run fallback: backend/firebase-admin.json (when cwd is project root)
     if (!serviceAccount) {
-      const backendPathFromRoot = path.join(process.cwd(), 'backend', 'firebase-admin.json')
+      const backendPathFromRoot = path.join(process.cwd(), 'backend', 'firebase-admin.json');
       if (fs.existsSync(backendPathFromRoot)) {
         try {
-          const raw = fs.readFileSync(backendPathFromRoot, 'utf8')
-          const json = JSON.parse(raw)
+          const raw = fs.readFileSync(backendPathFromRoot, 'utf8');
+          const json = JSON.parse(raw);
           serviceAccount = {
             projectId: json.project_id,
             clientEmail: json.client_email,
-            privateKey: normalizePrivateKey(json.private_key),
-          }
+            privateKey: normalizePrivateKey(json.private_key) || '',
+          };
         } catch (e) {
           // eslint-disable-next-line no-console
-          console.warn('Failed to read backend/firebase-admin.json file from project root:', e)
+          console.warn('Failed to read backend/firebase-admin.json file from project root:', e);
         }
       }
     }
 
     // 1d) Runtime dist-relative fallback: ../../firebase-admin.json (when running from dist/utils)
     if (!serviceAccount) {
-      const distRelativePath = path.resolve(__dirname, '../../firebase-admin.json')
+      const distRelativePath = path.resolve(__dirname, '../../firebase-admin.json');
       if (fs.existsSync(distRelativePath)) {
         try {
-          const raw = fs.readFileSync(distRelativePath, 'utf8')
-          const json = JSON.parse(raw)
+          const raw = fs.readFileSync(distRelativePath, 'utf8');
+          const json = JSON.parse(raw);
           serviceAccount = {
             projectId: json.project_id,
             clientEmail: json.client_email,
-            privateKey: normalizePrivateKey(json.private_key),
-          }
+            privateKey: normalizePrivateKey(json.private_key) || '',
+          };
         } catch (e) {
           // eslint-disable-next-line no-console
-          console.warn('Failed to read dist-relative ../firebase-admin.json file:', e)
+          console.warn('Failed to read dist-relative ../firebase-admin.json file:', e);
         }
       }
     }
@@ -130,17 +133,17 @@ export function getAdminApp() {
             json = JSON.parse(process.env.FB_SERVICE_ACCOUNT);
           } catch {
             // If parsing fails, it might already be an object (shouldn't happen but handle it)
-            json = process.env.FB_SERVICE_ACCOUNT as any;
+            json = process.env.FB_SERVICE_ACCOUNT;
           }
         } else {
           json = process.env.FB_SERVICE_ACCOUNT;
         }
-        
+
         if (json && json.project_id && json.client_email && json.private_key) {
           serviceAccount = {
             projectId: json.project_id,
             clientEmail: json.client_email,
-            privateKey: normalizePrivateKey(json.private_key),
+            privateKey: normalizePrivateKey(json.private_key) || '',
           };
           // eslint-disable-next-line no-console
           console.log('✅ [Firebase Admin] Loaded credentials from FB_SERVICE_ACCOUNT environment variable');
@@ -155,28 +158,35 @@ export function getAdminApp() {
       const projectId = process.env.FB_PROJECT_ID;
       const clientEmail = process.env.FB_CLIENT_EMAIL;
       let privateKey = process.env.FB_PRIVATE_KEY;
-      if (privateKey) privateKey = normalizePrivateKey(privateKey);
+      if (privateKey) privateKey = normalizePrivateKey(privateKey) || '';
+
       if (projectId && clientEmail && privateKey) {
-        serviceAccount = { projectId, clientEmail, privateKey } as admin.ServiceAccount;
+        serviceAccount = { projectId, clientEmail, privateKey };
       }
     }
 
     if (serviceAccount) {
-      const explicitProjectId = (serviceAccount as any).projectId || process.env.FB_PROJECT_ID || process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT
+      const explicitProjectId =
+        serviceAccount.projectId ||
+        process.env.FB_PROJECT_ID ||
+        process.env.GCLOUD_PROJECT ||
+        process.env.GOOGLE_CLOUD_PROJECT;
+
       if (explicitProjectId && !process.env.GOOGLE_CLOUD_PROJECT) {
-        process.env.GOOGLE_CLOUD_PROJECT = explicitProjectId as string
+        process.env.GOOGLE_CLOUD_PROJECT = explicitProjectId;
       }
+
       try {
         // Validate private key format before initialization
         if (serviceAccount.privateKey && !serviceAccount.privateKey.includes('BEGIN PRIVATE KEY')) {
           console.warn('⚠️ [Firebase Admin] Private key may be malformed - missing BEGIN marker');
         }
-        
+
         adminApp = admin.initializeApp({
           credential: admin.credential.cert(serviceAccount),
-          projectId: explicitProjectId
+          projectId: explicitProjectId,
         });
-        
+
         // Initialize Firestore settings once, before any Firestore operations
         // This must be done immediately after app initialization and only once
         if (!firestoreInitialized) {
@@ -186,12 +196,14 @@ export function getAdminApp() {
               ignoreUndefinedProperties: true,
             });
             firestoreInitialized = true;
-            
+
             // Test Firestore connection immediately to catch auth issues early
             // Use a simple operation that doesn't require data to exist
             // Note: This is async and won't block initialization
             setTimeout(() => {
-              db.collection('_health_check').limit(1).get()
+              db.collection('_health_check')
+                .limit(1)
+                .get()
                 .then(() => {
                   // eslint-disable-next-line no-console
                   console.log('✅ [Firebase Admin] Firestore connection verified successfully');
@@ -211,8 +223,12 @@ export function getAdminApp() {
                     console.error('   💡 Solutions:');
                     console.error('      - Go to: https://console.cloud.google.com/iam-admin/iam?project=tzone-0273');
                     console.error('      - Find service account:', serviceAccount.clientEmail);
-                    console.error('      - Add role: "Cloud Datastore User" or "Firebase Admin SDK Administrator Service Agent"');
-                    console.error('      - Enable Firestore API: https://console.cloud.google.com/apis/library/firestore.googleapis.com?project=tzone-0273');
+                    console.error(
+                      '      - Add role: "Cloud Datastore User" or "Firebase Admin SDK Administrator Service Agent"'
+                    );
+                    console.error(
+                      '      - Enable Firestore API: https://console.cloud.google.com/apis/library/firestore.googleapis.com?project=tzone-0273'
+                    );
                     console.error('      - Regenerate service account key if needed');
                   } else {
                     // Other errors (like permission-denied) are less critical
@@ -227,9 +243,12 @@ export function getAdminApp() {
             }
           }
         }
-        
+
         // eslint-disable-next-line no-console
-        console.log('✅ [Firebase Admin] Initialized with service account for project:', (adminApp.options as any)?.projectId || explicitProjectId || 'unknown');
+        console.log(
+          '✅ [Firebase Admin] Initialized with service account for project:',
+          adminApp.options?.projectId || explicitProjectId || 'unknown'
+        );
         // eslint-disable-next-line no-console
         console.log('   Service account email:', serviceAccount.clientEmail);
       } catch (initError: any) {
@@ -242,12 +261,14 @@ export function getAdminApp() {
     } else {
       // Try Application Default Credentials (gcloud / workload identity)
       try {
-        const explicitProjectId = process.env.FB_PROJECT_ID || process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT
+        const explicitProjectId =
+          process.env.FB_PROJECT_ID || process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
+
         adminApp = admin.initializeApp({
           credential: admin.credential.applicationDefault(),
-          projectId: explicitProjectId
+          projectId: explicitProjectId,
         });
-        
+
         // Initialize Firestore settings once, before any Firestore operations
         if (!firestoreInitialized) {
           try {
@@ -263,9 +284,12 @@ export function getAdminApp() {
             }
           }
         }
-        
+
         // eslint-disable-next-line no-console
-        console.log('✅ [Firebase Admin] Initialized with application default credentials for project:', (adminApp.options as any)?.projectId || explicitProjectId || 'unknown');
+        console.log(
+          '✅ [Firebase Admin] Initialized with application default credentials for project:',
+          adminApp.options?.projectId || explicitProjectId || 'unknown'
+        );
       } catch (e: any) {
         console.error('❌ [Firebase Admin] Failed to initialize with application default credentials:', e?.message || e);
         console.error('⚠️ Firebase Admin credentials are not set. Please configure:');
@@ -277,19 +301,19 @@ export function getAdminApp() {
       }
     }
   }
+
   return adminApp;
 }
 
-export function getAdminFirestore() {
+export function getAdminFirestore(): admin.firestore.Firestore {
   try {
     const app = getAdminApp();
     if (!app) {
       throw new Error('Firebase Admin app not initialized');
     }
-    
+
     // Get Firestore instance (settings already configured during app initialization)
     const db = app.firestore();
-    
     return db;
   } catch (error: any) {
     console.error('❌ Error getting Firebase Admin Firestore:', error?.message || error);
@@ -310,21 +334,44 @@ export function getAdminFirestore() {
 /**
  * Slugify fullname to create a valid Firestore document ID
  * Converts Vietnamese characters, removes special chars
+ * @deprecated Use createUserDocumentId with username instead
  */
 export function slugifyFullname(fullname: string): string {
   if (!fullname || typeof fullname !== 'string') {
     return 'user';
   }
 
-  return fullname
+  return (
+    fullname
+      .normalize('NFD') // Normalize to decomposed form
+      .replace(/\p{Diacritic}/gu, '') // Remove diacritics (Vietnamese accents)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_') // Replace non-alphanumeric with underscore
+      .replace(/^_+|_+$/g, '') // Remove leading/trailing underscores
+      .replace(/_{2,}/g, '_') // Replace multiple underscores with single
+      .slice(0, 120) || 'user' // Firestore doc ID max length is 1500, but we limit to 120 for safety
+  ); // Fallback if result is empty
+}
+
+/**
+ * Create user document ID from username with "user_" prefix
+ * Converts to lowercase and replaces special chars with underscores
+ */
+export function createUserDocumentId(username: string): string {
+  if (!username || typeof username !== 'string') {
+    return 'user_default';
+  }
+
+  const cleanUsername = username
     .normalize('NFD') // Normalize to decomposed form
     .replace(/\p{Diacritic}/gu, '') // Remove diacritics (Vietnamese accents)
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '_') // Replace non-alphanumeric with underscore
     .replace(/^_+|_+$/g, '') // Remove leading/trailing underscores
     .replace(/_{2,}/g, '_') // Replace multiple underscores with single
-    .slice(0, 120) // Firestore doc ID max length is 1500, but we limit to 120 for safety
-    || 'user'; // Fallback if result is empty
+    .slice(0, 100); // Leave room for prefix and suffix
+
+  return `user_${cleanUsername}`;
 }
 
 /**
@@ -337,22 +384,21 @@ export async function ensureUniqueUserId(
 ): Promise<string> {
   let candidate = baseId || 'user';
   let suffix = 0;
-  
+
   while (true) {
     const toCheck = suffix === 0 ? candidate : `${candidate}_${suffix}`;
     const docRef = db.collection(collection).doc(toCheck);
     const docSnap = await docRef.get();
-    
+
     if (!docSnap.exists) {
       return toCheck;
     }
-    
+
     suffix += 1;
-    
+
     // Safety limit
     if (suffix > 1000) {
       return `${candidate}_${Date.now()}`;
     }
   }
 }
-

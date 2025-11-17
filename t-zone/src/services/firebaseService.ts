@@ -193,7 +193,8 @@ export interface ExerciseItem {
   calories?: number
   thumbnail?: string
   description?: string
-  exercises?: Array<{ name: string; sets?: number; reps?: number; rest?: number; weight?: number; duration?: number }>
+  videoUrl?: string
+  exercises?: Array<{ name: string; sets?: number; reps?: number; rest?: number; weight?: number; duration?: number; videoUrl?: string }>
   rating?: number
 }
 
@@ -212,6 +213,24 @@ export interface UserWorkout {
   targetUnit?: string
   createdAt: Date
   updatedAt: Date
+}
+
+// Food item interface for nutrition tracking
+export interface FoodItem {
+  id: string
+  name: string
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+  fiber?: number
+  servingSize: string
+  servingUnit: string
+  category: 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'drink' | 'other'
+  description?: string
+  isCommon?: boolean
+  createdAt?: Date
+  updatedAt?: Date
 }
 
 // ==================== FIREBASE SERVICE CLASS ====================
@@ -543,7 +562,16 @@ class FirebaseService {
         calories: typeof data.calories === 'number' ? data.calories : undefined,
         thumbnail: data.thumbnail || data.imageUrl,
         description: data.description || '',
-        exercises: Array.isArray(data.exercises) ? data.exercises : [],
+        videoUrl: data.videoUrl || undefined,
+        exercises: Array.isArray(data.exercises) ? data.exercises.map((ex: any) => ({
+          name: ex.name || '',
+          sets: ex.sets,
+          reps: ex.reps,
+          rest: ex.rest,
+          weight: ex.weight,
+          duration: ex.duration,
+          videoUrl: ex.videoUrl
+        })) : [],
         rating: typeof data.rating === 'number' ? data.rating : undefined,
       } as ExerciseItem
     })
@@ -843,6 +871,27 @@ class FirebaseService {
       completedChallenges,
       unlockedAchievements,
       lastActivity: activityLogs[0]?.date || null
+    }
+  }
+
+  // Food Database methods
+  async getFoodDatabase(): Promise<any[]> {
+    try {
+      const q = query(collection(db, 'food_database'), orderBy('isCommon', 'desc'), limit(200))
+      const snapshot = await getDocs(q)
+      return snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }))
+    } catch (err: any) {
+      // If index is missing, fallback without orderBy
+      console.warn('getFoodDatabase: index missing, using fallback', err)
+      const q = query(collection(db, 'food_database'), limit(200))
+      const snapshot = await getDocs(q)
+      return snapshot.docs.map(doc => ({
+        id: doc.id,
+        ...doc.data()
+      }))
     }
   }
 }

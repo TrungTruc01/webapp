@@ -18,6 +18,10 @@ type User = {
 }
 
 export default function Users() {
+  const env = (import.meta as any)?.env ?? {}
+  const API_BASE = env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+  const ENABLE_ADMIN_API = String(env?.VITE_ENABLE_ADMIN_API ?? 'false').toLowerCase() === 'true'
+
   const { uid, loading: authLoading } = useUserData()
   const [users, setUsers] = useState<User[]>([])
   const [filteredUsers, setFilteredUsers] = useState<User[]>([])
@@ -63,17 +67,21 @@ export default function Users() {
         const usersSnap = await getDocs(collection(db, 'users'))
         console.log('✅ Loaded users collection:', usersSnap.size, 'documents')
         
-        const adminsSnap = await getDocs(collection(db, 'admin'))
-        console.log('✅ Loaded admin collection:', adminsSnap.size, 'documents')
-        
-        const allUsers: User[] = []
+        const regularUsers: User[] = []
         
         usersSnap.docs.forEach(doc => {
           try {
             const data = doc.data() as any
             const createdAtRaw = data.createdAt
             const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
-            allUsers.push({
+            const roleValue = (data.role || 'user').toString().toLowerCase()
+            
+            if (roleValue === 'admin') {
+              console.log('⚠️ Skipping admin account in users collection:', doc.id)
+              return
+            }
+            
+            regularUsers.push({
               id: doc.id,
               collection: 'users',
               username: data.username || doc.id,
@@ -81,7 +89,7 @@ export default function Users() {
               email: data.email || '',
               phone: data.phone,
               gender: data.gender,
-              role: data.role || 'user',
+              role: 'user',
               acceptedTerms: data.acceptedTerms,
               createdAt
             })
@@ -90,31 +98,9 @@ export default function Users() {
           }
         })
         
-        adminsSnap.docs.forEach(doc => {
-          try {
-            const data = doc.data() as any
-            const createdAtRaw = data.createdAt
-            const createdAt = createdAtRaw?.toDate ? createdAtRaw.toDate().toISOString() : (createdAtRaw ? new Date(createdAtRaw).toISOString() : undefined)
-            allUsers.push({
-              id: doc.id,
-              collection: 'admin',
-              username: data.username || doc.id,
-              fullName: data.fullName || '',
-              email: data.email || '',
-              phone: data.phone,
-              gender: data.gender,
-              role: 'admin',
-              acceptedTerms: data.acceptedTerms,
-              createdAt
-            })
-          } catch (docErr) {
-            console.warn('⚠️ Error processing admin document:', doc.id, docErr)
-          }
-        })
-        
-        console.log('✅ Total users loaded:', allUsers.length)
-        setUsers(allUsers)
-        setFilteredUsers(allUsers)
+        console.log('✅ Total users loaded (excluding admin):', regularUsers.length)
+        setUsers(regularUsers)
+        setFilteredUsers(regularUsers)
       } catch (firestoreError: any) {
         console.error('❌ Firestore error:', firestoreError)
         const errorCode = firestoreError?.code || 'unknown'
@@ -274,12 +260,44 @@ export default function Users() {
         return
       }
       
-      const userCollection = user.role === 'admin' ? 'admin' : 'users'
-      const userRef = doc(db, userCollection, user.id || user.username)
-      
-      console.log('🗑️ Deleting user:', userRef.path)
-      await deleteDoc(userRef)
-      console.log('✅ User deleted successfully')
+      let deletedViaApi = false
+
+      if (API_BASE && ENABLE_ADMIN_API) {
+        try {
+          const token = await auth.currentUser.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/users/${user.id}`, {
+            method: 'DELETE',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({
+              email: user.email || null,
+              authUid: undefined
+            })
+          })
+
+          if (!response.ok) {
+            const payload = await response.json().catch(() => null)
+            throw new Error(payload?.error || `Status ${response.status}`)
+          }
+
+          deletedViaApi = true
+          console.log('✅ User deleted via Admin API')
+        } catch (apiError) {
+          console.warn('⚠️ Admin API delete failed, falling back to Firestore cleanup', apiError)
+        }
+      }
+
+      if (!deletedViaApi) {
+        const userCollection = user.role === 'admin' ? 'admin' : 'users'
+        const userRef = doc(db, userCollection, user.id || user.username)
+        
+        console.log('🗑️ Deleting user:', userRef.path)
+        await deleteDoc(userRef)
+        console.log('✅ User deleted from Firestore')
+      }
       
       await loadUsers()
       alert('Xóa thành công!')
@@ -302,7 +320,7 @@ export default function Users() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold">Quản lý người dùng</h2>
-          <p className="text-sm text-white/50">Tổng số: {users.length} người dùng</p>
+          <p className="text-sm text-white/50">Tổng số: {filteredUsers.length} người dùng</p>
         </div>
         <button
           onClick={handleAdd}

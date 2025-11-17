@@ -138,6 +138,83 @@ router.post('/upload', verifyFirebaseAuth, upload.single('file'), async (req: Fi
 });
 
 /**
+ * Upload from remote URL directly to Cloudinary
+ * Useful for piping external media (e.g. YouTube audio) without downloading in frontend
+ */
+router.post('/upload-remote', verifyFirebaseAuth, async (req: FirebaseUserRequest, res: Response) => {
+  try {
+    const {
+      sourceUrl,
+      folder = 'tzone_uploads',
+      resourceType = 'auto',
+      publicId,
+      overwrite = true,
+      transformation,
+      tags
+    } = req.body || {};
+
+    if (!sourceUrl || typeof sourceUrl !== 'string') {
+      return res.status(400).json({
+        success: false,
+        message: 'Missing sourceUrl parameter'
+      });
+    }
+
+    const uploadOptions: Record<string, any> = {
+      folder,
+      resource_type: resourceType === 'auto' ? 'auto' : resourceType,
+      overwrite: typeof overwrite === 'string'
+        ? overwrite.toLowerCase() !== 'false'
+        : Boolean(overwrite)
+    };
+
+    if (publicId) {
+      uploadOptions.public_id = publicId;
+    }
+
+    if (transformation) {
+      try {
+        const parsed = typeof transformation === 'string' ? JSON.parse(transformation) : transformation;
+        uploadOptions.transformation = Array.isArray(parsed) ? parsed : [parsed];
+      } catch {
+        uploadOptions.transformation = transformation;
+      }
+    }
+
+    if (tags) {
+      if (Array.isArray(tags)) {
+        uploadOptions.tags = tags;
+      } else if (typeof tags === 'string') {
+        uploadOptions.tags = tags.split(',').map((tag) => tag.trim()).filter(Boolean);
+      }
+    }
+
+    const result = await cloudinary.uploader.upload(sourceUrl, uploadOptions);
+
+    res.json({
+      success: true,
+      public_id: result.public_id,
+      secure_url: result.secure_url,
+      url: result.url,
+      format: result.format,
+      width: result.width,
+      height: result.height,
+      bytes: result.bytes,
+      duration: result.duration,
+      resource_type: result.resource_type
+    });
+  } catch (error) {
+    console.error('Error uploading remote media to Cloudinary:', error);
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    res.status(500).json({
+      success: false,
+      message: errorMessage || 'Internal server error',
+      error: errorMessage
+    });
+  }
+});
+
+/**
  * Get Cloudinary upload signature for secure uploads (optional)
  */
 router.post('/signature', verifyFirebaseAuth, async (req: FirebaseUserRequest, res: Response) => {

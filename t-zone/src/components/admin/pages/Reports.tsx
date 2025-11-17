@@ -1,11 +1,128 @@
 import { useState, useEffect, useCallback } from 'react'
-import { collection, getDocs } from 'firebase/firestore'
+import { collection, getDocs, type QueryDocumentSnapshot, type DocumentData } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
 import { getFirebase } from '../../../lib/firebase'
 import { LineArea, BarStack } from '../components/Chart'
 import { StatCard } from '../components/StatCard'
 import { exportToCSV, exportToExcel, exportToPDF } from '../../../utils/exportUtils'
 import { useUserData } from '../../../services/userData'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+type ActivityMeta = {
+  key: string
+  label: string
+  icon: string
+  keywords?: string[]
+}
+
+type ActivityRecord = {
+  key: string
+  label: string
+  icon: string
+  duration: number
+  calories: number
+  date: Date
+}
+
+type DetailAggregate = {
+  key: string
+  label: string
+  icon: string
+  quantity: number
+  duration: number
+  calories: number
+  currentWeek: number
+  previousWeek: number
+}
+
+const ACTIVITY_META: ActivityMeta[] = [
+  { key: 'running', label: 'Chạy bộ', icon: '🏃', keywords: ['run', 'chạy', 'cardio', 'walk', 'jog'] },
+  { key: 'gym', label: 'Gym', icon: '💪', keywords: ['gym', 'weight', 'strength', 'workout', 'hiit'] },
+  { key: 'yoga', label: 'Yoga', icon: '🧘', keywords: ['yoga', 'stretch', 'pilates'] },
+  { key: 'cycling', label: 'Đạp xe', icon: '🚴', keywords: ['cycle', 'bike', 'đạp', 'bicycle', 'spin'] },
+  { key: 'swim', label: 'Bơi lội', icon: '🏊', keywords: ['swim', 'bơi'] }
+]
+
+const DEFAULT_ACTIVITY_META: ActivityMeta = { key: 'activity', label: 'Hoạt động', icon: '⚡' }
+
+const toDate = (value: any): Date | null => {
+  if (value === null || value === undefined) return null
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
+  if (typeof value === 'number') {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? null : date
+  }
+  if (typeof value === 'string') {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? null : date
+  }
+  if (typeof value === 'object' && typeof value?.toDate === 'function') {
+    try {
+      const date = value.toDate()
+      return Number.isNaN(date.getTime()) ? null : date
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+const toNumber = (value: any, fallback = 0): number => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Number.parseFloat(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return fallback
+}
+
+const percentChange = (current: number, previous: number): number => {
+  if (!Number.isFinite(current)) current = 0
+  if (!Number.isFinite(previous)) previous = 0
+  if (previous === 0) {
+    return current === 0 ? 0 : 100
+  }
+  return ((current - previous) / Math.abs(previous)) * 100
+}
+
+const resolveActivityMeta = (payload: Record<string, any>): ActivityMeta => {
+  const raw = String(
+    payload?.activityType ??
+    payload?.type ??
+    payload?.category ??
+    payload?.sport ??
+    payload?.workout ??
+    ''
+  ).toLowerCase()
+
+  if (!raw) return DEFAULT_ACTIVITY_META
+
+  const matched = ACTIVITY_META.find(meta =>
+    meta.keywords?.some(keyword => raw.includes(keyword))
+  )
+
+  return matched ?? DEFAULT_ACTIVITY_META
+}
+
+const getCreatedAt = (docSnap: QueryDocumentSnapshot<DocumentData>): Date | null => {
+  const data = docSnap.data()
+  const candidates = [
+    data?.createdAt,
+    data?.created_at,
+    data?.timestamp,
+    data?.date,
+    data?.sentAt,
+    data?.joinedAt,
+    data?.registeredAt,
+    docSnap.id
+  ]
+  for (const value of candidates) {
+    const parsed = toDate(value)
+    if (parsed) return parsed
+  }
+  return null
+}
 
 export default function Reports() {
   const { uid, loading: authLoading } = useUserData()
@@ -20,12 +137,20 @@ export default function Reports() {
     weeklyActivity: Array<{ name: string; value: number }>
     dailyCalories: Array<{ name: string; value: number }>
     detailedStats: Array<any>
+    userGrowth: Array<{ name: string; value: number }>
   }>({
     weeklyActivity: [],
     dailyCalories: [],
-    detailedStats: []
+    detailedStats: [],
+    userGrowth: []
   })
   const [dateRange, setDateRange] = useState<'week' | 'month' | 'year'>('month')
+  const [statTrends, setStatTrends] = useState({
+    users: 0,
+    activities: 0,
+    calories: 0,
+    meditations: 0
+  })
 
   const loadStats = useCallback(async () => {
     if (!uid) return
@@ -39,18 +164,58 @@ export default function Reports() {
       if (!auth.currentUser || auth.currentUser.isAnonymous) {
         console.warn('⚠️ No authenticated user, setting empty stats')
         setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
-        setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
+        setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [], userGrowth: [] })
         return
       }
       
       console.log('👤 Current user:', { uid: auth.currentUser.uid, email: auth.currentUser.email })
+
+      const env = (import.meta as any)?.env ?? {}
+      const API_BASE = env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+      const ENABLE_REPORTS_API = String(env?.VITE_ENABLE_REPORTS_API ?? 'false').toLowerCase() === 'true'
+      let reportsApiData: any = null
+
+      if (API_BASE && ENABLE_REPORTS_API) {
+        try {
+          const token = await auth.currentUser.getIdToken()
+          const response = await fetch(`${API_BASE}/api/admin-dashboard/reports-stats`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            }
+          })
+
+          if (response.ok) {
+            reportsApiData = await response.json()
+            console.log('📊 Loaded reports stats from API')
+          } else {
+            console.warn('⚠️ Reports stats API returned status', response.status)
+          }
+        } catch (apiError) {
+          console.warn('⚠️ Unable to load reports stats from API:', apiError)
+        }
+      } else {
+        if (!ENABLE_REPORTS_API) {
+          console.info('ℹ️ Reports stats API disabled (VITE_ENABLE_REPORTS_API != true); using Firestore-only data')
+        } else {
+          console.warn('⚠️ API base URL not configured, skipping reports stats API fetch')
+        }
+      }
       
       // Load users (including admin)
       const usersSnap = await getDocs(collection(db, 'users'))
-      console.log('✅ Loaded users:', usersSnap.size)
-      
-      const adminsSnap = await getDocs(collection(db, 'admin'))
-      console.log('✅ Loaded admins:', adminsSnap.size)
+      console.log('✅ Loaded users collection:', usersSnap.size)
+      const regularUserDocs = usersSnap.docs.filter(doc => {
+        const roleValue = (doc.data()?.role || 'user').toString().toLowerCase()
+        if (roleValue === 'admin') {
+          console.log('⚠️ Skipping admin account in users collection for reports:', doc.id)
+          return false
+        }
+        return true
+      })
+      console.log('👥 Regular users counted for reports:', regularUserDocs.length)
       
       // Try to load activities from multiple possible collections
       let activitiesSnap: any = { docs: [], size: 0 }
@@ -93,100 +258,299 @@ export default function Reports() {
         console.warn('⚠️ nutrition_entries not accessible:', nutritionError)
       }
 
-      // Calculate total calories from activities and nutrition
-      const totalCalories = 
-        (activitiesSnap?.docs || []).reduce((sum: number, doc: any) => {
-          const data = doc.data()
-          return sum + (data.calories || data.calories_burned || 0)
-        }, 0) +
-        (activityLogsSnap?.docs || []).reduce((sum: number, doc: any) => {
-          const data = doc.data()
-          return sum + (data.calories || 0)
-        }, 0) +
-        (nutritionSnap?.docs || []).reduce((sum: number, doc: any) => {
-          const data = doc.data()
-          return sum + (data.calories || 0)
-        }, 0)
-
-      // Calculate total activities
-      const totalActivities = (activitiesSnap?.size || 0) + (activityLogsSnap?.size || 0)
-
-      const stats = {
-        totalUsers: usersSnap.size + adminsSnap.size,
-        totalActivities,
-        totalCalories,
-        totalMeditations: meditationsSnap.size
-      }
-      
-      // Generate chart data from Firestore data
       const now = new Date()
-      const weeklyActivity: any[] = []
-      const dailyCalories: any[] = []
-      
-      // Weekly activity (last 7 days)
-      const weekDays = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
+      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      const startOfWeek = new Date(startOfDay.getTime() - 7 * DAY_MS)
+      const prevWeekStart = new Date(startOfWeek.getTime() - 7 * DAY_MS)
+
+      const activityDocs = [...(activitiesSnap?.docs ?? []), ...(activityLogsSnap?.docs ?? [])]
+      const activityRecords: ActivityRecord[] = activityDocs
+        .map((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+          const payload = docSnap.data() as any
+          const date = getCreatedAt(docSnap)
+          if (!date) return null
+          const meta = resolveActivityMeta(payload)
+          const duration = toNumber(
+            payload?.duration ??
+            payload?.minutes ??
+            payload?.time ??
+            payload?.totalMinutes ??
+            payload?.summary?.duration ??
+            payload?.stats?.duration,
+            0
+          )
+          const calories = toNumber(
+            payload?.calories ??
+            payload?.calories_burned ??
+            payload?.burnedCalories ??
+            payload?.summary?.calories ??
+            payload?.stats?.calories,
+            0
+          )
+          return {
+            key: meta.key,
+            label: meta.label,
+            icon: meta.icon,
+            duration,
+            calories,
+            date
+          }
+        })
+        .filter((record: ActivityRecord | null): record is ActivityRecord => record !== null)
+
+      const meditationRecords: ActivityRecord[] = (meditationsSnap?.docs ?? [])
+        .map((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+          const payload = docSnap.data() as any
+          const date = getCreatedAt(docSnap)
+          if (!date) return null
+          return {
+            key: 'meditation',
+            label: 'Thiền',
+            icon: '🧘',
+            duration: toNumber(payload?.duration ?? payload?.minutes ?? payload?.length ?? 0, 0),
+            calories: toNumber(payload?.calories ?? payload?.burnedCalories ?? 0, 0),
+            date
+          }
+        })
+        .filter((record: ActivityRecord | null): record is ActivityRecord => record !== null)
+
+      const nutritionRecords: ActivityRecord[] = (nutritionSnap?.docs ?? [])
+        .map((docSnap: QueryDocumentSnapshot<DocumentData>) => {
+          const payload = docSnap.data() as any
+          const date = getCreatedAt(docSnap)
+          if (!date) return null
+          return {
+            key: 'nutrition',
+            label: 'Dinh dưỡng',
+            icon: '🍎',
+            duration: toNumber(payload?.duration ?? payload?.minutes ?? 0, 0),
+            calories: toNumber(payload?.calories ?? payload?.totalCalories ?? 0, 0),
+            date
+          }
+        })
+        .filter((record: ActivityRecord | null): record is ActivityRecord => record !== null)
+
+      const allActivityRecords = [...activityRecords, ...meditationRecords, ...nutritionRecords]
+
+      const activitiesCountFromRecords = allActivityRecords.length
+      const caloriesFromRecords = Math.round(allActivityRecords.reduce((sum, record) => sum + record.calories, 0))
+      const meditationCountFromRecords = meditationRecords.length
+
+      let weeklyActivity: Array<{ name: string; value: number }> = []
+      const weekLabels = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
       for (let i = 6; i >= 0; i--) {
-        const date = new Date(now)
-        date.setDate(date.getDate() - i)
-        const dayStart = new Date(date)
-        dayStart.setHours(0, 0, 0, 0)
-        const dayEnd = new Date(date)
-        dayEnd.setHours(23, 59, 59, 999)
-        
-        const dayActivities = [...(activitiesSnap?.docs || []), ...(activityLogsSnap?.docs || [])].filter((doc: any) => {
-          const data = doc.data()
-          const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
-          if (!activityDate) return false
-          return activityDate >= dayStart && activityDate <= dayEnd
-        })
-        
+        const dayStart = new Date(startOfDay.getTime() - i * DAY_MS)
+        const dayEnd = new Date(dayStart.getTime() + DAY_MS - 1)
+        const count = allActivityRecords.filter(record => record.date >= dayStart && record.date <= dayEnd).length
         weeklyActivity.push({
-          name: weekDays[6 - i],
-          value: dayActivities.length
+          name: weekLabels[6 - i],
+          value: count
         })
       }
-      
-      // Daily calories (last 30 days)
+
+      let dailyCalories: Array<{ name: string; value: number }> = []
       for (let i = 29; i >= 0; i--) {
-        const date = new Date(now)
-        date.setDate(date.getDate() - i)
-        const dayStart = new Date(date)
-        dayStart.setHours(0, 0, 0, 0)
-        const dayEnd = new Date(date)
-        dayEnd.setHours(23, 59, 59, 999)
-        
-        const dayCalories = 
-          [...(activitiesSnap?.docs || [])].reduce((sum: number, doc: any) => {
-            const data = doc.data()
-            const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
-            if (!activityDate || activityDate < dayStart || activityDate > dayEnd) return sum
-            return sum + (data.calories || data.calories_burned || 0)
-          }, 0) +
-          [...(activityLogsSnap?.docs || [])].reduce((sum: number, doc: any) => {
-            const data = doc.data()
-            const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
-            if (!activityDate || activityDate < dayStart || activityDate > dayEnd) return sum
-            return sum + (data.calories || 0)
-          }, 0) +
-          [...(nutritionSnap?.docs || [])].reduce((sum: number, doc: any) => {
-            const data = doc.data()
-            const activityDate = data.date?.toDate ? data.date.toDate() : (data.date ? new Date(data.date) : null)
-            if (!activityDate || activityDate < dayStart || activityDate > dayEnd) return sum
-            return sum + (data.calories || 0)
-          }, 0)
-        
+        const dayStart = new Date(startOfDay.getTime() - i * DAY_MS)
+        const dayEnd = new Date(dayStart.getTime() + DAY_MS - 1)
+        const calories = allActivityRecords
+          .filter(record => record.date >= dayStart && record.date <= dayEnd)
+          .reduce((sum, record) => sum + record.calories, 0)
         dailyCalories.push({
-          name: `${i + 1}`,
-          value: Math.round(dayCalories)
+          name: `${dayStart.getDate()}`,
+          value: Math.round(calories)
         })
       }
-      
-      console.log('✅ Stats loaded:', stats)
-      setStats(stats)
+
+      const userCreatedDates = regularUserDocs
+        .map(docSnap => getCreatedAt(docSnap))
+        .filter((date): date is Date => date !== null)
+
+      const userGrowth: Array<{ name: string; value: number }> = []
+      for (let i = 11; i >= 0; i--) {
+        const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1)
+        const monthEnd = new Date(now.getFullYear(), now.getMonth() - i + 1, 0, 23, 59, 59, 999)
+        const count = userCreatedDates.filter(date => date >= monthStart && date <= monthEnd).length
+        userGrowth.push({
+          name: `T${monthStart.getMonth() + 1}`,
+          value: count
+        })
+      }
+
+      const userThisWeek = userCreatedDates.filter(date => date >= startOfWeek).length
+      const userPrevWeek = userCreatedDates.filter(date => date >= prevWeekStart && date < startOfWeek).length
+
+      const activitiesThisWeek = allActivityRecords.filter(record => record.date >= startOfWeek).length
+      const activitiesPrevWeek = allActivityRecords.filter(record => record.date >= prevWeekStart && record.date < startOfWeek).length
+
+      const caloriesThisWeek = allActivityRecords
+        .filter(record => record.date >= startOfWeek)
+        .reduce((sum, record) => sum + record.calories, 0)
+      const caloriesPrevWeek = allActivityRecords
+        .filter(record => record.date >= prevWeekStart && record.date < startOfWeek)
+        .reduce((sum, record) => sum + record.calories, 0)
+
+      const meditationsThisWeek = meditationRecords.filter(record => record.date >= startOfWeek).length
+      const meditationsPrevWeek = meditationRecords.filter(record => record.date >= prevWeekStart && record.date < startOfWeek).length
+
+      const detailMap = new Map<string, DetailAggregate>()
+      const registerDetail = (record: ActivityRecord) => {
+        const entry = detailMap.get(record.key) ?? {
+          key: record.key,
+          label: record.label,
+          icon: record.icon,
+          quantity: 0,
+          duration: 0,
+          calories: 0,
+          currentWeek: 0,
+          previousWeek: 0
+        }
+        entry.quantity += 1
+        entry.duration += record.duration
+        entry.calories += record.calories
+        if (record.date >= startOfWeek) {
+          entry.currentWeek += 1
+        } else if (record.date >= prevWeekStart && record.date < startOfWeek) {
+          entry.previousWeek += 1
+        }
+        detailMap.set(record.key, entry)
+      }
+
+      allActivityRecords.forEach(registerDetail)
+
+      let detailedStats = Array.from(detailMap.values())
+        .map(entry => {
+          const growthValue = percentChange(entry.currentWeek, entry.previousWeek)
+          return {
+            activityType: `${entry.icon} ${entry.label}`,
+            quantity: entry.quantity,
+            duration: Math.round(entry.duration),
+            calories: Math.round(entry.calories),
+            growth: `${growthValue >= 0 ? '+' : ''}${growthValue.toFixed(1)}%`
+          }
+        })
+        .sort((a, b) => b.quantity - a.quantity)
+
+      const ONLINE_TIMEOUT_MS = 2 * 60 * 1000
+      let totalActivitiesFromOnline: number | null = null
+      let onlineWeekCount = 0
+      let onlinePrevWeekCount = 0
+
+      try {
+        const onlineSnap = await getDocs(collection(db, 'online_users'))
+        if (!onlineSnap.empty) {
+          const activeSet = new Set<string>()
+          const weekSet = new Set<string>()
+          const prevWeekSet = new Set<string>()
+
+          onlineSnap.docs.forEach(docSnap => {
+            const data = docSnap.data() as any
+            const lastSeen = toDate(
+              data?.lastSeen ??
+              data?.updatedAt ??
+              data?.timestamp ??
+              data?.connectedAt
+            )
+            if (!lastSeen) return
+            const uidValue = String(data?.uid ?? data?.userId ?? docSnap.id)
+            const status = String(data?.status ?? 'online').toLowerCase()
+
+            if (status !== 'offline' && (now.getTime() - lastSeen.getTime()) <= ONLINE_TIMEOUT_MS) {
+              activeSet.add(uidValue)
+            }
+
+            if (lastSeen >= startOfWeek) {
+              weekSet.add(uidValue)
+            } else if (lastSeen >= prevWeekStart && lastSeen < startOfWeek) {
+              prevWeekSet.add(uidValue)
+            }
+          })
+
+          totalActivitiesFromOnline = activeSet.size
+          onlineWeekCount = weekSet.size
+          onlinePrevWeekCount = prevWeekSet.size
+        }
+      } catch (onlineError) {
+        console.warn('⚠️ Could not read online_users collection:', onlineError)
+      }
+
+      let totalCaloriesForStats = caloriesFromRecords
+      let totalMeditationsForStats = meditationCountFromRecords
+
+      if (reportsApiData?.weeklyActivity?.length) {
+        weeklyActivity = reportsApiData.weeklyActivity.map((item: any, index: number) => ({
+          name: item.name ?? `T${index + 1}`,
+          value: Number(item.value ?? item.min ?? 0)
+        }))
+      }
+
+      if (reportsApiData?.dailyCalories?.length) {
+        dailyCalories = reportsApiData.dailyCalories.map((item: any) => ({
+          name: String(item.name ?? ''),
+          value: Number(item.value ?? 0)
+        }))
+      }
+
+      if (reportsApiData?.detailedStats?.length) {
+        detailedStats = reportsApiData.detailedStats.map((item: any) => ({
+          activityType: item.activityType ?? item.label ?? '',
+          quantity: Number(item.quantity ?? 0),
+          duration: Math.round(Number(item.duration ?? item.total_duration ?? 0)),
+          calories: Math.round(Number(item.calories ?? item.total_calories ?? 0)),
+          growth: item.growth ?? '+0%'
+        }))
+      }
+
+      if (typeof reportsApiData?.totalCalories === 'number') {
+        totalCaloriesForStats = reportsApiData.totalCalories
+      }
+
+      if (typeof reportsApiData?.totalMeditations === 'number') {
+        totalMeditationsForStats = reportsApiData.totalMeditations
+      }
+
+      const totalActivitiesForStats = totalActivitiesFromOnline ?? activitiesCountFromRecords
+
+      let activitiesTrendValue = percentChange(activitiesThisWeek, activitiesPrevWeek)
+      if (totalActivitiesFromOnline !== null) {
+        activitiesTrendValue = percentChange(onlineWeekCount, onlinePrevWeekCount)
+      }
+
+      let caloriesTrendValue = percentChange(caloriesThisWeek, caloriesPrevWeek)
+      if (Array.isArray(reportsApiData?.dailyCalories) && reportsApiData.dailyCalories.length > 0) {
+        const values = reportsApiData.dailyCalories.map((item: any) => Number(item.value ?? 0))
+        const currentSlice = values.slice(-7)
+        const prevSlice = values.slice(-14, -7)
+        const currentSum = currentSlice.reduce((sum: number, val: number) => sum + val, 0)
+        const prevSum = prevSlice.reduce((sum: number, val: number) => sum + val, 0)
+        caloriesTrendValue = percentChange(currentSum, prevSum)
+      }
+
+      console.log('✅ Stats loaded:', {
+        totalUsers: regularUserDocs.length,
+        totalActivities: totalActivitiesForStats,
+        totalCalories: totalCaloriesForStats,
+        totalMeditations: totalMeditationsForStats
+      })
+
+      setStats({
+        totalUsers: regularUserDocs.length,
+        totalActivities: totalActivitiesForStats,
+        totalCalories: totalCaloriesForStats,
+        totalMeditations: totalMeditationsForStats
+      })
+
       setChartData({
         weeklyActivity,
         dailyCalories,
-        detailedStats: [] // Can be populated later if needed
+        detailedStats,
+        userGrowth
+      })
+
+      setStatTrends({
+        users: percentChange(userThisWeek, userPrevWeek),
+        activities: activitiesTrendValue,
+        calories: caloriesTrendValue,
+        meditations: percentChange(meditationsThisWeek, meditationsPrevWeek)
       })
     } catch (firebaseError: any) {
       console.error('❌ Firestore error loading stats:', firebaseError)
@@ -200,7 +564,8 @@ export default function Reports() {
       }
       
       setStats({ totalUsers: 0, totalActivities: 0, totalCalories: 0, totalMeditations: 0 })
-      setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [] as any })
+      setChartData({ weeklyActivity: [], dailyCalories: [], detailedStats: [], userGrowth: [] })
+      setStatTrends({ users: 0, activities: 0, calories: 0, meditations: 0 })
     } finally {
       setLoading(false)
     }
@@ -213,11 +578,12 @@ export default function Reports() {
   }, [authLoading, uid, loadStats])
 
 
-  // Use real data from API or fallback to mock data
-  const userGrowthData = Array.from({ length: 12 }).map((_, i) => ({
-    name: `T${i+1}`,
-    value: Math.round(100 + i * 50 + Math.random() * 100)
-  }))
+  // Use real data from Firestore or fallback mock when empty
+  const userGrowthData = chartData.userGrowth.length > 0 ? chartData.userGrowth :
+    Array.from({ length: 12 }).map((_, i) => ({
+      name: `T${i + 1}`,
+      value: Math.round(50 + i * 10 + Math.random() * 20)
+    }))
 
   const activityData = chartData.weeklyActivity.length > 0 ? chartData.weeklyActivity : 
     Array.from({ length: 7 }).map((_, i) => ({
@@ -286,32 +652,32 @@ export default function Reports() {
           label="Tổng người dùng" 
           value={stats.totalUsers.toLocaleString()} 
           icon="👥" 
-          trend="up" 
-          trendValue="+12.5%"
+          trend={statTrends.users >= 0 ? 'up' : 'down'} 
+          trendValue={`${statTrends.users >= 0 ? '+' : ''}${statTrends.users.toFixed(1)}%`}
           color="blue"
         />
         <StatCard 
           label="Tổng hoạt động" 
           value={stats.totalActivities.toLocaleString()} 
           icon="💪" 
-          trend="up" 
-          trendValue="+8.2%"
+          trend={statTrends.activities >= 0 ? 'up' : 'down'}
+          trendValue={`${statTrends.activities >= 0 ? '+' : ''}${statTrends.activities.toFixed(1)}%`}
           color="green"
         />
         <StatCard 
           label="Calo tiêu thụ" 
           value={`${(stats.totalCalories / 1000).toFixed(1)}K`} 
           icon="🔥" 
-          trend="up" 
-          trendValue="+15.1%"
+          trend={statTrends.calories >= 0 ? 'up' : 'down'}
+          trendValue={`${statTrends.calories >= 0 ? '+' : ''}${statTrends.calories.toFixed(1)}%`}
           color="orange"
         />
         <StatCard 
           label="Phiên thiền" 
           value={stats.totalMeditations.toLocaleString()} 
           icon="🧘" 
-          trend="up" 
-          trendValue="+23.4%"
+          trend={statTrends.meditations >= 0 ? 'up' : 'down'}
+          trendValue={`${statTrends.meditations >= 0 ? '+' : ''}${statTrends.meditations.toFixed(1)}%`}
           color="purple"
         />
       </div>

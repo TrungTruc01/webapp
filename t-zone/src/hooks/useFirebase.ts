@@ -18,8 +18,12 @@ import firebaseService, {
   WorkoutSession, 
   Notification, 
   MeditationItem,
-  ExerciseItem
+  ExerciseItem,
+  FoodItem
 } from '../services/firebaseService'
+
+// Re-export FoodItem type for consumers
+export type { FoodItem } from '../services/firebaseService'
 
 // ==================== AUTHENTICATION HOOKS ====================
 
@@ -569,3 +573,29 @@ export const useNotifications = (limitCount: number = 10) => {
 
   return { notifications, loading, error, markAsRead };
 };
+
+// ==================== FOOD DATABASE HOOKS ====================
+// NOTE: Currently using MOCK_FOOD_DATABASE in Nutrition component
+
+export const useFoodDatabase = () => {
+  const [foods, setFoods] = useState<FoodItem[]>([])
+  const [loading, setLoading] = useState(false)
+  const [error] = useState<string | null>(null) // No setter needed - using mock data
+
+  useEffect(() => {
+    // Using mock data - not fetching from Firestore
+    setFoods([])
+    setLoading(false)
+  }, [])
+
+  const searchFoods = useCallback((query: string) => {
+    if (!query.trim()) return foods
+    const lowerQuery = query.toLowerCase()
+    return foods.filter(food => 
+      food.name.toLowerCase().includes(lowerQuery) ||
+      food.category.toLowerCase().includes(lowerQuery)
+    )
+  }, [foods])
+
+  return { foods, loading, error, searchFoods }
+}

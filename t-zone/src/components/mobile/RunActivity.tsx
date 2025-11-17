@@ -11,7 +11,7 @@ import {
   Menu,
   MenuItem
 } from '@mui/material'
-import { Remove, Add, KeyboardArrowDown, DirectionsRun, PlaceOutlined, QueueMusic, Close, Layers, MyLocation } from '@mui/icons-material'
+import { Remove, Add, KeyboardArrowDown, DirectionsRun, PlaceOutlined, QueueMusic, Close, Layers, MyLocation, ArrowBack, MoreVert } from '@mui/icons-material'
 // icons removed in simplified UI
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { MapView } from './MapView'
@@ -23,6 +23,7 @@ import { flushSync } from 'react-dom'
 import { auth } from '../../lib/firebase'
 import { useUserData } from '../../services/userData'
 import { updateAllUserPlansProgress } from '../../services/planProgressService'
+import { playCelebrationSound, getRandomCongratulation, speakCongratulation, loadVoices, generateAICongratulation } from '../../utils/soundUtils'
 
 // No detailed stat placeholders in simplified UI
 
@@ -147,6 +148,22 @@ export function RunActivity() {
 
   const startRunningWithLocation = async (location: LatLngTuple) => {
     try {
+      // Prime speech synthesis on user interaction
+      // This ensures speech will work later when run completes
+      if ('speechSynthesis' in window) {
+        try {
+          // Create and immediately cancel a silent utterance
+          // This "unlocks" speech synthesis for later use
+          const silent = new SpeechSynthesisUtterance('')
+          silent.volume = 0
+          window.speechSynthesis.speak(silent)
+          window.speechSynthesis.cancel()
+          console.log('🔓 Speech synthesis primed for running completion')
+        } catch (e) {
+          console.log('Could not prime speech synthesis:', e)
+        }
+      }
+
       // Sử dụng flushSync để đồng bộ hóa các setState calls
       flushSync(() => {
         setIsRunning(true)
@@ -244,9 +261,49 @@ export function RunActivity() {
       accumulatedSecRef.current = 0
       startTimeRef.current = null
       setSessionId(null)
+      const completedDistance = distanceKm
+      const completedDuration = accumulatedSecRef.current
       setDistanceKm(0)
       setElapsedSec(0)
-      setSnackbar({ open: true, message: 'Đã lưu buổi chạy vào lịch sử.', severity: 'success' })
+      
+      // 🎉 Play celebration sound and speak congratulation message
+      console.log('🏃 Running completed! Triggering celebration...')
+      
+      // Play celebration sound immediately
+      playCelebrationSound()
+      console.log('🎵 Sound playing...')
+      
+      // Generate AI congratulation message with context
+      const generateAndSpeak = async () => {
+        try {
+          const context = {
+            activityType: 'running' as const,
+            distance: completedDistance, // in km
+            duration: completedDuration, // in seconds
+            calories: Math.round(completedDistance * 60) // estimate
+          }
+          
+          // Generate AI message (with fallback if AI fails)
+          const congratulationMsg = await generateAICongratulation(context)
+          console.log('💬 AI Message:', congratulationMsg)
+          
+          // Speak the congratulation message
+          setTimeout(() => {
+            console.log('🗣️ Starting speech...')
+            speakCongratulation(congratulationMsg)
+          }, 300)
+          
+          setSnackbar({ open: true, message: congratulationMsg, severity: 'success' })
+        } catch (error) {
+          console.error('Error generating AI message:', error)
+          // Fallback to random message
+          const fallback = getRandomCongratulation()
+          setTimeout(() => speakCongratulation(fallback), 300)
+          setSnackbar({ open: true, message: fallback, severity: 'success' })
+        }
+      }
+      
+      generateAndSpeak()
     } catch (e) {
       console.error('Error completing session', e)
       setSnackbar({ open: true, message: 'Lưu buổi chạy thất bại.', severity: 'error' })
@@ -275,6 +332,31 @@ export function RunActivity() {
 
   // Scroll to top when component mounts
   useEffect(() => { window.scrollTo(0, 0) }, [])
+
+  // Load speech synthesis voices on component mount
+  useEffect(() => {
+    loadVoices().then(() => {
+      console.log('🗣️ Text-to-speech voices loaded for running')
+      
+      // Get all available voices for debugging
+      const voices = window.speechSynthesis?.getVoices() || []
+      console.log(`📢 Total voices available: ${voices.length}`)
+      
+      // Log Vietnamese voices if any
+      const viVoices = voices.filter(v => v.lang.startsWith('vi') || v.lang.includes('VN'))
+      if (viVoices.length > 0) {
+        console.log('🇻🇳 Vietnamese voices found:', viVoices.map(v => v.name))
+      } else {
+        console.log('⚠️ No Vietnamese voices found, will use default voice')
+      }
+    })
+    
+    // Ensure speech synthesis is ready
+    if ('speechSynthesis' in window) {
+      // This helps ensure voices are loaded in Chrome/Edge
+      window.speechSynthesis.getVoices()
+    }
+  }, [])
 
   // Cleanup on unmount
   useEffect(() => () => { stopTimer() }, [])
@@ -338,6 +420,59 @@ export function RunActivity() {
     <Box sx={{ minHeight: '100vh', width: '100vw', bgcolor: '#000', position: 'fixed', inset: 0, overflow: 'hidden',
       '& .leaflet-control-attribution': { display: 'none !important' }
     }}>
+      {/* Header Bar - ẩn khi mở fullscreen map */}
+      {!mapExpanded && (
+      <Box sx={{ 
+        position: 'fixed', 
+        top: 0, 
+        left: 0, 
+        right: 0, 
+        height: 56, 
+        zIndex: 1300,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        px: 1.5,
+        background: '#0a0f0d',
+        borderBottom: '1px solid rgba(255, 255, 255, 0.05)'
+      }}>
+        <IconButton 
+          onClick={() => window.history.back()}
+          sx={{ 
+            color: '#00ff88',
+            width: 40,
+            height: 40,
+            '&:hover': { background: 'rgba(0, 255, 136, 0.1)' }
+          }}
+        >
+          <ArrowBack />
+        </IconButton>
+        
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <DirectionsRun sx={{ color: '#fff', fontSize: 22 }} />
+          <Typography sx={{ 
+            color: '#fff', 
+            fontSize: 17, 
+            fontWeight: 600,
+            letterSpacing: 0.2
+          }}>
+            Chạy bộ
+          </Typography>
+        </Stack>
+
+        <IconButton 
+          sx={{ 
+            color: '#00ff88',
+            width: 40,
+            height: 40,
+            '&:hover': { background: 'rgba(0, 255, 136, 0.1)' }
+          }}
+        >
+          <MoreVert />
+        </IconButton>
+      </Box>
+      )}
+
       {/* Background map */}
       <Box sx={{ position: 'absolute', left: 0, right: 0, top: 0, height: '46vh', zIndex: 0, overflow: 'hidden', pointerEvents: 'auto' }}>
         <MapView
@@ -370,7 +505,7 @@ export function RunActivity() {
         )}
         {/* top gps badge */}
         {!isRunning && (
-          <Box sx={{ position: 'absolute', top: 8, left: '50%', transform: 'translateX(-50%)', background: 'rgba(13,15,20,0.8)', border: '1px solid rgba(0,255,178,0.3)', borderRadius: '8px', px: 1.5, py: 0.5, display: 'flex', alignItems: 'center', gap: 1, zIndex: 1100 }}>
+          <Box sx={{ position: 'absolute', top: 64, left: '50%', transform: 'translateX(-50%)', background: 'rgba(13,15,20,0.8)', border: '1px solid rgba(0,255,178,0.3)', borderRadius: '8px', px: 1.5, py: 0.5, display: 'flex', alignItems: 'center', gap: 1, zIndex: 1100 }}>
             <Box sx={{ width: 6, height: 6, borderRadius: '50%', background: currentLocation ? '#00FF7F' : '#FFA94D' }} />
             <Typography variant="caption" sx={{ color: '#F0F0F0', fontSize: '10px', fontWeight: 500 }}>{currentLocation ? 'GPS hoạt động' : 'Đang kết nối GPS...'}</Typography>
           </Box>

@@ -9,17 +9,28 @@ exports.pingDatabase = pingDatabase;
 exports.diagnosticQuery = diagnosticQuery;
 const promise_1 = __importDefault(require("mysql2/promise"));
 const env_1 = require("./env");
-exports.pool = promise_1.default.createPool({
-    host: env_1.env.db.host,
-    port: env_1.env.db.port,
-    user: env_1.env.db.user,
-    password: env_1.env.db.password,
-    database: env_1.env.db.database,
-    waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0,
-    timezone: 'Z'
-});
+// Build connection config with SSL support for production (Render, etc.)
+const getConnectionConfig = () => {
+    const baseConfig = {
+        host: env_1.env.db.host,
+        port: env_1.env.db.port,
+        user: env_1.env.db.user,
+        password: env_1.env.db.password,
+        database: env_1.env.db.database,
+        waitForConnections: true,
+        connectionLimit: 10,
+        queueLimit: 0,
+        timezone: 'Z',
+        // Add connection timeout for cloud databases
+        connectTimeout: 10000,
+        // Enable SSL for production environments (Render, etc.)
+        ssl: env_1.env.nodeEnv === 'production' ? {
+            rejectUnauthorized: false // Render MySQL uses self-signed certificates
+        } : undefined
+    };
+    return baseConfig;
+};
+exports.pool = promise_1.default.createPool(getConnectionConfig());
 async function query(sql, params) {
     return exports.pool.query(sql, params);
 }

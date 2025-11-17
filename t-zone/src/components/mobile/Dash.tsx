@@ -5,7 +5,6 @@ import SelfImprovementIcon from '@mui/icons-material/SelfImprovement'
 
 import RestaurantIcon from '@mui/icons-material/Restaurant'
 import LeaderboardIcon from '@mui/icons-material/Leaderboard'
-import WatchIcon from '@mui/icons-material/Watch'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
@@ -65,21 +64,19 @@ function ProgressRing({ percent, message }: { percent: number; message?: string 
 
 function MiniCard({ title, value, icon }: { title: string; value: string; icon: string }) {
     return (
-        <div className="tz-stat-card group cursor-pointer">
-            <div className="flex-1">
-                <div className="text-xs text-white/60 mb-1 font-medium">{title}</div>
-                <div className="text-xl font-extrabold text-white group-hover:text-emerald-400 transition-colors">
-                    {value}
-                </div>
-            </div>
-            <div className="tz-stat-icon group-hover:scale-110 transition-transform">
+        <div className="tz-stat-card group cursor-pointer h-24 flex flex-col items-center justify-center">
+            <div className="tz-stat-icon group-hover:scale-110 transition-transform mb-1">
                 {icon}
+            </div>
+            <div className="text-xs text-white/60 font-medium whitespace-nowrap">{title}</div>
+            <div className="text-xl font-extrabold text-white group-hover:text-emerald-400 transition-colors whitespace-nowrap">
+                    {value}
             </div>
         </div>
     )
 }
 
-function QuickStart() {
+function QuickStart({ navigate }: { navigate: any }) {
     return (
         <div className="tz-card p-4">
             <div className="flex items-center justify-between mb-3">
@@ -87,16 +84,28 @@ function QuickStart() {
                 <div className="text-xs text-emerald-400 font-semibold">HOT</div>
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
-                <button className="btn-neon text-sm font-bold px-4 py-3 rounded-2xl col-span-3 hover:scale-[1.02] active:scale-[0.98] transition-transform">
+                <button 
+                    onClick={() => navigate('/run')}
+                    className="btn-neon text-sm font-bold px-4 py-3 rounded-2xl col-span-3 hover:scale-[1.02] active:scale-[0.98] transition-transform"
+                >
                     Bắt đầu Hoạt động ▶
                 </button>
-                <button className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95">
+                <button 
+                    onClick={() => navigate('/run')}
+                    className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95"
+                >
                     🏃 Chạy
                 </button>
-                <button className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95">
+                <button 
+                    onClick={() => navigate('/meditation')}
+                    className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95"
+                >
                     🧘 Thiền
                 </button>
-                <button className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95">
+                <button 
+                    onClick={() => navigate('/workout')}
+                    className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95"
+                >
                     🏋️ Tập
                 </button>
             </div>
@@ -104,8 +113,48 @@ function QuickStart() {
     )
 }
 
-function NextSchedule({ userStats }: { userStats: any }) {
+function NextSchedule({ userStats, activePlans }: { userStats: any; activePlans: Plan[] }) {
     const streak = userStats?.currentStreak || 0
+    
+    // Lấy lịch tập hôm nay từ các kế hoạch active
+    const getTodaySchedule = () => {
+        if (!activePlans || activePlans.length === 0) {
+            return 'Chưa có lịch tập. Tạo kế hoạch ngay!'
+        }
+        
+        // Lọc các plan có lịch trong ngày hôm nay
+        const todayDay = new Date().getDay() // 0 = Sunday, 1 = Monday, ...
+        const daysMap = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+        const todayName = daysMap[todayDay]
+        
+        const todayPlans = activePlans.filter(plan => {
+            if (plan.frequency === 'daily') return true
+            if (plan.scheduledDays && Array.isArray(plan.scheduledDays)) {
+                return plan.scheduledDays.includes(todayName)
+            }
+            return false
+        })
+        
+        if (todayPlans.length === 0) {
+            return streak > 0 
+                ? `🔥 ${streak} ngày liên tục - Giữ vững phong độ!` 
+                : 'Không có lịch tập hôm nay. Nghỉ ngơi nhé!'
+        }
+        
+        // Hiển thị kế hoạch đầu tiên
+        const firstPlan = todayPlans[0]
+        const categoryNames: Record<string, string> = {
+            'running': '🏃 Chạy bộ',
+            'meditation': '🧘 Thiền',
+            'workout': '🏋️ Tập luyện',
+            'nutrition': '🥗 Dinh dưỡng'
+        }
+        
+        const remaining = todayPlans.length > 1 ? ` +${todayPlans.length - 1} hoạt động` : ''
+        
+        return `${categoryNames[firstPlan.category] || firstPlan.category}${remaining}`
+    }
+    
     return (
         <div className="tz-card p-4 hover:scale-[1.01] transition-transform">
             <div className="flex items-center gap-3">
@@ -115,7 +164,7 @@ function NextSchedule({ userStats }: { userStats: any }) {
                 <div className="flex-1">
                     <div className="text-xs text-white/60 font-semibold mb-1">LỊCH TẬP NHANH</div>
                     <div className="text-sm font-bold text-white">
-                        {streak > 0 ? `🔥 ${streak} ngày liên tục - Giữ vững phong độ!` : 'Bắt đầu chuỗi ngày tập luyện của bạn!'}
+                        {getTodaySchedule()}
                     </div>
                 </div>
             </div>
@@ -123,37 +172,6 @@ function NextSchedule({ userStats }: { userStats: any }) {
     )
 }
 
-function AIHint() {
-    return (
-        <div className="tz-card p-4 border-l-4 border-emerald-500 hover:scale-[1.01] transition-transform">
-            <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-emerald-500/30 to-teal-500/20 flex items-center justify-center text-2xl border border-emerald-400/30">
-                    💡
-                </div>
-                <div className="flex-1">
-                    <div className="text-xs text-emerald-400 font-bold mb-1">✨ GỢI Ý CÁ NHÂN</div>
-                    <div className="text-sm font-semibold text-white">Bạn còn thiếu <span className="text-emerald-400">1.200 bước</span> để hoàn thành mục tiêu hôm nay 🎯</div>
-                </div>
-            </div>
-        </div>
-    )
-}
-
-function MiniChallenge() {
-    return (
-        <div className="tz-card p-4 bg-gradient-to-br from-orange-500/15 to-pink-500/10 border border-orange-400/30 hover:scale-[1.01] transition-transform">
-            <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-orange-500/30 to-pink-500/20 flex items-center justify-center text-2xl border border-orange-400/30 tz-badge-glow">
-                    🎯
-                </div>
-                <div className="flex-1">
-                    <div className="text-xs text-orange-400 font-bold mb-1">🔥 MINI CHALLENGE</div>
-                    <div className="text-sm font-bold text-white">Thiền 20 phút không gián đoạn hôm nay 🧘</div>
-                </div>
-            </div>
-        </div>
-    )
-}
 
 type DashProps = { showUtilities: boolean; onToggleUtilities: () => void }
 
@@ -164,6 +182,9 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     const [todaySessions, setTodaySessions] = useState<any[]>([])
     const [todayGoalPercent, setTodayGoalPercent] = useState<number>(0)
     const [goalMessage, setGoalMessage] = useState<string>('')
+    const [activePlans, setActivePlans] = useState<Plan[]>([])
+    const [todayCalories, setTodayCalories] = useState<number>(0)
+    const [todayDuration, setTodayDuration] = useState<number>(0) // in minutes
 
     // Fetch user stats and today's activities
     useEffect(() => {
@@ -198,6 +219,52 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                 })
                 setTodaySessions(sessions)
                 
+                // Tính tổng thời gian tập hôm nay từ tất cả các sessions
+                let totalDuration = 0
+                
+                // Thời gian từ running sessions
+                sessions.forEach((s: any) => {
+                    if (s.duration && typeof s.duration === 'number') {
+                        totalDuration += Math.round(s.duration / 60) // convert seconds to minutes
+                    }
+                })
+                
+                // Thời gian từ workout sessions
+                try {
+                    const workoutQuery = query(
+                        collection(db, 'workout_sessions'),
+                        where('userId', '==', uid),
+                        where('date', '>=', today)
+                    )
+                    const workoutSnapshot = await getDocs(workoutQuery)
+                    workoutSnapshot.forEach((doc) => {
+                        const data = doc.data()
+                        const duration = data.totalDuration || data.duration || 0
+                        totalDuration += Math.round(duration / 60) // convert seconds to minutes
+                    })
+                } catch (err) {
+                    console.error('Error fetching workout sessions:', err)
+                }
+                
+                // Thời gian từ meditation sessions
+                try {
+                    const meditationQuery = query(
+                        collection(db, 'meditation_sessions'),
+                        where('userId', '==', uid),
+                        where('date', '>=', today)
+                    )
+                    const meditationSnapshot = await getDocs(meditationQuery)
+                    meditationSnapshot.forEach((doc) => {
+                        const data = doc.data()
+                        const duration = data.duration || 0
+                        totalDuration += duration // already in minutes
+                    })
+                } catch (err) {
+                    console.error('Error fetching meditation sessions:', err)
+                }
+                
+                setTodayDuration(totalDuration)
+                
                 // Tính toán mục tiêu hôm nay từ cả Plans và Personal Goals
                 
                 // 1. Tính tiến độ từ Plans (kế hoạch)
@@ -206,7 +273,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                     where('userId', '==', uid)
                 )
                 const plansSnapshot = await getDocs(plansQuery)
-                const activePlans: Plan[] = []
+                const activePlansData: Plan[] = []
                 
                 plansSnapshot.docs.forEach(docSnapshot => {
                     const planData = { id: docSnapshot.id, ...docSnapshot.data() } as Plan
@@ -219,15 +286,18 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                     
                     // Kiểm tra xem plan có hoạt động trong ngày hôm nay không
                     if (startDate <= todayEnd && (!endDate || endDate >= today)) {
-                        activePlans.push(planData)
+                        activePlansData.push(planData)
                     }
                 })
                 
+                // Lưu activePlans vào state
+                setActivePlans(activePlansData)
+                
                 let plansTodayProgress = 0
-                if (activePlans.length > 0) {
+                if (activePlansData.length > 0) {
                     // Tính tiến độ cho từng plan trong ngày hôm nay
                     const plansProgress = await Promise.all(
-                        activePlans.map(async (plan) => {
+                        activePlansData.map(async (plan) => {
                             // Tính số buổi cần hoàn thành trong ngày hôm nay
                             // Nếu frequency = daily, thì cần 1 buổi/ngày
                             // Nếu frequency = weekly, thì chia đều cho số ngày trong tuần
@@ -273,10 +343,10 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                 // Nếu có cả plans và goals, tính trung bình
                 // Nếu chỉ có một loại, dùng loại đó
                 let combinedProgress = 0
-                if (activePlans.length > 0 && goalsTodayProgress > 0) {
+                if (activePlansData.length > 0 && goalsTodayProgress > 0) {
                     // Có cả plans và goals: tính trung bình
                     combinedProgress = Math.round((plansTodayProgress + goalsTodayProgress) / 2)
-                } else if (activePlans.length > 0) {
+                } else if (activePlansData.length > 0) {
                     // Chỉ có plans
                     combinedProgress = plansTodayProgress
                 } else {
@@ -308,8 +378,49 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
         fetchData()
     }, [uid])
 
+    // Fetch today's nutrition data (calories consumed)
+    useEffect(() => {
+        async function fetchNutritionData() {
+            if (!uid) return
+            
+            try {
+                // Get today's date range
+                const today = new Date()
+                today.setHours(0, 0, 0, 0)
+                const todayEnd = new Date()
+                todayEnd.setHours(23, 59, 59, 999)
+                
+                // Query nutrition entries for today
+                const nutritionQuery = query(
+                    collection(db, 'nutrition_entries'),
+                    where('userId', '==', uid),
+                    where('date', '>=', today),
+                    where('date', '<=', todayEnd)
+                )
+                
+                const nutritionSnapshot = await getDocs(nutritionQuery)
+                
+                // Calculate total calories consumed today
+                let totalCalories = 0
+                nutritionSnapshot.forEach((doc) => {
+                    const data = doc.data()
+                    const calories = typeof data.calories === 'number' ? data.calories : 0
+                    totalCalories += calories
+                })
+                
+                console.log('📊 Today\'s nutrition calories:', totalCalories)
+                setTodayCalories(Math.round(totalCalories))
+                
+            } catch (error) {
+                console.error('Error fetching nutrition data:', error)
+                setTodayCalories(0)
+            }
+        }
+        
+        fetchNutritionData()
+    }, [uid])
+
     // Calculate today's stats
-    const todayCalories = 0
     const todayDistance = todaySessions
         .filter(s => typeof s.distance === 'number')
         .reduce((sum, s) => sum + (s.distance || 0), 0)
@@ -330,7 +441,6 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
        // { icon: <FitnessCenterIcon />, label: 'Tập luyện', route: '/workout' },
         { icon: <RestaurantIcon />, label: 'Chế độ ăn', route: '/nutrition' },
         { icon: <LeaderboardIcon />, label: 'Xếp hạng', route: '/ranking' },
-        { icon: <WatchIcon />, label: 'Smartwatch', route: '/smartwatch' },
         { icon: <CalendarMonthIcon />, label: 'Lịch', route: '/calendar' },
     ]
 
@@ -341,7 +451,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                 <MiniCard title="Số bước" value={String(Math.max(0, Math.round(todaySteps)))} icon="👣" />
                 <MiniCard title="Quãng đường" value={`${Math.round(parseFloat(todayDistance)).toString()} km`} icon="🏃" />
                 <MiniCard title="Calo" value={`${todayCalories} kcal`} icon="🔥" />
-                <MiniCard title="Nhịp tim" value="82 bpm" icon="❤️" />
+                <MiniCard title="Thời gian" value={`${todayDuration} phút`} icon="⏱️" />
             </div>
             <Stack direction="row" alignItems="center" justifyContent="space-between">
                 <Typography variant="subtitle2" color="text.secondary">Tiện ích mở rộng</Typography>
@@ -362,8 +472,6 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                                   navigate(q.route, { state: { from: 'home' } })
                                 } else if (q.label === 'Chế độ ăn') {
                                   navigate(q.route, { state: { from: 'home' } })
-                                } else if (q.label === 'Smartwatch') {
-                                  navigate(q.route, { state: { from: 'home' } })
                                 } else {
                                   navigate(q.route)
                                 }
@@ -380,10 +488,8 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                     ))}
                 </Box>
             </Collapse>
-            <QuickStart />
-            <NextSchedule userStats={userStats} />
-            <AIHint />
-            <MiniChallenge />
+            <QuickStart navigate={navigate} />
+            <NextSchedule userStats={userStats} activePlans={activePlans} />
         </div>
     )
 }

@@ -6,6 +6,25 @@ service cloud.firestore {
     function isAuthenticated() {
       return request.auth != null;
     }
+
+    // User security data (2FA settings, etc.) stored separately from users collection
+    match /security/{docId} {
+      allow create: if isAuthenticated() &&
+        request.resource.data.userId == request.auth.uid;
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        (request.resource != null && request.resource.data.userId == request.auth.uid)
+      );
+      allow delete: if isAuthenticated() && (
+        isAdmin() ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
+    }
     // Helper: path segment matches current user (by uid or email local-part)
     function isSelf(username) {
       return (request.auth != null && request.auth.uid == username) ||
@@ -37,8 +56,31 @@ service cloud.firestore {
         allow read, write: if isAuthenticated() && isSelf(username);
       }
 
+      // Per-user workout favorites subcollection
+      // Users can read/write only their own workout favorites
+      // Support both username and uid as document ID
+      match /workout_favorites/{favoriteId} {
+        // Read: allow if user owns the parent document
+        allow read: if isAuthenticated() && (
+          request.auth.uid == username || isSelf(username)
+        );
+        // Create/Update: allow if user owns the parent document
+        allow create, update: if isAuthenticated() && (
+          request.auth.uid == username || isSelf(username)
+        );
+        // Delete: allow if user owns the parent document (resource may be null on delete)
+        allow delete: if isAuthenticated() && (
+          request.auth.uid == username || isSelf(username)
+        );
+      }
+
       // Survey data subcollection - users can read/write their own survey data
       match /surveyData/{docId} {
+        allow read, write: if isAuthenticated() && isSelf(username);
+      }
+
+      // Devices subcollection - users can read/write their own devices
+      match /devices/{deviceId} {
         allow read, write: if isAuthenticated() && isSelf(username);
       }
 
@@ -167,11 +209,37 @@ service cloud.firestore {
                                (request.auth.uid == resource.data.userId || isAdmin());
     }
     
+    // User reminders - users can read/write their own reminder settings
+    match /user_reminders/{userId} {
+      allow read: if isAuthenticated() && (request.auth.uid == userId || isAdmin());
+      allow write: if isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // User devices - lưu thiết bị đăng nhập của user
+    match /user_devices/{deviceId} {
+      allow read: if isAuthenticated() && (
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow create: if isAuthenticated() &&
+        request.resource != null && request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && (
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        (request.resource != null && request.resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow delete: if isAuthenticated() && (
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        isAdmin()
+      );
+    }
+    
     // Notifications - users can read their own notifications
     match /notifications/{notificationId} {
       allow read: if isAuthenticated() && 
                      (request.auth.uid == resource.data.userId || isAdmin());
       allow write: if isAdmin();
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
     }
     
     // Support tickets - admins can read all, users can read their own
@@ -271,21 +339,20 @@ service cloud.firestore {
     }
 
     // Online users presence tracking - users can manage their own presence, admins can read all
-    match /online_users/{presenceId} {
+    // Document ID format: ol_username
+    match /online_users/{docId} {
       // Allow read for all authenticated users (for dashboard to show online users)
       allow read: if isAuthenticated();
       // Allow create if the document's uid field matches the authenticated user's UID
       allow create: if isAuthenticated() && 
-                      request.resource.data.uid == request.auth.uid;
-      // Allow update if:
-      // - The payload has uid matching auth.uid (works for both new and existing docs with merge:true), OR
-      // - The existing document's uid matches auth.uid
+                      (request.resource.data.uid == request.auth.uid || isAdmin());
+      // Allow update if the document's uid field matches the authenticated user's UID
       allow update: if isAuthenticated() && 
-                      (request.resource.data.uid == request.auth.uid ||
-                       (resource != null && resource.data.uid == request.auth.uid));
-      // Allow delete if the document belongs to the user or if user is admin
+                      ((resource != null && resource.data.uid == request.auth.uid) ||
+                       (request.resource.data.uid == request.auth.uid) || isAdmin());
+      // Allow delete if the document's uid field matches the authenticated user's UID or if user is admin
       allow delete: if isAuthenticated() && 
-                      (resource != null && (resource.data.uid == request.auth.uid || isAdmin()));
+                      ((resource != null && resource.data.uid == request.auth.uid) || isAdmin());
     }
 
     // FCM tokens - users can manage their own tokens, admins can read all
@@ -338,6 +405,25 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isAuthenticated();
       allow update, delete: if isAdmin();
+    }
+
+    // Media profile - users can read/write their own media (avatar, cover images)
+    // Document ID is the user's UID
+    match /media_profile/{uid} {
+      // Read: users can read their own media profile, admins can read all
+      allow read: if isAuthenticated() && (request.auth.uid == uid || isAdmin());
+      
+      // Write: users can create/update their own media profile, admins can write all
+      allow create: if isAuthenticated() && (
+        request.auth.uid == uid || isAdmin()
+      );
+      
+      allow update: if isAuthenticated() && (
+        request.auth.uid == uid || isAdmin()
+      );
+      
+      // Delete: only admins can delete (users shouldn't delete their media profile)
+      allow delete: if isAdmin();
     }
 
     // Any other collections - deny by default for security

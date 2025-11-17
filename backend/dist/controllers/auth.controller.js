@@ -211,11 +211,78 @@ async function registerWithGoogle(req, res) {
             }
             catch { }
         }
-        // Check if user already exists
+        // Check if user already exists in MySQL
         const [existing] = await (0, db_1.query)('SELECT id, username FROM users WHERE email = ? LIMIT 1', [email]);
         if (existing.length > 0) {
             const u = existing[0];
             return res.json({ userId: u.id, username: u.username, email, fullName: full_name });
+        }
+        // Also check in Firestore to avoid duplicates
+        try {
+            const db = (0, utils_1.getAdminFirestore)();
+            const emailLower = email.toLowerCase().trim();
+            // Try query Firestore users collection by email (requires index)
+            try {
+                const usersSnapshot = await db.collection('users')
+                    .where('email', '==', emailLower)
+                    .limit(1)
+                    .get();
+                if (!usersSnapshot.empty) {
+                    const firestoreUser = usersSnapshot.docs[0].data();
+                    const firestoreUsername = firestoreUser.username || usersSnapshot.docs[0].id;
+                    console.log(`⚠️ User with email ${email} already exists in Firestore: ${firestoreUsername}`);
+                    // Try to find in MySQL by username from Firestore
+                    const [existingByUsername] = await (0, db_1.query)('SELECT id, username FROM users WHERE username = ? LIMIT 1', [firestoreUsername]);
+                    if (existingByUsername.length > 0) {
+                        const u = existingByUsername[0];
+                        return res.json({ userId: u.id, username: u.username, email, fullName: full_name });
+                    }
+                    // User exists in Firestore but not in MySQL - return existing Firestore user info
+                    return res.json({
+                        userId: null,
+                        username: firestoreUsername,
+                        email,
+                        fullName: firestoreUser.fullName || full_name,
+                        message: 'User exists in Firestore but not in MySQL'
+                    });
+                }
+            }
+            catch (queryErr) {
+                // If query fails (e.g., missing index), try alternative: check Firebase Authentication
+                if (queryErr?.code === 9 || queryErr?.message?.includes('index')) {
+                    console.warn('⚠️ Firestore query requires index, trying Firebase Auth check instead');
+                    try {
+                        // Check if user exists in Firebase Authentication by email
+                        const auth = firebase_admin_1.default.auth();
+                        const userRecord = await auth.getUserByEmail(emailLower);
+                        if (userRecord) {
+                            console.log(`⚠️ User with email ${email} already exists in Firebase Auth: ${userRecord.uid}`);
+                            // User exists in Firebase Auth - don't create duplicate
+                            return res.status(409).json({
+                                message: 'Email đã được sử dụng trong Firebase Authentication',
+                                email,
+                                uid: userRecord.uid
+                            });
+                        }
+                    }
+                    catch (authErr) {
+                        if (authErr?.code === 'auth/user-not-found') {
+                            // User doesn't exist in Firebase Auth, continue with registration
+                            console.log('✅ Email not found in Firebase Auth, proceeding with registration');
+                        }
+                        else {
+                            throw authErr;
+                        }
+                    }
+                }
+                else {
+                    throw queryErr;
+                }
+            }
+        }
+        catch (firestoreErr) {
+            console.warn('⚠️ Error checking Firestore/Firebase Auth for duplicate email:', firestoreErr);
+            // Continue with registration if check fails (better to allow registration than block legitimate users)
         }
         // Generate username
         function slugify(input) {
@@ -247,7 +314,10 @@ async function registerWithGoogle(req, res) {
         // Write to Firestore
         try {
             const db = (0, utils_1.getAdminFirestore)();
-            await db.collection('users').doc(username).set({
+            // Generate user ID from username with "user_" prefix
+            const baseUserId = (0, utils_1.createUserDocumentId)(username || email.split('@')[0]);
+            const firestoreUserId = await (0, utils_1.ensureUniqueUserId)(db, 'users', baseUserId);
+            await db.collection('users').doc(firestoreUserId).set({
                 username,
                 fullName: full_name || username,
                 email,
@@ -289,11 +359,78 @@ async function registerWithSocial(req, res) {
             }
             catch { }
         }
-        // Check if user already exists
+        // Check if user already exists in MySQL
         const [existing] = await (0, db_1.query)('SELECT id, username FROM users WHERE email = ? LIMIT 1', [email]);
         if (existing.length > 0) {
             const u = existing[0];
             return res.json({ userId: u.id, username: u.username, email, fullName: full_name });
+        }
+        // Also check in Firestore to avoid duplicates
+        try {
+            const db = (0, utils_1.getAdminFirestore)();
+            const emailLower = email.toLowerCase().trim();
+            // Try query Firestore users collection by email (requires index)
+            try {
+                const usersSnapshot = await db.collection('users')
+                    .where('email', '==', emailLower)
+                    .limit(1)
+                    .get();
+                if (!usersSnapshot.empty) {
+                    const firestoreUser = usersSnapshot.docs[0].data();
+                    const firestoreUsername = firestoreUser.username || usersSnapshot.docs[0].id;
+                    console.log(`⚠️ User with email ${email} already exists in Firestore: ${firestoreUsername}`);
+                    // Try to find in MySQL by username from Firestore
+                    const [existingByUsername] = await (0, db_1.query)('SELECT id, username FROM users WHERE username = ? LIMIT 1', [firestoreUsername]);
+                    if (existingByUsername.length > 0) {
+                        const u = existingByUsername[0];
+                        return res.json({ userId: u.id, username: u.username, email, fullName: full_name });
+                    }
+                    // User exists in Firestore but not in MySQL - return existing Firestore user info
+                    return res.json({
+                        userId: null,
+                        username: firestoreUsername,
+                        email,
+                        fullName: firestoreUser.fullName || full_name,
+                        message: 'User exists in Firestore but not in MySQL'
+                    });
+                }
+            }
+            catch (queryErr) {
+                // If query fails (e.g., missing index), try alternative: check Firebase Authentication
+                if (queryErr?.code === 9 || queryErr?.message?.includes('index')) {
+                    console.warn('⚠️ Firestore query requires index, trying Firebase Auth check instead');
+                    try {
+                        // Check if user exists in Firebase Authentication by email
+                        const auth = firebase_admin_1.default.auth();
+                        const userRecord = await auth.getUserByEmail(emailLower);
+                        if (userRecord) {
+                            console.log(`⚠️ User with email ${email} already exists in Firebase Auth: ${userRecord.uid}`);
+                            // User exists in Firebase Auth - don't create duplicate
+                            return res.status(409).json({
+                                message: 'Email đã được sử dụng trong Firebase Authentication',
+                                email,
+                                uid: userRecord.uid
+                            });
+                        }
+                    }
+                    catch (authErr) {
+                        if (authErr?.code === 'auth/user-not-found') {
+                            // User doesn't exist in Firebase Auth, continue with registration
+                            console.log('✅ Email not found in Firebase Auth, proceeding with registration');
+                        }
+                        else {
+                            throw authErr;
+                        }
+                    }
+                }
+                else {
+                    throw queryErr;
+                }
+            }
+        }
+        catch (firestoreErr) {
+            console.warn('⚠️ Error checking Firestore/Firebase Auth for duplicate email:', firestoreErr);
+            // Continue with registration if check fails (better to allow registration than block legitimate users)
         }
         // Generate username
         function slugify(input) {
@@ -325,7 +462,10 @@ async function registerWithSocial(req, res) {
         // Write to Firestore
         try {
             const db = (0, utils_1.getAdminFirestore)();
-            await db.collection('users').doc(username).set({
+            // Generate user ID from username with "user_" prefix
+            const baseUserId = (0, utils_1.createUserDocumentId)(username || email.split('@')[0]);
+            const firestoreUserId = await (0, utils_1.ensureUniqueUserId)(db, 'users', baseUserId);
+            await db.collection('users').doc(firestoreUserId).set({
                 username,
                 fullName: full_name || username,
                 email,

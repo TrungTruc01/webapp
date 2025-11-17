@@ -17,8 +17,14 @@ async function verifyFirebaseAuth(req, res, next) {
             if (process.env.NODE_ENV !== 'production') {
                 const header = req.headers.authorization || '';
                 const token = header.startsWith('Bearer ') ? header.slice(7) : undefined;
-                if (!token)
-                    return res.status(401).json({ message: 'Thiếu token xác thực' });
+                if (!token) {
+                    // No token in dev: assign a temporary local user to keep flows working
+                    const devUid = `dev_${(req.ip || 'local').replace(/[^a-zA-Z0-9_]/g, '_')}`;
+                    req.firebaseUser = { uid: devUid, email: null, displayName: 'Local Dev' };
+                    // eslint-disable-next-line no-console
+                    console.warn('Dev fallback: no token provided, using temporary local user:', devUid);
+                    return next();
+                }
                 try {
                     const parts = token.split('.');
                     if (parts.length !== 3)
@@ -40,8 +46,16 @@ async function verifyFirebaseAuth(req, res, next) {
         }
         const header = req.headers.authorization || '';
         const token = header.startsWith('Bearer ') ? header.slice(7) : undefined;
-        if (!token)
+        if (!token) {
+            if (process.env.NODE_ENV !== 'production') {
+                const devUid = `dev_${(req.ip || 'local').replace(/[^a-zA-Z0-9_]/g, '_')}`;
+                req.firebaseUser = { uid: devUid, email: null, displayName: 'Local Dev' };
+                // eslint-disable-next-line no-console
+                console.warn('Dev fallback: no token provided (post-init), using temporary local user:', devUid);
+                return next();
+            }
             return res.status(401).json({ message: 'Thiếu token xác thực' });
+        }
         const decoded = await firebase_admin_1.default.auth().verifyIdToken(token);
         req.firebaseUser = { uid: decoded.uid, email: decoded.email ?? null, displayName: decoded.name ?? null };
         return next();

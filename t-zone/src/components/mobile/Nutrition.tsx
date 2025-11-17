@@ -4,19 +4,14 @@ import {
   IconButton, 
   Stack, 
   Typography, 
-  Paper, 
   Button,
   Dialog,
-  DialogTitle,
   DialogContent,
   DialogActions,
   Chip,
-  LinearProgress,
   TextField,
   Card,
   CardContent,
-  Avatar,
-  Fab,
   CircularProgress,
   Slide,
   Tabs,
@@ -26,19 +21,22 @@ import {
   ArrowBackIosNew, 
   Search, 
   Add,
-  CameraAlt,
   Restaurant,
   Delete,
   PhotoCamera,
   QrCode,
   ExpandMore,
-  ExpandLess,
   TrendingUp,
-  History
+  Chat,
+  AutoAwesome,
+  Edit,
+  Close
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
 import { useState, useEffect } from 'react'
-import { useNutritionEntries, useAuth } from '../../hooks/useFirebase'
+import { useNutritionEntries, useAuth, type FoodItem } from '../../hooks/useFirebase'
+import { sendAIMessage } from '../../services/aiChat'
+// import { useFoodDatabase } from '../../hooks/useFirebase' // Tạm không dùng
 
 // Mock data
 const MOCK_NUTRITION_DATA = {
@@ -70,48 +68,29 @@ const MOCK_NUTRITION_DATA = {
   }
 }
 
-const MOCK_RECIPES = [
-  {
-    id: 1,
-    name: 'Salad gà nướng',
-    calories: 320,
-    prepTime: '15 phút',
-    difficulty: 'Dễ',
-    image: '/api/placeholder/200/120',
-    macros: { protein: 25, carbs: 15, fat: 18 }
-  },
-  {
-    id: 2,
-    name: 'Smoothie protein',
-    calories: 280,
-    prepTime: '5 phút',
-    difficulty: 'Dễ',
-    image: '/api/placeholder/200/120',
-    macros: { protein: 30, carbs: 20, fat: 8 }
-  },
-  {
-    id: 3,
-    name: 'Cá hồi áp chảo',
-    calories: 400,
-    prepTime: '20 phút',
-    difficulty: 'Trung bình',
-    image: '/api/placeholder/200/120',
-    macros: { protein: 35, carbs: 10, fat: 25 }
-  }
-]
-
 export function Nutrition() {
   const navigate = useNavigate()
-  const { } = useAuth()
-  const { } = useNutritionEntries()
+  const { user, isAuthenticated } = useAuth()
+  const { entries, loading: entriesLoading, addEntry } = useNutritionEntries()
+  // const { foods, searchFoods, loading: foodsLoading } = useFoodDatabase()
+  // Tạm thời không dùng hook - sẽ dùng mock data bên dưới
+  const foods: FoodItem[] = []
+  const foodsLoading = false
   
   // State management
   const [nutritionData, setNutritionData] = useState(MOCK_NUTRITION_DATA)
   const [showAddMeal, setShowAddMeal] = useState(false)
   const [showQuickLog, setShowQuickLog] = useState(false)
-  const [showRecipeSuggestions, setShowRecipeSuggestions] = useState(false)
+  const [showFoodSearch, setShowFoodSearch] = useState(false)
   const [expandedMeal, setExpandedMeal] = useState('')
   const [selectedMeal, setSelectedMeal] = useState('')
+  const [addMealTab, setAddMealTab] = useState(0) // 0: Chọn từ danh sách, 1: Nhập thủ công
+  const [searchQuery, setSearchQuery] = useState('')
+  const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null)
+  const [foodQuantity, setFoodQuantity] = useState(1)
+  const [showAISuggestion, setShowAISuggestion] = useState(false)
+  const [aiSuggestionText, setAiSuggestionText] = useState('')
+  const [aiLoading, setAiLoading] = useState(false)
   const [newFoodItem, setNewFoodItem] = useState({
     name: '',
     calories: '',
@@ -120,14 +99,289 @@ export function Nutrition() {
     fat: '',
     quantity: 1
   })
-  const [activeTab, setActiveTab] = useState(0)
   const [showNutritionGoals, setShowNutritionGoals] = useState(false)
   const [showHistory, setShowHistory] = useState(false)
+  const [expandedCategory, setExpandedCategory] = useState<string>('')
+  const [showEditTarget, setShowEditTarget] = useState(false)
+  const [tempTargetCalories, setTempTargetCalories] = useState('')
+  const [userTargetCalories, setUserTargetCalories] = useState(() => {
+    const saved = localStorage.getItem('userTargetCalories')
+    return saved ? parseInt(saved) : 2000
+  })
 
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
+
+  // Calculate nutrition data from Firestore entries
+  useEffect(() => {
+    if (!isAuthenticated || entriesLoading) return
+
+    // Get today's date
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    
+    // Filter today's entries
+    const todayEntries = entries.filter(entry => {
+      const entryDate = entry.date instanceof Date ? entry.date : new Date(entry.date)
+      entryDate.setHours(0, 0, 0, 0)
+      return entryDate.getTime() === today.getTime()
+    })
+
+    // Group by meal type
+    const mealGroups: any = {
+      breakfast: [],
+      lunch: [],
+      dinner: [],
+      snacks: []
+    }
+
+    todayEntries.forEach(entry => {
+      const mealType = entry.mealType || 'snacks'
+      mealGroups[mealType].push({
+        id: entry.id || Date.now(),
+        name: entry.foodName,
+        calories: entry.calories,
+        protein: entry.protein,
+        carbs: entry.carbs,
+        fat: entry.fat,
+        quantity: 1,
+        unit: 'phần'
+      })
+    })
+
+    // Calculate totals
+    const totalCalories = todayEntries.reduce((sum, e) => sum + (e.calories || 0), 0)
+    const totalProtein = todayEntries.reduce((sum, e) => sum + (e.protein || 0), 0)
+    const totalCarbs = todayEntries.reduce((sum, e) => sum + (e.carbs || 0), 0)
+    const totalFat = todayEntries.reduce((sum, e) => sum + (e.fat || 0), 0)
+
+    // Update nutrition data
+    setNutritionData({
+      date: today.toISOString().split('T')[0],
+      targetCalories: userTargetCalories,
+      consumedCalories: totalCalories,
+      remainingCalories: userTargetCalories - totalCalories,
+      macros: {
+        protein: { consumed: totalProtein, target: 150, unit: 'g' },
+        carbs: { consumed: totalCarbs, target: 200, unit: 'g' },
+        fat: { consumed: totalFat, target: 80, unit: 'g' }
+      },
+      meals: mealGroups
+    })
+  }, [entries, entriesLoading, isAuthenticated, userTargetCalories])
+
+  // Auto-fetch AI nutrition suggestion when page loads
+  useEffect(() => {
+    const fetchAISuggestion = async () => {
+      // Don't fetch if already showing or already loading
+      if (showAISuggestion || aiLoading) return
+
+      setAiLoading(true)
+      
+      try {
+        // Check if user has consumed any calories
+        if (nutritionData.consumedCalories > 0) {
+          // Call AI with nutrition data to analyze
+          const prompt = `Tôi là AI Coach dinh dưỡng. Phân tích dữ liệu dinh dưỡng hôm nay của người dùng:
+
+DỮ LIỆU:
+- Đã nạp: ${nutritionData.consumedCalories} cal
+- Mục tiêu: ${nutritionData.targetCalories} cal
+- Còn lại: ${nutritionData.remainingCalories} cal
+- Protein: ${nutritionData.macros.protein.consumed}/${nutritionData.macros.protein.target}g
+- Carbs: ${nutritionData.macros.carbs.consumed}/${nutritionData.macros.carbs.target}g
+- Fat: ${nutritionData.macros.fat.consumed}/${nutritionData.macros.fat.target}g
+
+Hãy phân tích và đưa ra 1 gợi ý ngắn gọn (2-3 câu) về:
+- Đánh giá tiến độ (đã đạt bao nhiêu % mục tiêu)
+- Gợi ý cho bữa ăn tiếp theo (cần bổ sung gì)
+Viết thân thiện, động viên.`
+
+          const response = await sendAIMessage(prompt)
+          const aiText = response.message?.text || response.messages?.[0]?.text
+          
+          if (aiText) {
+            setAiSuggestionText(aiText)
+            setShowAISuggestion(true)
+          }
+        } else {
+          // Call AI to motivate user to start tracking
+          const prompt = `Tôi là AI Coach dinh dưỡng. Người dùng CHƯA GHI NHẬN BỮA ĂN NÀO hôm nay (0 calo đã nạp). Mục tiêu của họ là ${nutritionData.targetCalories} calo/ngày.
+
+QUAN TRỌNG: 
+- Người dùng CHƯA ĂN GÌ CẢ (0 cal)
+- KHÔNG ĐƯỢC khen "đã đạt mục tiêu" hay "tuyệt vời"
+- HÃY ĐỘNG VIÊN họ BẮT ĐẦU TRACKING ngay
+
+Hãy viết 2-3 câu ngắn gọn, thân thiện để khuyến khích họ bắt đầu ghi nhận bữa ăn đầu tiên.`
+
+          const response = await sendAIMessage(prompt)
+          const aiText = response.message?.text || response.messages?.[0]?.text
+          
+          if (aiText) {
+            setAiSuggestionText(aiText)
+            setShowAISuggestion(true)
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch AI suggestion:', error)
+        // Don't show banner on error - let user interact naturally
+        setShowAISuggestion(false)
+      } finally {
+        setAiLoading(false)
+      }
+    }
+
+    // Show banner quickly (500ms delay)
+    const timer = setTimeout(fetchAISuggestion, 500)
+    return () => clearTimeout(timer)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Get filtered foods based on search query (không dùng nữa - dùng mock data)
+  // const filteredFoods = searchQuery ? searchFoods(searchQuery) : foods
+  
+  // MOCK FOOD DATA (tạm thời cho test - sau này dùng từ Firestore)
+  const MOCK_FOOD_DATABASE: FoodItem[] = [
+    // BREAKFAST
+    { id: '1', name: 'Phở bò', calories: 450, protein: 25, carbs: 65, fat: 10, fiber: 3, servingSize: '1', servingUnit: 'tô', category: 'breakfast', isCommon: true },
+    { id: '2', name: 'Bánh mì trứng', calories: 350, protein: 15, carbs: 45, fat: 12, fiber: 2, servingSize: '1', servingUnit: 'cái', category: 'breakfast', isCommon: true },
+    { id: '3', name: 'Xôi gà', calories: 380, protein: 20, carbs: 55, fat: 10, fiber: 2, servingSize: '1', servingUnit: 'phần', category: 'breakfast', isCommon: true },
+    { id: '4', name: 'Bún bò Huế', calories: 480, protein: 28, carbs: 60, fat: 15, fiber: 3, servingSize: '1', servingUnit: 'tô', category: 'breakfast', isCommon: true },
+    { id: '5', name: 'Hủ tiếu', calories: 420, protein: 22, carbs: 58, fat: 12, fiber: 2, servingSize: '1', servingUnit: 'tô', category: 'breakfast', isCommon: true },
+    // LUNCH
+    { id: '6', name: 'Cơm gà nướng', calories: 550, protein: 35, carbs: 65, fat: 15, fiber: 2, servingSize: '1', servingUnit: 'phần', category: 'lunch', isCommon: true },
+    { id: '7', name: 'Cơm tấm sườn', calories: 600, protein: 30, carbs: 70, fat: 20, fiber: 2, servingSize: '1', servingUnit: 'phần', category: 'lunch', isCommon: true },
+    { id: '8', name: 'Bún chả', calories: 480, protein: 25, carbs: 55, fat: 18, fiber: 3, servingSize: '1', servingUnit: 'phần', category: 'lunch', isCommon: true },
+    { id: '9', name: 'Mì xào giòn', calories: 520, protein: 20, carbs: 65, fat: 22, fiber: 3, servingSize: '1', servingUnit: 'đĩa', category: 'lunch', isCommon: true },
+    { id: '10', name: 'Cơm rang', calories: 400, protein: 12, carbs: 60, fat: 14, fiber: 2, servingSize: '1', servingUnit: 'đĩa', category: 'lunch', isCommon: true },
+    { id: '11', name: 'Rau xào', calories: 80, protein: 3, carbs: 10, fat: 4, fiber: 4, servingSize: '1', servingUnit: 'đĩa', category: 'lunch', isCommon: true },
+    // DINNER
+    { id: '12', name: 'Cá hồi nướng', calories: 320, protein: 35, carbs: 0, fat: 20, fiber: 0, servingSize: '150', servingUnit: 'gram', category: 'dinner', isCommon: true },
+    { id: '13', name: 'Salad rau củ', calories: 80, protein: 2, carbs: 12, fat: 3, fiber: 5, servingSize: '1', servingUnit: 'đĩa', category: 'dinner', isCommon: true },
+    { id: '14', name: 'Súp gà nấm', calories: 180, protein: 18, carbs: 12, fat: 8, fiber: 2, servingSize: '1', servingUnit: 'bát', category: 'dinner', isCommon: true },
+    { id: '15', name: 'Đậu hũ xào', calories: 200, protein: 15, carbs: 10, fat: 12, fiber: 3, servingSize: '1', servingUnit: 'đĩa', category: 'dinner', isCommon: true },
+    { id: '16', name: 'Thịt bò xào bông cải', calories: 280, protein: 28, carbs: 15, fat: 14, fiber: 4, servingSize: '1', servingUnit: 'đĩa', category: 'dinner', isCommon: true },
+    // SNACKS
+    { id: '17', name: 'Táo', calories: 95, protein: 0.5, carbs: 25, fat: 0.3, fiber: 4, servingSize: '1', servingUnit: 'quả', category: 'snack', isCommon: true },
+    { id: '18', name: 'Chuối', calories: 105, protein: 1.3, carbs: 27, fat: 0.4, fiber: 3, servingSize: '1', servingUnit: 'quả', category: 'snack', isCommon: true },
+    { id: '19', name: 'Hạt hạnh nhân', calories: 170, protein: 6, carbs: 6, fat: 15, fiber: 4, servingSize: '30', servingUnit: 'gram', category: 'snack', isCommon: true },
+    { id: '20', name: 'Sữa chua Hy Lạp', calories: 100, protein: 10, carbs: 8, fat: 3.5, fiber: 0, servingSize: '150', servingUnit: 'gram', category: 'snack', isCommon: true },
+    { id: '21', name: 'Trứng luộc', calories: 70, protein: 6, carbs: 0.6, fat: 5, fiber: 0, servingSize: '1', servingUnit: 'quả', category: 'snack', isCommon: true },
+    { id: '22', name: 'Gỏi cuốn', calories: 150, protein: 8, carbs: 22, fat: 3, fiber: 2, servingSize: '2', servingUnit: 'cuốn', category: 'snack', isCommon: true },
+    // DRINKS
+    { id: '23', name: 'Sữa tươi', calories: 120, protein: 8, carbs: 12, fat: 5, fiber: 0, servingSize: '250', servingUnit: 'ml', category: 'drink', isCommon: true },
+    { id: '24', name: 'Cà phê sữa đá', calories: 150, protein: 3, carbs: 25, fat: 4, fiber: 0, servingSize: '1', servingUnit: 'ly', category: 'drink', isCommon: true },
+    { id: '25', name: 'Nước cam ép', calories: 110, protein: 1.5, carbs: 26, fat: 0.5, fiber: 0.5, servingSize: '250', servingUnit: 'ml', category: 'drink', isCommon: true },
+    { id: '26', name: 'Trà xanh', calories: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, servingSize: '250', servingUnit: 'ml', category: 'drink', isCommon: true },
+    { id: '27', name: 'Sinh tố bơ', calories: 280, protein: 5, carbs: 35, fat: 15, fiber: 7, servingSize: '1', servingUnit: 'ly', category: 'drink', isCommon: true }
+  ]
+  
+  // Dùng mock data nếu foods từ Firestore chưa có
+  const foodDatabase = foods.length > 0 ? foods : MOCK_FOOD_DATABASE
+  
+  // Filter foods by meal type
+  const getMealTypeFoods = (mealType: string) => {
+    const categoryMap: { [key: string]: string[] } = {
+      'breakfast': ['breakfast', 'drink'],
+      'lunch': ['lunch', 'drink'],
+      'dinner': ['dinner', 'drink'],
+      'snacks': ['snack', 'drink']
+    }
+    const categories = categoryMap[mealType] || []
+    return foodDatabase.filter(food => categories.includes(food.category))
+  }
+  
+  const mealTypeFoods = selectedMeal ? getMealTypeFoods(selectedMeal) : []
+
+  // Handle opening food search from Quick Log
+  const handleOpenFoodSearch = (mealType: string) => {
+    setSelectedMeal(mealType)
+    setShowQuickLog(false)
+    setShowFoodSearch(true)
+    setSearchQuery('')
+    setSelectedFood(null)
+  }
+
+  // Handle selecting a food from database
+  const handleSelectFood = (food: FoodItem) => {
+    setSelectedFood(food)
+    setFoodQuantity(1)
+  }
+
+  // Handle adding selected food to nutrition
+  const handleAddSelectedFood = async () => {
+    if (!selectedFood || !selectedMeal) return
+
+    const totalCalories = selectedFood.calories * foodQuantity
+    const totalProtein = selectedFood.protein * foodQuantity
+    const totalCarbs = selectedFood.carbs * foodQuantity
+    const totalFat = selectedFood.fat * foodQuantity
+
+    // Save to Firestore if authenticated
+    if (isAuthenticated && user) {
+      try {
+        await addEntry({
+          foodName: selectedFood.name,
+          calories: totalCalories,
+          protein: totalProtein,
+          carbs: totalCarbs,
+          fat: totalFat,
+          fiber: (selectedFood.fiber || 0) * foodQuantity,
+          servingSize: `${foodQuantity} ${selectedFood.servingUnit}`,
+          mealType: selectedMeal as any,
+          date: new Date()
+        })
+        console.log('✅ Saved to Firestore successfully!')
+      } catch (error) {
+        console.error('❌ Error saving to Firestore:', error)
+      }
+    }
+
+    // Update local state
+    const newItem = {
+      id: Date.now(),
+      name: selectedFood.name,
+      calories: totalCalories,
+      protein: totalProtein,
+      carbs: totalCarbs,
+      fat: totalFat,
+      quantity: foodQuantity,
+      unit: selectedFood.servingUnit
+    }
+
+    setNutritionData(prev => ({
+      ...prev,
+      meals: {
+        ...prev.meals,
+        [selectedMeal]: [...prev.meals[selectedMeal as keyof typeof prev.meals], newItem]
+      },
+      consumedCalories: prev.consumedCalories + totalCalories,
+      remainingCalories: prev.targetCalories - (prev.consumedCalories + totalCalories),
+      macros: {
+        protein: {
+          ...prev.macros.protein,
+          consumed: prev.macros.protein.consumed + totalProtein
+        },
+        carbs: {
+          ...prev.macros.carbs,
+          consumed: prev.macros.carbs.consumed + totalCarbs
+        },
+        fat: {
+          ...prev.macros.fat,
+          consumed: prev.macros.fat.consumed + totalFat
+        }
+      }
+    }))
+
+    // Reset and close
+    setShowFoodSearch(false)
+    setSelectedFood(null)
+    setSearchQuery('')
+    setFoodQuantity(1)
+  }
 
   // Handle adding nutrition entry to Firebase
   // const _handleAddNutritionEntry = async (foodData: any, mealType: string) => {
@@ -159,6 +413,10 @@ export function Nutrition() {
   // Handle add meal
   const handleAddMeal = (mealType: string) => {
     setSelectedMeal(mealType)
+    setAddMealTab(0) // Reset to "Chọn từ danh sách" tab
+    setSelectedFood(null)
+    setFoodQuantity(1)
+    setSearchQuery('')
     setShowAddMeal(true)
   }
 
@@ -207,6 +465,21 @@ export function Nutrition() {
     })
   }
 
+  // Handle edit target calories
+  const handleOpenEditTarget = () => {
+    setTempTargetCalories(userTargetCalories.toString())
+    setShowEditTarget(true)
+  }
+
+  const handleSaveTargetCalories = () => {
+    const newTarget = parseInt(tempTargetCalories)
+    if (newTarget && newTarget > 0 && newTarget <= 10000) {
+      setUserTargetCalories(newTarget)
+      localStorage.setItem('userTargetCalories', newTarget.toString())
+      setShowEditTarget(false)
+    }
+  }
+
   // Calculate macro percentages
   const getMacroPercentage = (consumed: number, target: number) => {
     return Math.min(100, (consumed / target) * 100)
@@ -217,172 +490,345 @@ export function Nutrition() {
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: '#0f0f0f' }}>
-      {/* Modern Header with Tabs */}
-      <Box sx={{ 
-        position: 'sticky', 
-        top: 0, 
-        zIndex: 1000, 
-        bgcolor: '#0f0f0f',
-        borderBottom: '1px solid rgba(255,255,255,0.08)'
-      }}>
-        {/* Top Header */}
-        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ p: 2 }}>
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <IconButton 
-              color="inherit" 
-              onClick={() => navigate(-1)}
-              sx={{ 
-                bgcolor: 'rgba(255,255,255,0.1)', 
-                '&:hover': { bgcolor: 'rgba(255,255,255,0.2)' }
-              }}
-            >
+    <Box sx={{ 
+      minHeight: '100vh', 
+      width: '100vw',
+      background: '#0A0A0A',
+      position: 'fixed',
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      overflow: 'auto'
+    }}>
+      {/* Header giống Thiền */}
+      <Stack 
+        direction="row" 
+        alignItems="center" 
+        spacing={2} 
+        sx={{ 
+          p: 2.5, 
+          background: 'rgba(10, 10, 10, 0.95)',
+          backdropFilter: 'blur(20px)',
+          borderBottom: '1px solid rgba(34, 197, 94, 0.15)',
+          position: 'sticky',
+          top: 0,
+          zIndex: 1000
+        }}
+      >
+        <IconButton 
+          onClick={() => navigate(-1)}
+          sx={{
+            color: '#F0F5F5',
+            background: 'rgba(34, 197, 94, 0.1)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(34, 197, 94, 0.2)',
+            borderRadius: '8px',
+            width: 40,
+            height: 40,
+            '&:hover': {
+              background: 'rgba(34, 197, 94, 0.2)',
+              transform: 'scale(1.05)',
+              boxShadow: '0 0 20px rgba(34, 197, 94, 0.3)'
+            },
+            transition: 'all 0.3s ease'
+          }}
+        >
           <ArrowBackIosNew fontSize="small" />
         </IconButton>
-            <Typography variant="h6" fontWeight={800} sx={{ color: 'white' }}>
-              Chế độ ăn
-            </Typography>
+        
+        <Typography 
+          variant="h5" 
+          fontWeight={700} 
+          sx={{ 
+            flex: 1,
+            color: '#F0F5F5',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            background: 'linear-gradient(135deg, #F0F5F5, #22c55e)',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent'
+          }}
+        >
+          🍽️ Chế độ ăn
+        </Typography>
+        
+        <IconButton 
+          onClick={() => setShowHistory(true)}
+          sx={{
+            color: '#22c55e',
+            background: 'rgba(34, 197, 94, 0.1)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(34, 197, 94, 0.2)',
+            borderRadius: '8px',
+            width: 40,
+            height: 40,
+            '&:hover': {
+              background: 'rgba(34, 197, 94, 0.2)',
+              transform: 'scale(1.05)',
+              boxShadow: '0 0 20px rgba(34, 197, 94, 0.3)'
+            },
+            transition: 'all 0.3s ease'
+          }}
+        >
+          <TrendingUp />
+        </IconButton>
       </Stack>
 
-          <Stack direction="row" spacing={1}>
-            <IconButton 
-              color="inherit" 
-              onClick={() => setShowHistory(true)}
-              sx={{ 
-                bgcolor: 'rgba(255,255,255,0.1)', 
-                '&:hover': { bgcolor: 'rgba(255,255,255,0.2)' }
-              }}
-            >
-              <History />
-            </IconButton>
-            <IconButton 
-              color="inherit" 
-              onClick={() => setShowQuickLog(true)}
-              sx={{ 
-                bgcolor: '#22c55e', 
-                color: 'white',
-                '&:hover': { bgcolor: '#16a34a' }
-              }}
-            >
-              <CameraAlt />
-            </IconButton>
-          </Stack>
-        </Stack>
-
-        {/* Modern Tab Slider */}
-        <Box sx={{ px: 2, pb: 2 }}>
-          <Tabs 
-            value={activeTab} 
-            onChange={(_, value) => setActiveTab(value)}
-            variant="fullWidth"
-            sx={{
-              '& .MuiTabs-indicator': {
-                bgcolor: '#22c55e',
-                height: 3,
-                borderRadius: '2px 2px 0 0'
+      {/* AI Nutrition Suggestion Banner */}
+      <Slide direction="down" in={showAISuggestion} mountOnEnter unmountOnExit>
+        <Box sx={{ 
+          px: 2, 
+          pt: 2,
+          pb: 0
+        }}>
+          <Card 
+            onClick={() => {
+              // Click to open full AI chat
+              const fab = document.querySelector('[aria-label="ai-bubble"]') as HTMLButtonElement
+              if (fab) {
+                fab.click()
+              }
+            }}
+            sx={{ 
+              borderRadius: 2, 
+              background: 'linear-gradient(135deg, rgba(34, 197, 94, 0.2), rgba(16, 185, 129, 0.15))',
+              border: '2px solid rgba(34, 197, 94, 0.4)',
+              cursor: 'pointer',
+              transition: 'all 0.3s ease',
+              position: 'relative',
+              overflow: 'hidden',
+              '&:hover': {
+                borderColor: '#22c55e',
+                transform: 'translateY(-2px)',
+                boxShadow: '0 8px 24px rgba(34, 197, 94, 0.3)'
               },
-              '& .MuiTab-root': {
-                  color: 'rgba(255,255,255,0.6)',
-                  fontWeight: 600,
-                  textTransform: 'none',
-                  fontSize: '0.9rem',
-                  '&.Mui-selected': {
-                    color: '#22c55e'
-                  }
-                }
+              '&::before': {
+                content: '""',
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                bottom: 0,
+                background: 'radial-gradient(circle at top left, rgba(34, 197, 94, 0.15), transparent 70%)',
+                pointerEvents: 'none'
+              }
             }}
           >
-            <Tab label="Hôm nay" />
-            <Tab label="Hôm qua" />
-            <Tab label="Tuần" />
-            <Tab label="Tháng" />
-          </Tabs>
-        </Box>
-      </Box>
+            <Box sx={{ p: 2.5, position: 'relative', zIndex: 1 }}>
+              <Stack direction="row" spacing={2} alignItems="flex-start">
+                {/* AI Icon */}
+                <Box sx={{ 
+                  width: 48, 
+                  height: 48, 
+                  borderRadius: 2, 
+                  bgcolor: 'rgba(34, 197, 94, 0.25)',
+                  border: '2px solid rgba(34, 197, 94, 0.5)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  position: 'relative',
+                  flexShrink: 0,
+                  animation: 'pulse 2s ease-in-out infinite',
+                  '@keyframes pulse': {
+                    '0%, 100%': { boxShadow: '0 0 0 0 rgba(34, 197, 94, 0.4)' },
+                    '50%': { boxShadow: '0 0 0 8px rgba(34, 197, 94, 0)' }
+                  }
+                }}>
+                  <Chat sx={{ fontSize: 24, color: '#22c55e' }} />
+                  <AutoAwesome sx={{ 
+                    position: 'absolute', 
+                    top: -6, 
+                    right: -6, 
+                    fontSize: 16, 
+                    color: '#fbbf24',
+                    filter: 'drop-shadow(0 0 4px #fbbf24)'
+                  }} />
+                </Box>
 
-      <Container maxWidth={false} sx={{ px: 0, py: 2 }}>
-        {/* Modern Daily Summary Card */}
+                {/* Content */}
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Typography 
+                    variant="subtitle2" 
+                    fontWeight={700} 
+                    sx={{ 
+                      color: '#22c55e', 
+                      fontSize: '0.85rem',
+                      mb: 0.5,
+                      textTransform: 'uppercase',
+                      letterSpacing: 0.5
+                    }}
+                  >
+                    💡 AI Dinh Dưỡng
+                  </Typography>
+                  <Typography 
+                    variant="body2" 
+                    sx={{ 
+                      color: 'white', 
+                      fontSize: '0.95rem',
+                      lineHeight: 1.5,
+                      fontWeight: 500
+                    }}
+                  >
+                    {aiSuggestionText}
+                  </Typography>
+                </Box>
+
+                {/* Arrow + Close */}
+                <Stack spacing={0.5} alignItems="center">
+                  <IconButton
+                    size="small"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setShowAISuggestion(false)
+                    }}
+                    sx={{
+                      color: 'rgba(255,255,255,0.5)',
+                      width: 24,
+                      height: 24,
+                      '&:hover': {
+                        color: 'white',
+                        bgcolor: 'rgba(255,255,255,0.1)'
+                      }
+                    }}
+                  >
+                    <Typography sx={{ fontSize: '0.9rem' }}>✕</Typography>
+                  </IconButton>
+                  <Box sx={{ 
+                    width: 28, 
+                    height: 28, 
+                    borderRadius: 1,
+                    bgcolor: 'rgba(34, 197, 94, 0.2)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    mt: 0.5
+                  }}>
+                    <Typography sx={{ color: '#22c55e', fontSize: '1.1rem' }}>→</Typography>
+                  </Box>
+                </Stack>
+              </Stack>
+            </Box>
+          </Card>
+        </Box>
+      </Slide>
+
+      <Container maxWidth={false} sx={{ px: 2, py: 2 }}>
+        {/* Redesigned Daily Summary Card */}
         <Card sx={{ 
-          mb: 3, 
-          borderRadius: 4, 
-          bgcolor: '#1a1a1a',
-          border: '1px solid rgba(255,255,255,0.08)',
-          overflow: 'hidden'
+          mb: 2, 
+          borderRadius: 1.5, 
+          background: 'linear-gradient(135deg, rgba(26, 60, 45, 0.4) 0%, rgba(10, 10, 10, 0.8) 100%)',
+          border: '1px solid rgba(34, 197, 94, 0.2)',
+          overflow: 'hidden',
+          backdropFilter: 'blur(10px)'
         }}>
-          {/* Header with Progress */}
-          <Box sx={{ p: 3, bgcolor: 'rgba(34, 197, 94, 0.1)' }}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
-              <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
+          <Box sx={{ p: 2.5 }}>
+            {/* Header */}
+            <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2.5 }}>
+              <Typography variant="h6" fontWeight={700} sx={{ color: 'white', fontSize: '1.1rem' }}>
                 Tổng kết ngày
               </Typography>
-            <Chip 
-              label={`${nutritionData.consumedCalories}/${nutritionData.targetCalories} cal`} 
+              <Chip 
+                label={`${nutritionData.consumedCalories}/${nutritionData.targetCalories} cal`}
+                icon={<Edit sx={{ fontSize: 14, color: 'white !important' }} />}
+                onClick={handleOpenEditTarget}
+                size="small"
                 sx={{ 
                   bgcolor: '#22c55e', 
                   color: 'white',
-                  fontWeight: 600
-                }}
-            />
-          </Stack>
-          
-            {/* Calorie Progress Bar */}
-            <Box sx={{ mb: 3 }}>
-          <LinearProgress 
-            variant="determinate" 
-            value={getCalorieProgress()} 
-                sx={{ 
-                  height: 12, 
-                  borderRadius: 6,
-                  bgcolor: 'rgba(255,255,255,0.1)',
-                  '& .MuiLinearProgress-bar': {
-                    bgcolor: '#22c55e',
-                    borderRadius: 6
+                  fontWeight: 700,
+                  fontSize: '0.8rem',
+                  height: 28,
+                  cursor: 'pointer',
+                  '&:hover': {
+                    bgcolor: '#16a34a',
+                    transform: 'scale(1.05)'
+                  },
+                  transition: 'all 0.2s ease',
+                  '& .MuiChip-icon': {
+                    color: 'white'
                   }
                 }}
               />
+            </Stack>
+            
+            {/* Simple Progress Bar */}
+            <Box sx={{ mb: 2.5 }}>
+              <Box sx={{ 
+                position: 'relative',
+                height: 8, 
+                borderRadius: 1,
+                bgcolor: 'rgba(255,255,255,0.08)',
+                overflow: 'hidden'
+              }}>
+                <Box sx={{ 
+                  width: `${getCalorieProgress()}%`,
+                  height: '100%',
+                  bgcolor: '#22c55e',
+                  borderRadius: 1,
+                  transition: 'all 0.5s ease'
+                }} />
+              </Box>
               <Stack direction="row" justifyContent="space-between" sx={{ mt: 1 }}>
-                <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.75rem' }}>
                   Đã ăn: {nutritionData.consumedCalories} cal
                 </Typography>
-                <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.75rem' }}>
                   Mục tiêu: {nutritionData.targetCalories} cal
                 </Typography>
               </Stack>
             </Box>
 
-            {/* Stats Grid */}
-            <Stack direction="row" spacing={2} justifyContent="space-between">
-              <Stack alignItems="center" sx={{ flex: 1 }}>
-                <Typography variant="h4" fontWeight={800} sx={{ color: '#22c55e' }}>
+            {/* Compact Stats Grid */}
+            <Stack direction="row" spacing={1.5} justifyContent="space-between">
+              <Box sx={{ flex: 1, textAlign: 'center' }}>
+                <Typography variant="h5" fontWeight={800} sx={{ color: '#22c55e', fontSize: '1.5rem' }}>
                   {nutritionData.consumedCalories}
                 </Typography>
-                <Typography variant="caption" sx={{ color: '#9ca3af' }}>Đã ăn</Typography>
-              </Stack>
-              <Stack alignItems="center" sx={{ flex: 1 }}>
-                <Typography variant="h4" fontWeight={800} sx={{ color: '#f59e0b' }}>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.7rem' }}>
+                  Đã ăn
+                </Typography>
+              </Box>
+              <Box sx={{ flex: 1, textAlign: 'center' }}>
+                <Typography variant="h5" fontWeight={800} sx={{ color: '#f59e0b', fontSize: '1.5rem' }}>
                   {nutritionData.remainingCalories}
                 </Typography>
-                <Typography variant="caption" sx={{ color: '#9ca3af' }}>Còn lại</Typography>
-              </Stack>
-              <Stack alignItems="center" sx={{ flex: 1 }}>
-                <Typography variant="h4" fontWeight={800} sx={{ color: 'white' }}>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.7rem' }}>
+                  Còn lại
+                </Typography>
+              </Box>
+              <Box sx={{ flex: 1, textAlign: 'center' }}>
+                <Typography variant="h5" fontWeight={800} sx={{ color: 'rgba(255,255,255,0.9)', fontSize: '1.5rem' }}>
                   {nutritionData.targetCalories}
                 </Typography>
-                <Typography variant="caption" sx={{ color: '#9ca3af' }}>Mục tiêu</Typography>
-              </Stack>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.7rem' }}>
+                  Mục tiêu
+                </Typography>
+              </Box>
             </Stack>
           </Box>
+          
+          {/* Divider */}
+          <Box sx={{ height: 1, bgcolor: 'rgba(255,255,255,0.08)', mx: 2.5 }} />
 
-          {/* Macros with Circular Progress */}
-          <Box sx={{ p: 3 }}>
-            <Typography variant="subtitle1" fontWeight={600} sx={{ color: 'white', mb: 2 }}>
+          {/* Simplified Macros */}
+          <Box sx={{ p: 2.5 }}>
+            <Typography variant="subtitle2" fontWeight={600} sx={{ color: 'white', mb: 2, fontSize: '0.9rem' }}>
               Dinh dưỡng đa lượng
             </Typography>
             
-            <Stack direction="row" spacing={3} justifyContent="space-between">
+            <Stack direction="row" spacing={2} justifyContent="space-between">
               {/* Protein */}
-              <Stack alignItems="center" sx={{ flex: 1 }}>
+              <Box sx={{ flex: 1, textAlign: 'center' }}>
                 <Box sx={{ position: 'relative', display: 'inline-flex', mb: 1 }}>
+                  <CircularProgress
+                    variant="determinate"
+                    value={100}
+                    size={60}
+                    thickness={4}
+                    sx={{ color: 'rgba(34, 197, 94, 0.1)', position: 'absolute' }}
+                  />
                   <CircularProgress
                     variant="determinate"
                     value={getMacroPercentage(nutritionData.macros.protein.consumed, nutritionData.macros.protein.target)}
@@ -390,31 +836,39 @@ export function Nutrition() {
                     thickness={4}
                     sx={{ color: '#22c55e' }}
                   />
-                  <Box
-                    sx={{
-                      top: 0,
-                      left: 0,
-                      bottom: 0,
-                      right: 0,
-                      position: 'absolute',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Typography variant="caption" sx={{ color: 'white', fontWeight: 600 }}>
+                  <Box sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    right: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}>
+                    <Typography variant="body2" sx={{ color: 'white', fontWeight: 700 }}>
                       {Math.round(getMacroPercentage(nutritionData.macros.protein.consumed, nutritionData.macros.protein.target))}%
                     </Typography>
                   </Box>
                 </Box>
-                <Typography variant="caption" sx={{ color: '#9ca3af', textAlign: 'center' }}>
-                  Protein<br/>{nutritionData.macros.protein.consumed}g
+                <Typography variant="caption" sx={{ color: 'white', display: 'block', mb: 0.3, fontSize: '0.75rem' }}>
+                  Protein
                 </Typography>
-              </Stack>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.7rem' }}>
+                  {nutritionData.macros.protein.consumed}g
+                </Typography>
+              </Box>
               
               {/* Carbs */}
-              <Stack alignItems="center" sx={{ flex: 1 }}>
+              <Box sx={{ flex: 1, textAlign: 'center' }}>
                 <Box sx={{ position: 'relative', display: 'inline-flex', mb: 1 }}>
+                  <CircularProgress
+                    variant="determinate"
+                    value={100}
+                    size={60}
+                    thickness={4}
+                    sx={{ color: 'rgba(245, 158, 11, 0.1)', position: 'absolute' }}
+                  />
                   <CircularProgress
                     variant="determinate"
                     value={getMacroPercentage(nutritionData.macros.carbs.consumed, nutritionData.macros.carbs.target)}
@@ -422,31 +876,39 @@ export function Nutrition() {
                     thickness={4}
                     sx={{ color: '#f59e0b' }}
                   />
-                  <Box
-                    sx={{
-                      top: 0,
-                      left: 0,
-                      bottom: 0,
-                      right: 0,
-                      position: 'absolute',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Typography variant="caption" sx={{ color: 'white', fontWeight: 600 }}>
+                  <Box sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    right: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}>
+                    <Typography variant="body2" sx={{ color: 'white', fontWeight: 700 }}>
                       {Math.round(getMacroPercentage(nutritionData.macros.carbs.consumed, nutritionData.macros.carbs.target))}%
                     </Typography>
                   </Box>
                 </Box>
-                <Typography variant="caption" sx={{ color: '#9ca3af', textAlign: 'center' }}>
-                  Carbs<br/>{nutritionData.macros.carbs.consumed}g
+                <Typography variant="caption" sx={{ color: 'white', display: 'block', mb: 0.3, fontSize: '0.75rem' }}>
+                  Carbs
                 </Typography>
-              </Stack>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.7rem' }}>
+                  {nutritionData.macros.carbs.consumed}g
+                </Typography>
+              </Box>
               
               {/* Fat */}
-              <Stack alignItems="center" sx={{ flex: 1 }}>
+              <Box sx={{ flex: 1, textAlign: 'center' }}>
                 <Box sx={{ position: 'relative', display: 'inline-flex', mb: 1 }}>
+                  <CircularProgress
+                    variant="determinate"
+                    value={100}
+                    size={60}
+                    thickness={4}
+                    sx={{ color: 'rgba(239, 68, 68, 0.1)', position: 'absolute' }}
+                  />
                   <CircularProgress
                     variant="determinate"
                     value={getMacroPercentage(nutritionData.macros.fat.consumed, nutritionData.macros.fat.target)}
@@ -454,106 +916,135 @@ export function Nutrition() {
                     thickness={4}
                     sx={{ color: '#ef4444' }}
                   />
-                  <Box
-                    sx={{
-                      top: 0,
-                      left: 0,
-                      bottom: 0,
-                      right: 0,
-                      position: 'absolute',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    <Typography variant="caption" sx={{ color: 'white', fontWeight: 600 }}>
+                  <Box sx={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    bottom: 0,
+                    right: 0,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}>
+                    <Typography variant="body2" sx={{ color: 'white', fontWeight: 700 }}>
                       {Math.round(getMacroPercentage(nutritionData.macros.fat.consumed, nutritionData.macros.fat.target))}%
                     </Typography>
                   </Box>
                 </Box>
-                <Typography variant="caption" sx={{ color: '#9ca3af', textAlign: 'center' }}>
-                  Fat<br/>{nutritionData.macros.fat.consumed}g
+                <Typography variant="caption" sx={{ color: 'white', display: 'block', mb: 0.3, fontSize: '0.75rem' }}>
+                  Fat
                 </Typography>
-              </Stack>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.7rem' }}>
+                  {nutritionData.macros.fat.consumed}g
+                </Typography>
+              </Box>
             </Stack>
 
-            {/* Remaining Calories Highlight */}
+            {/* Compact Remaining Calories */}
             <Box sx={{ 
-              mt: 3, 
+              mt: 2.5, 
               p: 2, 
-              bgcolor: 'rgba(34, 197, 94, 0.1)', 
-              borderRadius: 3,
-              border: '1px solid rgba(34, 197, 94, 0.2)'
+              bgcolor: 'rgba(34, 197, 94, 0.1)',
+              borderRadius: 1.5,
+              border: '1px solid rgba(34, 197, 94, 0.2)',
+              textAlign: 'center'
             }}>
-              <Typography variant="h6" fontWeight={700} sx={{ color: '#22c55e', textAlign: 'center' }}>
+              <Typography variant="body2" fontWeight={700} sx={{ color: '#22c55e', fontSize: '0.9rem' }}>
                 Còn lại hôm nay: {nutritionData.remainingCalories} kcal
               </Typography>
             </Box>
           </Box>
         </Card>
 
-        {/* Modern Meals List */}
-        <Stack spacing={2}>
+
+        {/* Simplified Meals List */}
+        <Stack spacing={1.5}>
           {Object.entries(nutritionData.meals).map(([mealType, items]) => {
             const totalCalories = items.reduce((sum, item) => sum + item.calories, 0)
-            const mealNames = {
-              breakfast: 'Bữa sáng',
-              lunch: 'Bữa trưa', 
-              dinner: 'Bữa tối',
-              snacks: 'Đồ ăn vặt'
+            const mealConfig = {
+              breakfast: { 
+                name: 'Bữa sáng', 
+                emoji: '🍳',
+                color: '#22c55e'
+              },
+              lunch: { 
+                name: 'Bữa trưa', 
+                emoji: '🍱',
+                color: '#22c55e'
+              },
+              dinner: { 
+                name: 'Bữa tối',
+                emoji: '🍜',
+                color: '#22c55e'
+              },
+              snacks: { 
+                name: 'Đồ ăn vặt',
+                emoji: '🍎',
+                color: '#22c55e'
+              }
             }
+
+            const config = mealConfig[mealType as keyof typeof mealConfig]
             
             return (
               <Card 
                 key={mealType}
                 sx={{ 
-                  borderRadius: 4,
-                  bgcolor: '#1a1a1a',
+                  borderRadius: 1.5,
+                  bgcolor: 'rgba(30, 30, 30, 0.6)',
                   border: '1px solid rgba(255,255,255,0.08)',
-                  overflow: 'hidden'
+                  overflow: 'hidden',
+                  cursor: 'pointer',
+                  transition: 'all 0.2s ease',
+                  '&:hover': {
+                    bgcolor: 'rgba(40, 40, 40, 0.8)',
+                    borderColor: 'rgba(34, 197, 94, 0.3)'
+                  }
                 }}
-              >
-                {/* Meal Header */}
-                <Box 
-                  sx={{ 
-                    p: 3, 
-                    cursor: 'pointer',
-                    '&:hover': { bgcolor: 'rgba(255,255,255,0.02)' }
-                  }}
                 onClick={() => setExpandedMeal(expandedMeal === mealType ? '' : mealType)}
               >
+                <Box sx={{ p: 2 }}>
                   <Stack direction="row" alignItems="center" justifyContent="space-between">
-                    <Stack direction="row" alignItems="center" spacing={2}>
+                    <Stack direction="row" alignItems="center" spacing={1.5}>
                       <Box sx={{ 
-                        width: 40, 
-                        height: 40, 
-                        borderRadius: 2, 
+                        width: 36, 
+                        height: 36, 
+                        borderRadius: 1, 
                         bgcolor: 'rgba(34, 197, 94, 0.1)',
+                        border: '1px solid rgba(34, 197, 94, 0.2)',
                         display: 'flex',
                         alignItems: 'center',
-                        justifyContent: 'center'
+                        justifyContent: 'center',
+                        fontSize: '1.2rem'
                       }}>
-                        <Restaurant sx={{ color: '#22c55e', fontSize: 20 }} />
+                        {config.emoji}
                       </Box>
-                      <Stack>
-                        <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
-                          {mealNames[mealType as keyof typeof mealNames]}
-                  </Typography>
-                        <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+                      <Stack spacing={0.3}>
+                        <Typography variant="body2" fontWeight={700} sx={{ color: 'white', fontSize: '0.9rem' }}>
+                          {config.name}
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '0.7rem' }}>
                           {items.length} món • {totalCalories} cal
                         </Typography>
-                </Stack>
+                      </Stack>
                     </Stack>
                     
-                    <Stack direction="row" alignItems="center" spacing={2}>
-                      <Typography variant="h6" fontWeight={700} sx={{ color: '#22c55e' }}>
+                    <Stack direction="row" alignItems="center" spacing={1}>
+                      <Typography variant="h6" fontWeight={700} sx={{ color: '#22c55e', fontSize: '1rem' }}>
                         {totalCalories}
-                  </Typography>
-                      <IconButton sx={{ color: 'white' }}>
-                  {expandedMeal === mealType ? <ExpandLess /> : <ExpandMore />}
+                      </Typography>
+                      <IconButton 
+                        size="small"
+                        sx={{ 
+                          color: 'rgba(255,255,255,0.5)',
+                          transition: 'transform 0.3s ease',
+                          transform: expandedMeal === mealType ? 'rotate(180deg)' : 'rotate(0deg)'
+                        }}
+                      >
+                        <ExpandMore fontSize="small" />
                       </IconButton>
-                </Stack>
-              </Stack>
+                    </Stack>
+                  </Stack>
                 </Box>
                 
                 {/* Expanded Content */}
@@ -584,7 +1075,7 @@ export function Nutrition() {
                           sx={{
                             bgcolor: '#22c55e',
                             color: 'white',
-                            borderRadius: 3,
+                            borderRadius: 1.5,
                             px: 3,
                             py: 1,
                             '&:hover': { bgcolor: '#16a34a' }
@@ -594,75 +1085,90 @@ export function Nutrition() {
                         </Button>
                       </Box>
                     ) : (
-                      <Box sx={{ p: 2 }}>
-                      <Stack spacing={1}>
-                        {items.map((item) => (
-                            <Card 
-                            key={item.id} 
+                      <Box sx={{ px: 2, py: 2 }}>
+                        <Stack spacing={1.5}>
+                          {items.map((item) => (
+                            <Box 
+                              key={item.id} 
                               sx={{ 
-                                bgcolor: 'rgba(255,255,255,0.02)',
+                                bgcolor: 'rgba(20, 20, 20, 0.8)',
+                                borderRadius: 1.5,
+                                p: 1.5,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
                                 border: '1px solid rgba(255,255,255,0.05)',
-                                borderRadius: 3,
-                                p: 2
+                                transition: 'all 0.2s ease',
+                                '&:hover': {
+                                  bgcolor: 'rgba(30, 30, 30, 0.9)',
+                                  borderColor: 'rgba(34, 197, 94, 0.2)'
+                                }
                               }}
                             >
-                              <Stack direction="row" alignItems="center" justifyContent="space-between">
-                                <Stack direction="row" alignItems="center" spacing={2}>
-                                  <Box sx={{ 
-                                    width: 8, 
-                                    height: 8, 
-                                    borderRadius: '50%', 
-                                    bgcolor: '#22c55e' 
-                                  }} />
-                                  <Stack>
-                                    <Typography variant="body1" fontWeight={600} sx={{ color: 'white' }}>
-                                      {item.name}
-                                    </Typography>
-                                    <Typography variant="caption" sx={{ color: '#9ca3af' }}>
-                                {item.quantity} {item.unit}
-                              </Typography>
-                            </Stack>
+                              <Stack direction="row" alignItems="center" spacing={1.5} flex={1}>
+                                <Box sx={{ 
+                                  width: 6, 
+                                  height: 6, 
+                                  borderRadius: '50%', 
+                                  bgcolor: '#22c55e',
+                                  flexShrink: 0
+                                }} />
+                                <Stack flex={1}>
+                                  <Typography variant="body2" fontWeight={600} sx={{ color: 'white', fontSize: '0.9rem' }}>
+                                    {item.name}
+                                  </Typography>
+                                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.4)', fontSize: '0.7rem' }}>
+                                    {item.quantity} {item.unit}
+                                  </Typography>
                                 </Stack>
-                                
-                            <Stack direction="row" alignItems="center" spacing={1}>
-                                  <Typography variant="body1" fontWeight={700} sx={{ color: '#22c55e' }}>
-                                {item.calories} cal
-                              </Typography>
-                              <IconButton 
-                                size="small" 
-                                onClick={() => handleDeleteFoodItem(mealType, item.id)}
-                                    sx={{ 
-                                      color: '#ef4444',
-                                      '&:hover': { bgcolor: 'rgba(239, 68, 68, 0.1)' }
-                                    }}
-                              >
-                                <Delete fontSize="small" />
-                              </IconButton>
-                            </Stack>
-                          </Stack>
-                            </Card>
-                        ))}
+                              </Stack>
+                              
+                              <Stack direction="row" alignItems="center" spacing={0.5}>
+                                <Typography variant="body2" fontWeight={700} sx={{ color: '#22c55e', fontSize: '0.9rem' }}>
+                                  {item.calories} cal
+                                </Typography>
+                                <IconButton 
+                                  size="small" 
+                                  onClick={() => handleDeleteFoodItem(mealType, item.id)}
+                                  sx={{ 
+                                    color: '#ef4444',
+                                    padding: '4px',
+                                    '&:hover': { 
+                                      bgcolor: 'rgba(239, 68, 68, 0.15)',
+                                      transform: 'scale(1.1)'
+                                    }
+                                  }}
+                                >
+                                  <Delete sx={{ fontSize: 16 }} />
+                                </IconButton>
+                              </Stack>
+                            </Box>
+                          ))}
                           
-                        <Button 
+                          <Button 
                             variant="outlined"
-                          startIcon={<Add />}
-                          onClick={() => handleAddMeal(mealType)}
+                            startIcon={<Add sx={{ fontSize: 18 }} />}
+                            onClick={() => handleAddMeal(mealType)}
+                            fullWidth
                             sx={{ 
-                              mt: 2,
-                              borderColor: '#22c55e',
+                              mt: 1,
+                              borderColor: 'rgba(34, 197, 94, 0.3)',
                               color: '#22c55e',
-                              borderRadius: 3,
-                              py: 1.5,
+                              borderRadius: 1.5,
+                              py: 1.2,
+                              fontSize: '0.85rem',
+                              fontWeight: 600,
+                              textTransform: 'none',
                               '&:hover': { 
-                                borderColor: '#16a34a',
+                                borderColor: '#22c55e',
                                 bgcolor: 'rgba(34, 197, 94, 0.1)'
                               }
                             }}
-                        >
-                          Thêm món
-                        </Button>
-                      </Stack>
-                  </Box>
+                          >
+                            Thêm món
+                          </Button>
+                        </Stack>
+                      </Box>
                     )}
                   </Box>
                 </Slide>
@@ -670,123 +1176,629 @@ export function Nutrition() {
             )
           })}
         </Stack>
-
-        {/* Recipe Suggestions */}
-        <Paper variant="outlined" sx={{ p: 2, borderRadius: 3, mt: 3 }}>
-          <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
-            <Typography variant="subtitle2" fontWeight={600}>Gợi ý bữa ăn</Typography>
-            <Button 
-              size="small" 
-              onClick={() => setShowRecipeSuggestions(true)}
-            >
-              Xem tất cả
-            </Button>
-          </Stack>
-          
-          <Stack direction="row" spacing={1} sx={{ overflowX: 'auto', pb: 1 }}>
-            {MOCK_RECIPES.map((recipe) => (
-              <Card key={recipe.id} variant="outlined" sx={{ minWidth: 160, borderRadius: 2 }}>
-                <CardContent sx={{ p: 1.5 }}>
-                  <Typography variant="body2" fontWeight={600} sx={{ mb: 0.5 }}>
-                    {recipe.name}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" sx={{ mb: 1 }}>
-                    {recipe.calories} cal • {recipe.prepTime}
-                  </Typography>
-                  <Chip label={recipe.difficulty} size="small" variant="outlined" />
-                </CardContent>
-              </Card>
-            ))}
-          </Stack>
-        </Paper>
+        
+        {/* Add Meal Button */}
+        <Box sx={{ mt: 3, textAlign: 'center' }}>
+          <Button
+            variant="outlined"
+            startIcon={<Add />}
+            onClick={() => setShowQuickLog(true)}
+            fullWidth
+            sx={{
+              borderColor: 'rgba(34, 197, 94, 0.3)',
+              color: '#22c55e',
+              py: 1.5,
+              borderRadius: 1.5,
+              fontWeight: 600,
+              '&:hover': {
+                borderColor: '#22c55e',
+                bgcolor: 'rgba(34, 197, 94, 0.1)'
+              }
+            }}
+          >
+            Thêm bữa ăn
+          </Button>
+        </Box>
       </Container>
 
-      {/* Add Meal Modal */}
+      {/* Add Meal Modal - With Tabs */}
       <Dialog
         open={showAddMeal}
         onClose={() => setShowAddMeal(false)}
-        maxWidth="sm"
+        maxWidth="md"
         fullWidth
         disableEnforceFocus
         disableAutoFocus
         disableRestoreFocus
-        PaperProps={{ sx: { borderRadius: 3 } }}
+        PaperProps={{ 
+          sx: { 
+            borderRadius: 2,
+            bgcolor: '#1a1a1a',
+            border: '1px solid rgba(255,255,255,0.08)',
+            maxWidth: '600px',
+            width: '95vw',
+            m: 2
+          } 
+        }}
       >
-        <DialogTitle>
-          <Box>
-            <Typography variant="h6" fontWeight={700} component="div">
-              Thêm món ăn - {selectedMeal === 'breakfast' ? 'Bữa sáng' : 
-                             selectedMeal === 'lunch' ? 'Bữa trưa' : 
-                             selectedMeal === 'dinner' ? 'Bữa tối' : 'Đồ ăn vặt'}
-            </Typography>
-          </Box>
-        </DialogTitle>
+        <Box sx={{ p: 2, pb: 0 }}>
+          <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
+            Thêm món ăn - {selectedMeal === 'breakfast' ? 'Bữa sáng' : 
+                           selectedMeal === 'lunch' ? 'Bữa trưa' : 
+                           selectedMeal === 'dinner' ? 'Bữa tối' : 'Đồ ăn vặt'}
+          </Typography>
+        </Box>
+
+        {/* Tabs */}
+        <Tabs 
+          value={addMealTab} 
+          onChange={(_, v) => setAddMealTab(v)}
+          sx={{
+            px: 2,
+            borderBottom: '1px solid rgba(255,255,255,0.1)',
+            '& .MuiTab-root': {
+              color: '#9ca3af',
+              fontWeight: 600,
+              textTransform: 'none',
+              fontSize: '0.9rem',
+              '&.Mui-selected': {
+                color: '#22c55e'
+              }
+            },
+            '& .MuiTabs-indicator': {
+              backgroundColor: '#22c55e'
+            }
+          }}
+        >
+          <Tab label="📋 Danh sách" />
+          <Tab label="✍️ Nhập món ăn " />
+        </Tabs>
         
-        <DialogContent>
-          <Stack spacing={2} sx={{ mt: 1 }}>
-            <TextField
-              label="Tên món ăn"
-              value={newFoodItem.name}
-              onChange={(e) => setNewFoodItem(prev => ({ ...prev, name: e.target.value }))}
-              fullWidth
-            />
-            
-            <Stack direction="row" spacing={2}>
+        <DialogContent sx={{ pt: 2 }}>
+          {/* Tab 0: Chọn từ danh sách */}
+          {addMealTab === 0 && (
+            <Stack spacing={2}>
+              {/* Search Bar */}
               <TextField
-                label="Calories"
-                type="number"
-                value={newFoodItem.calories}
-                onChange={(e) => setNewFoodItem(prev => ({ ...prev, calories: e.target.value }))}
-                sx={{ flex: 1 }}
+                fullWidth
+                size="small"
+                placeholder="Tìm kiếm món ăn..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                InputProps={{
+                  startAdornment: <Search sx={{ color: '#9ca3af', mr: 1, fontSize: 20 }} />,
+                }}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    bgcolor: 'rgba(255,255,255,0.05)',
+                    borderRadius: 1.5,
+                    color: 'white',
+                    '& fieldset': { borderColor: 'rgba(255,255,255,0.1)' },
+                    '&:hover fieldset': { borderColor: '#22c55e' },
+                    '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+                  }
+                }}
               />
-              <TextField
-                label="Số lượng"
-                type="number"
-                value={newFoodItem.quantity}
-                onChange={(e) => setNewFoodItem(prev => ({ ...prev, quantity: parseInt(e.target.value) || 1 }))}
-                sx={{ flex: 1 }}
-              />
+
+              {/* Loading */}
+              {foodsLoading && (
+                <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+                  <CircularProgress size={30} sx={{ color: '#22c55e' }} />
+                </Box>
+              )}
+
+              {/* Food List - Grouped by Category */}
+              {!foodsLoading && (
+                <Stack spacing={1} sx={{ maxHeight: '50vh', overflow: 'auto' }}>
+                  {searchQuery ? (
+                    // Show flat list when searching
+                    (foodDatabase.filter(f => 
+                      (f.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+                       f.category.toLowerCase().includes(searchQuery.toLowerCase())) &&
+                      getMealTypeFoods(selectedMeal).some(mf => mf.id === f.id)
+                    )).map((food: FoodItem) => (
+                      <Card 
+                        key={food.id}
+                        onClick={() => {
+                          setSelectedFood(food)
+                          setFoodQuantity(1)
+                        }}
+                        sx={{ 
+                          bgcolor: selectedFood?.id === food.id ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255,255,255,0.03)',
+                          border: selectedFood?.id === food.id ? '2px solid #22c55e' : '1px solid rgba(255,255,255,0.08)',
+                          borderRadius: 1.5,
+                          cursor: 'pointer',
+                          transition: 'all 0.2s',
+                          '&:hover': {
+                            bgcolor: 'rgba(34, 197, 94, 0.1)',
+                            transform: 'translateY(-1px)'
+                          }
+                        }}
+                      >
+                        <CardContent sx={{ py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
+                          <Stack direction="row" alignItems="center" spacing={1.5}>
+                            <Box sx={{ fontSize: '1.1rem' }}>
+                              {food.category === 'breakfast' && '🍳'}
+                              {food.category === 'lunch' && '🍱'}
+                              {food.category === 'dinner' && '🍽️'}
+                              {food.category === 'snack' && '🍎'}
+                              {food.category === 'drink' && '🥤'}
+                            </Box>
+                            <Box sx={{ flex: 1 }}>
+                              <Typography variant="subtitle2" fontWeight={600} sx={{ color: 'white', fontSize: '0.85rem' }}>
+                                {food.name}
+                              </Typography>
+                              <Typography variant="caption" sx={{ color: '#9ca3af', fontSize: '0.7rem' }}>
+                                {food.calories} cal • P: {food.protein}g
+                              </Typography>
+                            </Box>
+                          </Stack>
+                        </CardContent>
+                      </Card>
+                    ))
+                  ) : (
+                    // Group by category when not searching
+                    (() => {
+                      const categories = [
+                        { key: 'breakfast', name: 'Bữa sáng', icon: '🍳' },
+                        { key: 'lunch', name: 'Bữa trưa', icon: '🍱' },
+                        { key: 'dinner', name: 'Bữa tối', icon: '🍽️' },
+                        { key: 'snack', name: 'Ăn vặt', icon: '🍎' },
+                        { key: 'drink', name: 'Đồ uống', icon: '🥤' }
+                      ]
+                      
+                      return categories.map(category => {
+                        const categoryFoods = mealTypeFoods.filter(f => f.category === category.key)
+                        if (categoryFoods.length === 0) return null
+                        
+                        const isExpanded = expandedCategory === category.key
+                        
+                        return (
+                          <Box key={category.key}>
+                            {/* Category Header */}
+                            <Card
+                              onClick={() => setExpandedCategory(isExpanded ? '' : category.key)}
+                              sx={{
+                                bgcolor: 'rgba(34, 197, 94, 0.08)',
+                                border: '1px solid rgba(34, 197, 94, 0.2)',
+                                borderRadius: 1.5,
+                                cursor: 'pointer',
+                                transition: 'all 0.2s',
+                                '&:hover': {
+                                  bgcolor: 'rgba(34, 197, 94, 0.12)',
+                                }
+                              }}
+                            >
+                              <CardContent sx={{ py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
+                                <Stack direction="row" alignItems="center" justifyContent="space-between">
+                                  <Stack direction="row" alignItems="center" spacing={1.5}>
+                                    <Box sx={{ fontSize: '1.3rem' }}>{category.icon}</Box>
+                                    <Box>
+                                      <Typography variant="subtitle2" fontWeight={700} sx={{ color: '#22c55e', fontSize: '0.9rem' }}>
+                                        {category.name}
+                                      </Typography>
+                                      <Typography variant="caption" sx={{ color: '#9ca3af', fontSize: '0.7rem' }}>
+                                        {categoryFoods.length} món
+                                      </Typography>
+                                    </Box>
+                                  </Stack>
+                                  <ExpandMore 
+                                    sx={{ 
+                                      color: '#22c55e',
+                                      transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                                      transition: 'transform 0.3s'
+                                    }} 
+                                  />
+                                </Stack>
+                              </CardContent>
+                            </Card>
+
+                            {/* Food Items - Collapsible */}
+                            {isExpanded && (
+                              <Stack spacing={0.5} sx={{ mt: 0.5, ml: 1, pl: 1, borderLeft: '2px solid rgba(34, 197, 94, 0.2)' }}>
+                                {categoryFoods.map((food: FoodItem) => (
+                                  <Card
+                                    key={food.id}
+                                    onClick={() => {
+                                      setSelectedFood(food)
+                                      setFoodQuantity(1)
+                                    }}
+                                    sx={{
+                                      bgcolor: selectedFood?.id === food.id ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255,255,255,0.03)',
+                                      border: selectedFood?.id === food.id ? '2px solid #22c55e' : '1px solid rgba(255,255,255,0.05)',
+                                      borderRadius: 1,
+                                      cursor: 'pointer',
+                                      transition: 'all 0.2s',
+                                      '&:hover': {
+                                        bgcolor: 'rgba(34, 197, 94, 0.1)',
+                                        transform: 'translateX(2px)'
+                                      }
+                                    }}
+                                  >
+                                    <CardContent sx={{ py: 1, px: 1.5, '&:last-child': { pb: 1 } }}>
+                                      <Stack direction="row" alignItems="center" spacing={1.5}>
+                                        <Box sx={{ flex: 1 }}>
+                                          <Typography variant="subtitle2" fontWeight={600} sx={{ color: 'white', fontSize: '0.85rem' }}>
+                                            {food.name}
+                                          </Typography>
+                                          <Typography variant="caption" sx={{ color: '#9ca3af', fontSize: '0.7rem' }}>
+                                            {food.calories} cal • P: {food.protein}g • C: {food.carbs}g • F: {food.fat}g
+                                          </Typography>
+                                        </Box>
+                                      </Stack>
+                                    </CardContent>
+                                  </Card>
+                                ))}
+                              </Stack>
+                            )}
+                          </Box>
+                        )
+                      })
+                    })()
+                  )}
+
+                  {/* Empty State */}
+                  {mealTypeFoods.length === 0 && (
+                    <Box sx={{ textAlign: 'center', py: 3 }}>
+                      <Typography variant="body2" sx={{ color: '#9ca3af' }}>
+                        Không có món ăn nào
+                      </Typography>
+                    </Box>
+                  )}
+                </Stack>
+              )}
+
+              {/* Selected Food Info */}
+              {selectedFood && (
+                <Box sx={{ 
+                  p: 2.5, 
+                  bgcolor: 'rgba(34, 197, 94, 0.12)',
+                  border: '2px solid rgba(34, 197, 94, 0.4)',
+                  borderRadius: 2
+                }}>
+                  <Typography variant="subtitle1" fontWeight={700} sx={{ color: '#22c55e', mb: 2 }}>
+                    Món đã chọn: {selectedFood.name}
+                  </Typography>
+                  
+                  <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 2 }}>
+                    <Typography variant="body2" fontWeight={600} sx={{ color: 'white', fontSize: '0.95rem' }}>
+                      Số lượng:
+                    </Typography>
+                    <Stack direction="row" alignItems="center" spacing={2}>
+                      <IconButton 
+                        size="small"
+                        onClick={() => setFoodQuantity(Math.max(1, foodQuantity - 1))}
+                        sx={{ 
+                          bgcolor: 'rgba(34, 197, 94, 0.2)',
+                          color: 'white',
+                          width: 36,
+                          height: 36,
+                          fontSize: '1.2rem',
+                          fontWeight: 700,
+                          '&:hover': { bgcolor: 'rgba(34, 197, 94, 0.3)' }
+                        }}
+                      >
+                        -
+                      </IconButton>
+                      <Typography variant="h5" fontWeight={700} sx={{ color: '#22c55e', minWidth: 40, textAlign: 'center' }}>
+                        {foodQuantity}
+                      </Typography>
+                      <IconButton 
+                        size="small"
+                        onClick={() => setFoodQuantity(foodQuantity + 1)}
+                        sx={{ 
+                          bgcolor: 'rgba(34, 197, 94, 0.2)',
+                          color: 'white',
+                          width: 36,
+                          height: 36,
+                          fontSize: '1.2rem',
+                          fontWeight: 700,
+                          '&:hover': { bgcolor: 'rgba(34, 197, 94, 0.3)' }
+                        }}
+                      >
+                        +
+                      </IconButton>
+                    </Stack>
+                  </Stack>
+
+                  <Box sx={{ 
+                    p: 1.5, 
+                    bgcolor: 'rgba(0,0,0,0.2)', 
+                    borderRadius: 1,
+                    border: '1px solid rgba(34, 197, 94, 0.2)'
+                  }}>
+                    <Typography variant="body2" fontWeight={600} sx={{ color: '#22c55e', mb: 0.5 }}>
+                      Tổng dinh dưỡng:
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: '#e5e7eb' }}>
+                      🔥 {selectedFood.calories * foodQuantity} cal • 
+                      💪 P: {selectedFood.protein * foodQuantity}g • 
+                      🍚 C: {selectedFood.carbs * foodQuantity}g • 
+                      🥑 F: {selectedFood.fat * foodQuantity}g
+                    </Typography>
+                  </Box>
+                </Box>
+              )}
             </Stack>
-            
-            <Typography variant="subtitle2">Dinh dưỡng (tùy chọn)</Typography>
-            <Stack direction="row" spacing={2}>
+          )}
+
+          {/* Tab 1: Nhập thủ công */}
+          {addMealTab === 1 && (
+            <Stack spacing={2}>
               <TextField
-                label="Protein (g)"
-                type="number"
-                value={newFoodItem.protein}
-                onChange={(e) => setNewFoodItem(prev => ({ ...prev, protein: e.target.value }))}
-                sx={{ flex: 1 }}
+                label="Tên món ăn"
+                value={newFoodItem.name}
+                onChange={(e) => setNewFoodItem(prev => ({ ...prev, name: e.target.value }))}
+                fullWidth
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    color: 'white',
+                    '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                    '&:hover fieldset': { borderColor: '#22c55e' },
+                    '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+                  },
+                  '& .MuiInputLabel-root': { color: '#9ca3af' }
+                }}
               />
-              <TextField
-                label="Carbs (g)"
-                type="number"
-                value={newFoodItem.carbs}
-                onChange={(e) => setNewFoodItem(prev => ({ ...prev, carbs: e.target.value }))}
-                sx={{ flex: 1 }}
-              />
-              <TextField
-                label="Fat (g)"
-                type="number"
-                value={newFoodItem.fat}
-                onChange={(e) => setNewFoodItem(prev => ({ ...prev, fat: e.target.value }))}
-                sx={{ flex: 1 }}
-              />
+              
+              <Stack direction="row" spacing={2}>
+                <TextField
+                  label="Calories"
+                  type="number"
+                  value={newFoodItem.calories}
+                  onChange={(e) => setNewFoodItem(prev => ({ ...prev, calories: e.target.value }))}
+                  sx={{ 
+                    flex: 1,
+                    '& .MuiOutlinedInput-root': {
+                      color: 'white',
+                      '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                      '&:hover fieldset': { borderColor: '#22c55e' },
+                      '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+                    },
+                    '& .MuiInputLabel-root': { color: '#9ca3af' }
+                  }}
+                />
+                <TextField
+                  label="Số lượng"
+                  type="number"
+                  value={newFoodItem.quantity}
+                  onChange={(e) => setNewFoodItem(prev => ({ ...prev, quantity: parseInt(e.target.value) || 1 }))}
+                  sx={{ 
+                    flex: 1,
+                    '& .MuiOutlinedInput-root': {
+                      color: 'white',
+                      '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                      '&:hover fieldset': { borderColor: '#22c55e' },
+                      '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+                    },
+                    '& .MuiInputLabel-root': { color: '#9ca3af' }
+                  }}
+                />
+              </Stack>
+              
+              <Typography variant="subtitle2" sx={{ color: '#9ca3af', pt: 1 }}>
+                Dinh dưỡng (tùy chọn)
+              </Typography>
+              <Stack direction="row" spacing={2}>
+                <TextField
+                  label="Protein (g)"
+                  type="number"
+                  value={newFoodItem.protein}
+                  onChange={(e) => setNewFoodItem(prev => ({ ...prev, protein: e.target.value }))}
+                  sx={{ 
+                    flex: 1,
+                    '& .MuiOutlinedInput-root': {
+                      color: 'white',
+                      '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                      '&:hover fieldset': { borderColor: '#22c55e' },
+                      '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+                    },
+                    '& .MuiInputLabel-root': { color: '#9ca3af' }
+                  }}
+                />
+                <TextField
+                  label="Carbs (g)"
+                  type="number"
+                  value={newFoodItem.carbs}
+                  onChange={(e) => setNewFoodItem(prev => ({ ...prev, carbs: e.target.value }))}
+                  sx={{ 
+                    flex: 1,
+                    '& .MuiOutlinedInput-root': {
+                      color: 'white',
+                      '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                      '&:hover fieldset': { borderColor: '#22c55e' },
+                      '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+                    },
+                    '& .MuiInputLabel-root': { color: '#9ca3af' }
+                  }}
+                />
+                <TextField
+                  label="Fat (g)"
+                  type="number"
+                  value={newFoodItem.fat}
+                  onChange={(e) => setNewFoodItem(prev => ({ ...prev, fat: e.target.value }))}
+                  sx={{ 
+                    flex: 1,
+                    '& .MuiOutlinedInput-root': {
+                      color: 'white',
+                      '& fieldset': { borderColor: 'rgba(255,255,255,0.2)' },
+                      '&:hover fieldset': { borderColor: '#22c55e' },
+                      '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+                    },
+                    '& .MuiInputLabel-root': { color: '#9ca3af' }
+                  }}
+                />
+              </Stack>
             </Stack>
-          </Stack>
+          )}
         </DialogContent>
         
-        <DialogActions>
-          <Button onClick={() => setShowAddMeal(false)}>Hủy</Button>
-          <Button variant="contained" color="success" onClick={handleSaveFoodItem}>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button 
+            onClick={() => setShowAddMeal(false)}
+            sx={{ color: '#9ca3af' }}
+          >
+            Hủy
+          </Button>
+          <Button 
+            variant="contained" 
+            onClick={addMealTab === 0 ? handleAddSelectedFood : handleSaveFoodItem}
+            disabled={addMealTab === 0 ? !selectedFood : !newFoodItem.name || !newFoodItem.calories}
+            sx={{
+              bgcolor: '#22c55e',
+              color: 'white',
+              fontWeight: 600,
+              '&:hover': { bgcolor: '#16a34a' },
+              '&:disabled': { bgcolor: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.3)' }
+            }}
+          >
             Thêm món
           </Button>
         </DialogActions>
       </Dialog>
 
-      {/* Modern Quick Log Modal */}
+      {/* Redesigned Quick Log Modal */}
       <Dialog
         open={showQuickLog}
         onClose={() => setShowQuickLog(false)}
+        maxWidth="xs"
+        fullWidth
+        disableEnforceFocus
+        disableAutoFocus
+        disableRestoreFocus
+        PaperProps={{ 
+          sx: { 
+            borderRadius: 3,
+            bgcolor: '#2a2a2a',
+            border: '1px solid rgba(255,255,255,0.1)',
+            maxWidth: 320,
+            m: 2
+          } 
+        }}
+      >
+        <Box sx={{ textAlign: 'center', pt: 3, pb: 1, px: 3 }}>
+          <Typography variant="h6" fontWeight={700} sx={{ color: 'white', fontSize: '1.1rem' }}>
+            Ghi nhanh
+          </Typography>
+          <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', mt: 0.5, display: 'block', fontSize: '0.8rem' }}>
+            Chọn cách thêm món ăn
+          </Typography>
+        </Box>
+        
+        <DialogContent sx={{ px: 2.5, pb: 2, pt: 2 }}>
+          <Stack spacing={1.5}>
+            {/* Camera Button */}
+            <Button
+              variant="contained"
+              fullWidth
+              sx={{ 
+                py: 1.8,
+                bgcolor: '#22c55e',
+                color: 'white',
+                borderRadius: 6,
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: 0.5,
+                boxShadow: 'none',
+                display: 'flex',
+                gap: 1,
+                '&:hover': { 
+                  bgcolor: '#16a34a',
+                  boxShadow: '0 4px 12px rgba(34, 197, 94, 0.3)'
+                }
+              }}
+            >
+              <PhotoCamera sx={{ fontSize: 20 }} />
+              <Box component="span">📷</Box>
+              CHỤP ẢNH MÓN ĂN
+            </Button>
+            
+            {/* Search Button */}
+            <Button
+              variant="outlined"
+              fullWidth
+              onClick={() => handleOpenFoodSearch('breakfast')}
+              sx={{ 
+                py: 1.8,
+                borderColor: 'rgba(34, 197, 94, 0.3)',
+                borderWidth: 1.5,
+                color: '#22c55e',
+                borderRadius: 6,
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: 0.5,
+                display: 'flex',
+                gap: 1,
+                '&:hover': { 
+                  borderColor: '#22c55e',
+                  borderWidth: 1.5,
+                  bgcolor: 'rgba(34, 197, 94, 0.08)'
+                }
+              }}
+            >
+              <Search sx={{ fontSize: 20 }} />
+              <Box component="span">🔍</Box>
+              TÌM MÓN ĂN
+            </Button>
+            
+            {/* Barcode Button */}
+            <Button
+              variant="outlined"
+              fullWidth
+              sx={{ 
+                py: 1.8,
+                borderColor: 'rgba(34, 197, 94, 0.3)',
+                borderWidth: 1.5,
+                color: '#22c55e',
+                borderRadius: 6,
+                fontSize: '0.85rem',
+                fontWeight: 700,
+                textTransform: 'uppercase',
+                letterSpacing: 0.5,
+                display: 'flex',
+                gap: 1,
+                '&:hover': { 
+                  borderColor: '#22c55e',
+                  borderWidth: 1.5,
+                  bgcolor: 'rgba(34, 197, 94, 0.08)'
+                }
+              }}
+            >
+              <QrCode sx={{ fontSize: 20 }} />
+              <Box component="span">📱</Box>
+              QUÉT MÃ VẠCH
+            </Button>
+          </Stack>
+        </DialogContent>
+        
+        <DialogActions sx={{ px: 2.5, pb: 2.5, pt: 0, justifyContent: 'center' }}>
+          <Button 
+            onClick={() => setShowQuickLog(false)}
+            fullWidth
+            sx={{ 
+              color: 'rgba(255,255,255,0.6)',
+              fontWeight: 700,
+              fontSize: '0.85rem',
+              textTransform: 'uppercase',
+              letterSpacing: 0.5,
+              py: 1.5,
+              '&:hover': { 
+                bgcolor: 'rgba(255,255,255,0.05)',
+                color: 'rgba(255,255,255,0.8)'
+              }
+            }}
+          >
+            ĐÓNG
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Food Search Modal */}
+      <Dialog
+        open={showFoodSearch}
+        onClose={() => setShowFoodSearch(false)}
         maxWidth="sm"
         fullWidth
         disableEnforceFocus
@@ -794,188 +1806,241 @@ export function Nutrition() {
         disableRestoreFocus
         PaperProps={{ 
           sx: { 
-            borderRadius: 4,
+            borderRadius: 2,
             bgcolor: '#1a1a1a',
-            border: '1px solid rgba(255,255,255,0.08)'
+            border: '1px solid rgba(255,255,255,0.08)',
+            maxHeight: '90vh'
           } 
         }}
       >
-        <DialogTitle sx={{ textAlign: 'center', pb: 1 }}>
-          <Box>
-            <Typography variant="h5" fontWeight={800} sx={{ color: 'white' }}>
-              Ghi nhanh
-            </Typography>
-            <Typography variant="body2" sx={{ color: '#9ca3af', mt: 1 }}>
-              Chọn cách thêm món ăn
-            </Typography>
-          </Box>
-        </DialogTitle>
+        <Box sx={{ p: 2, pb: 1 }}>
+          <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
+            🔍 Tìm món ăn
+          </Typography>
+          <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+            Chọn món ăn từ database có sẵn
+          </Typography>
+        </Box>
         
-        <DialogContent sx={{ px: 2, pb: 1 }}>
-          <Stack spacing={1.5}>
-            {/* Camera Button */}
-            <Button
-              variant="contained"
-              startIcon={<PhotoCamera sx={{ fontSize: 20 }} />}
-              fullWidth
-              sx={{ 
-                py: 1.5,
-                bgcolor: '#22c55e',
+        <DialogContent sx={{ pt: 2 }}>
+          {/* Search Bar */}
+          <TextField
+            fullWidth
+            placeholder="Tìm kiếm món ăn..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            autoFocus
+            InputProps={{
+              startAdornment: <Search sx={{ color: '#9ca3af', mr: 1 }} />,
+            }}
+            sx={{
+              mb: 2,
+              '& .MuiOutlinedInput-root': {
+                bgcolor: 'rgba(255,255,255,0.05)',
+                borderRadius: 1.5,
                 color: 'white',
-                borderRadius: 3,
-                fontSize: '0.95rem',
-                fontWeight: 600,
-                '&:hover': { 
-                  bgcolor: '#16a34a',
-                  transform: 'translateY(-1px)',
-                  boxShadow: '0 4px 15px rgba(34, 197, 94, 0.3)'
-                },
-                transition: 'all 0.3s ease'
-              }}
-            >
-              📷 Chụp ảnh món ăn
-            </Button>
-            
-            {/* Search Button */}
-            <Button
-              variant="outlined"
-              startIcon={<Search sx={{ fontSize: 20 }} />}
-              fullWidth
-              sx={{ 
-                py: 1.5,
-                borderColor: '#22c55e',
-                color: '#22c55e',
-                borderRadius: 3,
-                fontSize: '0.95rem',
-                fontWeight: 600,
-                '&:hover': { 
-                  borderColor: '#16a34a',
-                  bgcolor: 'rgba(34, 197, 94, 0.1)',
-                  transform: 'translateY(-1px)'
-                },
-                transition: 'all 0.3s ease'
-              }}
-            >
-              🔍 Tìm món ăn
-            </Button>
-            
-            {/* Barcode Button */}
-            <Button
-              variant="outlined"
-              startIcon={<QrCode sx={{ fontSize: 20 }} />}
-              fullWidth
-              sx={{ 
-                py: 1.5,
-                borderColor: '#22c55e',
-                color: '#22c55e',
-                borderRadius: 3,
-                fontSize: '0.95rem',
-                fontWeight: 600,
-                '&:hover': { 
-                  borderColor: '#16a34a',
-                  bgcolor: 'rgba(34, 197, 94, 0.1)',
-                  transform: 'translateY(-1px)'
-                },
-                transition: 'all 0.3s ease'
-              }}
-            >
-              🧾 Quét mã vạch
-            </Button>
-          </Stack>
+                '& fieldset': { borderColor: 'rgba(255,255,255,0.1)' },
+                '&:hover fieldset': { borderColor: '#22c55e' },
+                '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+              }
+            }}
+          />
+
+          {/* Loading State */}
+          {foodsLoading && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+              <CircularProgress size={40} sx={{ color: '#22c55e' }} />
+            </Box>
+          )}
+
+          {/* Food List */}
+          {!foodsLoading && (
+            <Stack spacing={1} sx={{ maxHeight: '50vh', overflow: 'auto' }}>
+              {(searchQuery ? 
+                foodDatabase.filter(f => 
+                  f.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                  f.category.toLowerCase().includes(searchQuery.toLowerCase())
+                )
+                : foodDatabase
+              ).map((food: FoodItem) => (
+                <Card 
+                  key={food.id}
+                  onClick={() => handleSelectFood(food)}
+                  sx={{ 
+                    bgcolor: selectedFood?.id === food.id ? 'rgba(34, 197, 94, 0.15)' : 'rgba(255,255,255,0.03)',
+                    border: selectedFood?.id === food.id ? '2px solid #22c55e' : '1px solid rgba(255,255,255,0.08)',
+                    borderRadius: 1.5,
+                    cursor: 'pointer',
+                    transition: 'all 0.2s',
+                    '&:hover': {
+                      bgcolor: 'rgba(34, 197, 94, 0.1)',
+                      transform: 'translateY(-1px)'
+                    }
+                  }}
+                >
+                  <CardContent sx={{ py: 1.5, px: 2, '&:last-child': { pb: 1.5 } }}>
+                    <Stack direction="row" alignItems="center" spacing={2}>
+                      {/* Food Icon */}
+                      <Box sx={{ 
+                        width: 40, 
+                        height: 40, 
+                        borderRadius: 1, 
+                        bgcolor: 'rgba(34, 197, 94, 0.1)',
+                        border: '1px solid rgba(34, 197, 94, 0.2)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: '1.3rem'
+                      }}>
+                        {food.category === 'breakfast' && '🍳'}
+                        {food.category === 'lunch' && '🍱'}
+                        {food.category === 'dinner' && '🍽️'}
+                        {food.category === 'snack' && '🍎'}
+                        {food.category === 'drink' && '🥤'}
+                        {food.category === 'other' && '🍴'}
+                      </Box>
+
+                      {/* Food Info */}
+                      <Box sx={{ flex: 1 }}>
+                        <Typography variant="subtitle2" fontWeight={600} sx={{ color: 'white' }}>
+                          {food.name}
+                        </Typography>
+                        <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+                          {food.calories} cal • {food.servingSize} {food.servingUnit}
+                        </Typography>
+                      </Box>
+
+                      {/* Macros Preview */}
+                      <Stack direction="row" spacing={0.5}>
+                        <Chip 
+                          label={`P: ${food.protein}g`} 
+                          size="small"
+                          sx={{ 
+                            bgcolor: 'rgba(59, 130, 246, 0.15)',
+                            color: '#60a5fa',
+                            fontSize: '0.7rem',
+                            height: 20,
+                            '& .MuiChip-label': { px: 1 }
+                          }}
+                        />
+                        <Chip 
+                          label={`C: ${food.carbs}g`} 
+                          size="small"
+                          sx={{ 
+                            bgcolor: 'rgba(251, 146, 60, 0.15)',
+                            color: '#fb923c',
+                            fontSize: '0.7rem',
+                            height: 20,
+                            '& .MuiChip-label': { px: 1 }
+                          }}
+                        />
+                        <Chip 
+                          label={`F: ${food.fat}g`} 
+                          size="small"
+                          sx={{ 
+                            bgcolor: 'rgba(236, 72, 153, 0.15)',
+                            color: '#ec4899',
+                            fontSize: '0.7rem',
+                            height: 20,
+                            '& .MuiChip-label': { px: 1 }
+                          }}
+                        />
+                      </Stack>
+                    </Stack>
+                  </CardContent>
+                </Card>
+              ))}
+
+              {/* Empty State */}
+              {foodDatabase.length === 0 && (
+                <Box sx={{ textAlign: 'center', py: 4 }}>
+                  <Typography variant="body2" sx={{ color: '#9ca3af' }}>
+                    Không tìm thấy món ăn nào
+                  </Typography>
+                </Box>
+              )}
+            </Stack>
+          )}
+
+          {/* Selected Food Details & Quantity */}
+          {selectedFood && (
+            <Box sx={{ 
+              mt: 2, 
+              p: 2, 
+              bgcolor: 'rgba(34, 197, 94, 0.1)',
+              border: '1px solid rgba(34, 197, 94, 0.3)',
+              borderRadius: 1.5
+            }}>
+              <Typography variant="subtitle2" fontWeight={700} sx={{ color: '#22c55e', mb: 1 }}>
+                Món đã chọn: {selectedFood.name}
+              </Typography>
+              
+              <Stack direction="row" alignItems="center" spacing={2}>
+                <Typography variant="body2" sx={{ color: 'white' }}>
+                  Số lượng:
+                </Typography>
+                <Stack direction="row" alignItems="center" spacing={1}>
+                  <IconButton 
+                    size="small"
+                    onClick={() => setFoodQuantity(Math.max(1, foodQuantity - 1))}
+                    sx={{ 
+                      bgcolor: 'rgba(255,255,255,0.1)',
+                      color: 'white',
+                      '&:hover': { bgcolor: 'rgba(255,255,255,0.2)' }
+                    }}
+                  >
+                    -
+                  </IconButton>
+                  <Typography variant="h6" sx={{ color: 'white', minWidth: 40, textAlign: 'center' }}>
+                    {foodQuantity}
+                  </Typography>
+                  <IconButton 
+                    size="small"
+                    onClick={() => setFoodQuantity(foodQuantity + 1)}
+                    sx={{ 
+                      bgcolor: 'rgba(255,255,255,0.1)',
+                      color: 'white',
+                      '&:hover': { bgcolor: 'rgba(255,255,255,0.2)' }
+                    }}
+                  >
+                    +
+                  </IconButton>
+                </Stack>
+              </Stack>
+
+              <Typography variant="caption" sx={{ color: '#9ca3af', mt: 1, display: 'block' }}>
+                Tổng: {selectedFood.calories * foodQuantity} cal • 
+                P: {selectedFood.protein * foodQuantity}g • 
+                C: {selectedFood.carbs * foodQuantity}g • 
+                F: {selectedFood.fat * foodQuantity}g
+              </Typography>
+            </Box>
+          )}
         </DialogContent>
         
-        <DialogActions sx={{ p: 2, pt: 1 }}>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
           <Button 
-            onClick={() => setShowQuickLog(false)}
+            onClick={() => setShowFoodSearch(false)}
+            sx={{ color: '#9ca3af' }}
+          >
+            Hủy
+          </Button>
+          <Button 
+            onClick={handleAddSelectedFood}
+            disabled={!selectedFood}
+            variant="contained"
             sx={{ 
-              color: '#9ca3af',
+              bgcolor: '#22c55e',
+              color: 'white',
               fontWeight: 600,
-              fontSize: '0.9rem',
-              '&:hover': { bgcolor: 'rgba(255,255,255,0.05)' }
+              '&:hover': { bgcolor: '#16a34a' },
+              '&:disabled': { bgcolor: 'rgba(255,255,255,0.1)', color: 'rgba(255,255,255,0.3)' }
             }}
           >
-            Đóng
+            Thêm món
           </Button>
         </DialogActions>
       </Dialog>
-
-      {/* Recipe Suggestions Modal */}
-      <Dialog
-        open={showRecipeSuggestions}
-        onClose={() => setShowRecipeSuggestions(false)}
-        maxWidth="md"
-        fullWidth
-        disableEnforceFocus
-        disableAutoFocus
-        disableRestoreFocus
-        PaperProps={{ sx: { borderRadius: 3 } }}
-      >
-        <DialogTitle>
-          <Box>
-            <Typography variant="h6" fontWeight={700} component="div">Gợi ý bữa ăn</Typography>
-          </Box>
-        </DialogTitle>
-        
-        <DialogContent>
-          <Stack spacing={2}>
-            {MOCK_RECIPES.map((recipe) => (
-              <Card key={recipe.id} variant="outlined" sx={{ borderRadius: 2 }}>
-                <CardContent>
-                  <Stack direction="row" spacing={2}>
-                    <Avatar sx={{ width: 60, height: 60, bgcolor: 'primary.main' }}>
-                      <Restaurant />
-                    </Avatar>
-                    <Box sx={{ flex: 1 }}>
-                      <Typography variant="subtitle1" fontWeight={600}>
-                        {recipe.name}
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                        {recipe.calories} cal • {recipe.prepTime} • {recipe.difficulty}
-                      </Typography>
-                      <Stack direction="row" spacing={1}>
-                        <Chip label={`Protein: ${recipe.macros.protein}g`} size="small" />
-                        <Chip label={`Carbs: ${recipe.macros.carbs}g`} size="small" />
-                        <Chip label={`Fat: ${recipe.macros.fat}g`} size="small" />
-                      </Stack>
-                    </Box>
-                    <Button variant="outlined" size="small">
-                      Thêm
-                    </Button>
-                  </Stack>
-                </CardContent>
-              </Card>
-            ))}
-          </Stack>
-        </DialogContent>
-        
-        <DialogActions>
-          <Button onClick={() => setShowRecipeSuggestions(false)}>Đóng</Button>
-        </DialogActions>
-      </Dialog>
-
-      {/* Modern Floating Action Button */}
-      <Fab
-        sx={{ 
-          position: 'fixed', 
-          bottom: 24, 
-          right: 24,
-          zIndex: 1000,
-          bgcolor: '#22c55e',
-          color: 'white',
-          width: 64,
-          height: 64,
-          '&:hover': { 
-            bgcolor: '#16a34a',
-            transform: 'scale(1.1)',
-            boxShadow: '0 8px 25px rgba(34, 197, 94, 0.4)'
-          },
-          transition: 'all 0.3s ease',
-          boxShadow: '0 4px 20px rgba(34, 197, 94, 0.3)'
-        }}
-        onClick={() => setShowQuickLog(true)}
-      >
-        <Add sx={{ fontSize: 28 }} />
-      </Fab>
 
       {/* History Modal */}
       <Dialog
@@ -988,19 +2053,17 @@ export function Nutrition() {
         disableRestoreFocus
         PaperProps={{ 
           sx: { 
-            borderRadius: 4,
+            borderRadius: 1.5,
             bgcolor: '#1a1a1a',
             border: '1px solid rgba(255,255,255,0.08)'
           } 
         }}
       >
-        <DialogTitle>
-          <Box>
-            <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
-              Lịch sử ăn uống
-            </Typography>
-          </Box>
-        </DialogTitle>
+        <Box sx={{ p: 2, pb: 1 }}>
+          <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
+            Lịch sử ăn uống
+          </Typography>
+        </Box>
         
         <DialogContent>
           <Box sx={{ height: 400, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1032,19 +2095,17 @@ export function Nutrition() {
         disableRestoreFocus
         PaperProps={{ 
           sx: { 
-            borderRadius: 4,
+            borderRadius: 1.5,
             bgcolor: '#1a1a1a',
             border: '1px solid rgba(255,255,255,0.08)'
           } 
         }}
       >
-        <DialogTitle>
-          <Box>
-            <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
-              Mục tiêu dinh dưỡng
-            </Typography>
-          </Box>
-        </DialogTitle>
+        <Box sx={{ p: 2, pb: 1 }}>
+          <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
+            Mục tiêu dinh dưỡng
+          </Typography>
+        </Box>
         
         <DialogContent>
           <Stack spacing={3}>
@@ -1100,6 +2161,85 @@ export function Nutrition() {
         <DialogActions>
           <Button onClick={() => setShowNutritionGoals(false)}>Hủy</Button>
           <Button variant="contained" sx={{ bgcolor: '#22c55e' }}>Lưu</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Edit Target Calories Dialog */}
+      <Dialog
+        open={showEditTarget}
+        onClose={() => setShowEditTarget(false)}
+        maxWidth="xs"
+        fullWidth
+        PaperProps={{ 
+          sx: { 
+            borderRadius: 2,
+            bgcolor: '#1a1a1a',
+            border: '1px solid rgba(255,255,255,0.08)'
+          } 
+        }}
+      >
+        <Box sx={{ p: 2, pb: 1 }}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between">
+            <Typography variant="h6" fontWeight={700} sx={{ color: 'white' }}>
+              Chỉnh mục tiêu calo
+            </Typography>
+            <IconButton size="small" onClick={() => setShowEditTarget(false)}>
+              <Close sx={{ color: 'rgba(255,255,255,0.5)' }} />
+            </IconButton>
+          </Stack>
+          <Typography variant="caption" sx={{ color: '#9ca3af', mt: 0.5 }}>
+            Đặt mục tiêu calo hàng ngày của bạn
+          </Typography>
+        </Box>
+
+        <DialogContent>
+          <TextField
+            fullWidth
+            label="Mục tiêu calo (cal/ngày)"
+            type="number"
+            value={tempTargetCalories}
+            onChange={(e) => setTempTargetCalories(e.target.value)}
+            autoFocus
+            inputProps={{ min: 800, max: 10000, step: 50 }}
+            sx={{
+              '& .MuiOutlinedInput-root': {
+                color: 'white',
+                bgcolor: 'rgba(255,255,255,0.05)',
+                borderRadius: 1.5,
+                '& fieldset': { borderColor: 'rgba(255,255,255,0.1)' },
+                '&:hover fieldset': { borderColor: '#22c55e' },
+                '&.Mui-focused fieldset': { borderColor: '#22c55e' }
+              },
+              '& .MuiInputLabel-root': {
+                color: '#9ca3af',
+                '&.Mui-focused': { color: '#22c55e' }
+              }
+            }}
+          />
+          <Typography variant="caption" sx={{ color: '#9ca3af', mt: 1, display: 'block' }}>
+            💡 Gợi ý: 1800-2200 cal cho người trung bình
+          </Typography>
+        </DialogContent>
+
+        <DialogActions sx={{ px: 2, pb: 2 }}>
+          <Button 
+            onClick={() => setShowEditTarget(false)}
+            sx={{ color: '#9ca3af' }}
+          >
+            Hủy
+          </Button>
+          <Button 
+            onClick={handleSaveTargetCalories}
+            variant="contained"
+            disabled={!tempTargetCalories || parseInt(tempTargetCalories) <= 0}
+            sx={{ 
+              bgcolor: '#22c55e',
+              '&:hover': { bgcolor: '#16a34a' },
+              '&:disabled': { bgcolor: 'rgba(34, 197, 94, 0.3)' }
+            }}
+          >
+            Lưu
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

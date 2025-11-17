@@ -31,7 +31,6 @@ import AdminChallenges from './components/admin/pages/Challenges'
 import AdminAchievements from './components/admin/pages/Achievements'
 import AdminRanking from './components/admin/pages/Ranking'
 import AdminGuide from './components/admin/pages/Guide'
-import AdminMedia from './components/admin/pages/MediaLibrary'
 import AdminNotifications from './components/admin/pages/Notifications'
 import AdminSupport from './components/admin/pages/Support'
 import AdminReports from './components/admin/pages/Reports'
@@ -53,12 +52,14 @@ import SurveyDemo from './components/survey/SurveyDemo'
 import SurveyTestPage from './components/survey/SurveyTestPage'
 import SurveyIntegrationTest from './components/survey/SurveyIntegrationTest'
 import Intro from './components/Intro'
+import { applyUserPreferences, type UserPreferences } from './utils/applyUserPreferences'
+import { ServiceWorkerInit } from './components/ServiceWorkerInit'
 
 function AppShell() {
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true })
   const location = useLocation()
-  const isAuthRoute = location.pathname.startsWith('/login') || location.pathname.startsWith('/register')
+  const isAuthRoute = location.pathname.startsWith('/login') || location.pathname.startsWith('/register') || location.pathname.startsWith('/forgot-password')
   const isAdminRoute = location.pathname.startsWith('/admin')
   const isAdminLogin = location.pathname === '/admin/login'
   const { uid, loading, data } = useUserData()
@@ -74,6 +75,26 @@ function AppShell() {
       setShowIntro(false)
     }
   }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const stored = localStorage.getItem('tz-preferences')
+      if (stored) {
+        const prefs = JSON.parse(stored) as UserPreferences
+        applyUserPreferences(prefs)
+      } else {
+        applyUserPreferences()
+      }
+    } catch {
+      applyUserPreferences()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!data?.preferences) return
+    applyUserPreferences(data.preferences as UserPreferences)
+  }, [data?.preferences])
 
   // Debug logging
   if (uid && data) {
@@ -115,7 +136,7 @@ function AppShell() {
           {/* Auth routes visible on all breakpoints */}
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
-          <Route path="/forgot" element={<ForgotPassword />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
 
           {/* Admin routes - available on all devices */}
           <Route path="/admin/login" element={<AdminLogin />} />
@@ -130,7 +151,6 @@ function AppShell() {
             <Route path="/admin/achievements" element={<AdminAchievements />} />
             <Route path="/admin/ranking" element={<AdminRanking />} />
             <Route path="/admin/guide" element={<AdminGuide />} />
-            <Route path="/admin/media" element={<AdminMedia />} />
             <Route path="/admin/notifications" element={<AdminNotifications />} />
             <Route path="/admin/support" element={<AdminSupport />} />
             <Route path="/admin/reports" element={<AdminReports />} />
@@ -210,6 +230,7 @@ export default function App() {
   return (
     <BrowserRouter future={{ v7_relativeSplatPath: true }}>
       <UserDataProvider>
+        <ServiceWorkerInit />
         <MobileFirebaseProvider>
           <AppShell />
         </MobileFirebaseProvider>

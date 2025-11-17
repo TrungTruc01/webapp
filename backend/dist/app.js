@@ -15,15 +15,28 @@ const routes_1 = __importDefault(require("./routes"));
 const errorHandler_1 = require("./middlewares/errorHandler");
 const app = (0, express_1.default)();
 // Configure CORS first, before other middleware
-app.use((0, cors_1.default)({
-    origin: [
+// Parse ALLOWED_ORIGINS: support single origin or comma-separated origins
+const getCorsOrigins = () => {
+    const defaultOrigins = [
         'http://localhost:5173',
         'http://localhost:5175',
         'http://localhost:5176', // Frontend port
         'http://localhost:3000',
         'https://tzone-0273.web.app',
         'https://tzone-0273.firebaseapp.com'
-    ],
+    ];
+    if (env_1.env.allowedOrigins) {
+        // Parse comma-separated origins or use single origin
+        const customOrigins = env_1.env.allowedOrigins.split(',').map(origin => origin.trim()).filter(Boolean);
+        // Merge with defaults, avoiding duplicates
+        const allOrigins = [...new Set([...defaultOrigins, ...customOrigins])];
+        return allOrigins;
+    }
+    return defaultOrigins;
+};
+const corsOrigins = getCorsOrigins();
+app.use((0, cors_1.default)({
+    origin: corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true
@@ -37,14 +50,7 @@ app.use(express_1.default.json({ limit: '1mb' }));
 app.use(express_1.default.urlencoded({ extended: true }));
 // Explicitly handle preflight
 app.options('*', (0, cors_1.default)({
-    origin: [
-        'http://localhost:5173',
-        'http://localhost:5175',
-        'http://localhost:5176', // Frontend port
-        'http://localhost:3000',
-        'https://tzone-0273.web.app',
-        'https://tzone-0273.firebaseapp.com'
-    ],
+    origin: corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
     credentials: true
@@ -73,10 +79,16 @@ app.use(errorHandler_1.errorHandler);
 const server = app.listen(env_1.env.port, async () => {
     // eslint-disable-next-line no-console
     console.log(`T-Zone API listening on http://localhost:${env_1.env.port}`);
+    // eslint-disable-next-line no-console
+    console.log(`Environment: ${env_1.env.nodeEnv}`);
+    // eslint-disable-next-line no-console
+    console.log(`Database config: host=${env_1.env.db.host}, port=${env_1.env.db.port}, database=${env_1.env.db.database}, user=${env_1.env.db.user}`);
+    // eslint-disable-next-line no-console
+    console.log(`🔍 Raw DB_HOST from process.env: ${process.env.DB_HOST || 'NOT SET (using default)'}`);
     try {
         await (0, db_2.pingDatabase)();
         // eslint-disable-next-line no-console
-        console.log('MySQL connection OK');
+        console.log('✅ MySQL connection OK');
         // Seed default admin if configured
         const { email, password, fullName, username } = env_1.env.adminSeed;
         if (email && password) {
@@ -129,7 +141,31 @@ const server = app.listen(env_1.env.port, async () => {
     }
     catch (err) {
         // eslint-disable-next-line no-console
-        console.error('MySQL connection FAILED:', err);
+        console.error('❌ MySQL connection FAILED:', err.message);
+        // eslint-disable-next-line no-console
+        console.error('Connection details:', {
+            host: env_1.env.db.host,
+            port: env_1.env.db.port,
+            database: env_1.env.db.database,
+            user: env_1.env.db.user,
+            hasPassword: !!env_1.env.db.password
+        });
+        if (err.code === 'ECONNREFUSED') {
+            // eslint-disable-next-line no-console
+            console.error('💡 Tip: Make sure DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, and DB_NAME are set correctly');
+            if (env_1.env.db.host === '127.0.0.1' || env_1.env.db.host === 'localhost') {
+                // eslint-disable-next-line no-console
+                console.error('💡 Docker detected: If running in Docker, use:');
+                // eslint-disable-next-line no-console
+                console.error('   - DB_HOST=db (if using docker-compose)');
+                // eslint-disable-next-line no-console
+                console.error('   - DB_HOST=host.docker.internal (if MySQL is on host machine)');
+            }
+            else {
+                // eslint-disable-next-line no-console
+                console.error('💡 For Render/Cloud: Check your database service connection string');
+            }
+        }
     }
 });
 // Handle port conflicts

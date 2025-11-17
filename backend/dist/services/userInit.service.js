@@ -70,8 +70,11 @@ class UserInitService {
         try {
             const db = (0, utils_1.getAdminFirestore)();
             const { userId, username, fullName, email, phone, gender } = userData;
+            // Generate user ID from username with "user_" prefix
+            const baseUserId = (0, utils_1.createUserDocumentId)(username || email.split('@')[0]);
+            const firestoreUserId = await (0, utils_1.ensureUniqueUserId)(db, 'users', baseUserId);
             // Tạo document user với dữ liệu mặc định
-            await db.collection('users').doc(username).set({
+            await db.collection('users').doc(firestoreUserId).set({
                 // Thông tin cơ bản
                 username,
                 fullName,

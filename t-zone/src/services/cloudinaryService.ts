@@ -140,6 +140,98 @@ export async function uploadToCloudinary(
 }
 
 /**
+ * Upload remote file (by URL) to Cloudinary via backend
+ */
+export async function uploadRemoteFile(
+  sourceUrl: string,
+  options: CloudinaryUploadOptions = {}
+): Promise<CloudinaryUploadResult> {
+  const {
+    folder = 'tzone_uploads',
+    resourceType = 'auto',
+    publicId,
+    overwrite = true,
+    transformation = [],
+    tags = []
+  } = options
+
+  if (!sourceUrl) {
+    throw new Error('Missing source URL for remote upload.')
+  }
+
+  const API_BASE = getApiBase()
+
+  if (!API_BASE) {
+    throw new Error('API_BASE not configured. Cannot upload to Cloudinary.')
+  }
+
+  const { getFirebase } = await import('../lib/firebase')
+  const { auth } = getFirebase()
+  const token = await auth.currentUser?.getIdToken()
+
+  if (!token) {
+    throw new Error('User not authenticated. Please login to upload files.')
+  }
+
+  const payload: Record<string, any> = {
+    sourceUrl,
+    folder,
+    resourceType,
+    overwrite
+  }
+
+  if (publicId) {
+    payload.publicId = publicId
+  }
+
+  if (transformation.length > 0) {
+    payload.transformation = transformation
+  }
+
+  if (tags.length > 0) {
+    payload.tags = tags
+  }
+
+  try {
+    const response = await fetch(`${API_BASE}/api/cloudinary/upload-remote`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`
+      },
+      body: JSON.stringify(payload)
+    })
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ success: false, message: 'Upload failed' }))
+      const errorMessage = error.message || error.error || `Upload failed: ${response.statusText}`
+      throw new Error(errorMessage)
+    }
+
+    const result = await response.json()
+
+    if (!result.success) {
+      throw new Error(result.message || 'Upload failed')
+    }
+
+    return {
+      public_id: result.public_id,
+      secure_url: result.secure_url,
+      url: result.url,
+      format: result.format,
+      width: result.width,
+      height: result.height,
+      bytes: result.bytes,
+      duration: result.duration,
+      resource_type: result.resource_type
+    } as CloudinaryUploadResult
+  } catch (error) {
+    console.error('Cloudinary remote upload error:', error)
+    throw error
+  }
+}
+
+/**
  * Upload image with automatic optimization
  */
 export async function uploadImage(

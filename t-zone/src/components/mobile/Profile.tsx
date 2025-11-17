@@ -1,4 +1,7 @@
 import { Avatar, Box, Button, Chip, Container, IconButton, Paper, Stack, Typography, Collapse, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControl, InputLabel, Select, MenuItem } from '@mui/material'
+import { LocalizationProvider, MobileDatePicker } from '@mui/x-date-pickers'
+import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns'
+import { vi as viLocale } from 'date-fns/locale'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import SettingsIcon from '@mui/icons-material/Settings'
@@ -14,6 +17,7 @@ import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, o
 import { db } from '../../lib/firebase'
 import { calculateTotalSessions, countCompletedSessions, Plan } from '../../services/planProgressService'
 import { personalGoalsService, PersonalGoal } from '../../services/personalGoalsService'
+import { format } from 'date-fns'
 
 // Hệ thống cấp độ XP (giống PersonalInfo)
 const LEVELS = [
@@ -32,6 +36,18 @@ export function Profile() {
   const { user } = useAuth()
   const { profile, loading } = useUserProfile()
   const { data: userData, username } = useUserData()
+  
+  const displayName =
+    userData?.fullName ||
+    userData?.name ||
+    profile?.fullName ||
+    (profile as any)?.name ||
+    profile?.username ||
+    user?.displayName ||
+    (user?.email ? user.email.split('@')[0] : '') ||
+    'Người dùng T-Zone'
+
+  const displayInitial = (displayName || 'T').toString().trim().charAt(0).toUpperCase()
   
   // Profile data from API
   const [profileData, setProfileData] = useState<any>(null)
@@ -55,6 +71,13 @@ export function Profile() {
     endDate: '',
     notes: ''
   })
+
+  const parseDateValue = (value: string) => {
+    if (!value) return null
+    const normalized = `${value}T00:00:00`
+    const date = new Date(normalized)
+    return isNaN(date.getTime()) ? null : date
+  }
 
   // Activity logs state
   const [activities, setActivities] = useState<any[]>([])
@@ -557,7 +580,7 @@ export function Profile() {
                     background: userData?.avatarUrl ? 'transparent' : 'linear-gradient(135deg, #10b981, #14b8a6)'
                   }}
                 >
-                  {userData?.avatarUrl ? null : (profile?.fullName || user?.displayName || 'T').charAt(0).toUpperCase()}
+                  {userData?.avatarUrl ? null : displayInitial}
                 </Avatar>
                 <Box sx={{
                   position: 'absolute',
@@ -588,7 +611,7 @@ export function Profile() {
                   color: '#FFFFFF',
                   lineHeight: 1.2
                 }}>
-                  {loading ? 'Đang tải…' : (profile?.username || profile?.fullName || user?.displayName || (user?.email?.split('@')[0]) || 'Người dùng T-Zone')}
+                  {loading ? 'Đang tải…' : displayName}
                 </Typography>
                 
                 {/* Rank and Activity in a balanced row */}
@@ -1481,24 +1504,58 @@ export function Profile() {
                 inputProps={{ min: 1, max: 7 }}
               />
             )}
-            <Stack direction="row" spacing={2}>
-              <TextField
-                type="date"
-                label="Ngày bắt đầu"
-                value={planFormData.startDate}
-                onChange={(e) => setPlanFormData({...planFormData, startDate: e.target.value})}
-                InputLabelProps={{ shrink: true }}
-                sx={{ flex: 1 }}
-              />
-              <TextField
-                type="date"
-                label="Ngày kết thúc"
-                value={planFormData.endDate}
-                onChange={(e) => setPlanFormData({...planFormData, endDate: e.target.value})}
-                InputLabelProps={{ shrink: true }}
-                sx={{ flex: 1 }}
-              />
-            </Stack>
+            <LocalizationProvider dateAdapter={AdapterDateFns} adapterLocale={viLocale}>
+              <Stack direction="row" spacing={2}>
+                <MobileDatePicker
+                  label="Ngày bắt đầu"
+                  format="dd/MM/yyyy"
+                  value={parseDateValue(planFormData.startDate)}
+                  onChange={(value: Date | null) => {
+                    if (value && !isNaN(value.getTime())) {
+                      setPlanFormData({
+                        ...planFormData,
+                        startDate: format(value, 'yyyy-MM-dd'),
+                      })
+                    } else {
+                      setPlanFormData({
+                        ...planFormData,
+                        startDate: '',
+                      })
+                    }
+                  }}
+                  slotProps={{
+                    textField: {
+                      fullWidth: true,
+                      InputLabelProps: { shrink: true },
+                    },
+                  }}
+                />
+                <MobileDatePicker
+                  label="Ngày kết thúc"
+                  format="dd/MM/yyyy"
+                  value={parseDateValue(planFormData.endDate)}
+                  onChange={(value: Date | null) => {
+                    if (value && !isNaN(value.getTime())) {
+                      setPlanFormData({
+                        ...planFormData,
+                        endDate: format(value, 'yyyy-MM-dd'),
+                      })
+                    } else {
+                      setPlanFormData({
+                        ...planFormData,
+                        endDate: '',
+                      })
+                    }
+                  }}
+                  slotProps={{
+                    textField: {
+                      fullWidth: true,
+                      InputLabelProps: { shrink: true },
+                    },
+                  }}
+                />
+              </Stack>
+            </LocalizationProvider>
             <TextField
               fullWidth
               multiline

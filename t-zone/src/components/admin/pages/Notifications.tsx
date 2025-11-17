@@ -147,8 +147,39 @@ export default function Notifications() {
         return new Date()
       }
 
-      const collectionNames = ['admin_notifications', 'notifications', 'system_notifications', 'broadcasts']
+      const collectionNames = ['admin_notifications', 'system_notifications', 'broadcasts']
       const allDocs: Array<{ id: string; data: any }> = []
+
+      const isUserSpecificNotification = (payload: Record<string, any>): boolean => {
+        const personalFlags = [
+          payload?.userId,
+          payload?.userID,
+          payload?.uid,
+          payload?.user_uid,
+          payload?.ownerId,
+          payload?.recipientId,
+          payload?.recipient,
+          payload?.targetUser,
+          payload?.target_uid,
+          payload?.profileId,
+          payload?.personal,
+          payload?.isPersonal,
+          payload?.userPreferenceId
+        ]
+        if (personalFlags.some(value => value !== undefined && value !== null && value !== '')) {
+          return true
+        }
+
+        if (Array.isArray(payload?.recipients) && payload.recipients.length === 1) {
+          return true
+        }
+
+        if (typeof payload?.target === 'string' && payload.target.toLowerCase() === 'self') {
+          return true
+        }
+
+        return false
+      }
 
       for (const collName of collectionNames) {
         try {
@@ -176,6 +207,11 @@ export default function Notifications() {
       const firestoreNotifications: Notification[] = allDocs
         .map(({ id, data }) => {
           try {
+            if (isUserSpecificNotification(data)) {
+              console.log(`[Notifications] Skipping user-specific notification ${id}`)
+              return null
+            }
+
             const notification: Notification = {
               id: `firestore:${id}`,
               docId: id,

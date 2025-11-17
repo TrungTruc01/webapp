@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.deleteMedia = exports.updateMedia = exports.createMedia = exports.deleteNutrition = exports.updateNutrition = exports.createNutrition = exports.updateAdminSettings = exports.getAdminSettings = exports.getSupportTickets = exports.deleteNotification = exports.createNotification = exports.getNotifications = exports.getGuides = exports.testActivities = exports.getActivities = exports.getAchievements = exports.getChallenges = exports.getMedia = exports.getNutrition = exports.getUsers = exports.deleteActivity = exports.updateActivity = exports.createActivity = exports.deleteUser = exports.updateUser = exports.createUser = exports.getReportsStats = exports.getAdminDashboard = exports.getTopUsers = exports.getRecentActivities = exports.getWeeklyMinutes = exports.getTrainingTrends = exports.getContentStats = exports.getOverviewStats = void 0;
 const db_1 = require("../config/db");
 const utils_1 = require("../utils");
+const dualStore_1 = require("../services/dualStore");
 // Thống kê tổng quan
 const getOverviewStats = async (req, res) => {
     try {
@@ -200,27 +201,71 @@ exports.getTopUsers = getTopUsers;
 // Dashboard tổng hợp
 const getAdminDashboard = async (req, res) => {
     try {
-        // Lấy tất cả dữ liệu trong một request
-        const overviewStats = await getOverviewStatsData();
-        const contentStats = await getContentStatsData();
-        const trainingTrends = await getTrainingTrendsData();
-        const weeklyMinutes = await getWeeklyMinutesData();
-        const recentActivities = await getRecentActivitiesData();
-        const topUsers = await getTopUsersData();
-        const activityStats = await getActivityStatsData();
+        // Lấy tất cả dữ liệu trong một request (chịu lỗi từng phần, không fail toàn bộ)
+        const results = await Promise.allSettled([
+            getOverviewStatsData(),
+            getContentStatsData(),
+            getTrainingTrendsData(),
+            getWeeklyMinutesData(),
+            getRecentActivitiesData(),
+            getTopUsersData(),
+            getActivityStatsData(),
+        ]);
+        const [overviewStatsRes, contentStatsRes, trainingTrendsRes, weeklyMinutesRes, recentActivitiesRes, topUsersRes, activityStatsRes,] = results;
+        const overview = overviewStatsRes.status === 'fulfilled' ? overviewStatsRes.value : {
+            totalUsers: 0,
+            activeUsers: 0,
+            activeUsersPercentage: 0,
+            newUsersToday: 0,
+            supportRequests: 0,
+            trends: { totalUsersTrend: 0, activeUsersTrend: 0, newUsersTrend: 0, supportRequestsTrend: 0 },
+        };
+        const content = contentStatsRes.status === 'fulfilled' ? contentStatsRes.value : {
+            exercises: 0,
+            challenges: 0,
+            achievements: 0,
+        };
+        const trends = trainingTrendsRes.status === 'fulfilled' ? trainingTrendsRes.value : [];
+        const weekly = weeklyMinutesRes.status === 'fulfilled' ? weeklyMinutesRes.value : [];
+        const activities = recentActivitiesRes.status === 'fulfilled' ? recentActivitiesRes.value : [];
+        const topUsers = topUsersRes.status === 'fulfilled' ? topUsersRes.value : [];
+        const activityStats = activityStatsRes.status === 'fulfilled' ? activityStatsRes.value : {
+            running: { count: 0, trend: 0, label: 'hoạt động' },
+            meditation: { count: 0, trend: 0, label: 'phiên thiền' },
+            nutrition: { count: 0, trend: 0, label: 'bữa ăn ghi nhận' },
+        };
         res.json({
-            overview: overviewStats,
-            content: contentStats,
-            trends: trainingTrends,
-            weekly: weeklyMinutes,
-            activities: recentActivities,
-            topUsers: topUsers,
-            activityStats: activityStats
+            overview,
+            content,
+            trends,
+            weekly,
+            activities,
+            topUsers,
+            activityStats,
         });
     }
     catch (error) {
         console.error('Error fetching admin dashboard:', error);
-        res.status(500).json({ error: 'Internal server error' });
+        res.status(200).json({
+            overview: {
+                totalUsers: 0,
+                activeUsers: 0,
+                activeUsersPercentage: 0,
+                newUsersToday: 0,
+                supportRequests: 0,
+                trends: { totalUsersTrend: 0, activeUsersTrend: 0, newUsersTrend: 0, supportRequestsTrend: 0 },
+            },
+            content: { exercises: 0, challenges: 0, achievements: 0 },
+            trends: [],
+            weekly: [],
+            activities: [],
+            topUsers: [],
+            activityStats: {
+                running: { count: 0, trend: 0, label: 'hoạt động' },
+                meditation: { count: 0, trend: 0, label: 'phiên thiền' },
+                nutrition: { count: 0, trend: 0, label: 'bữa ăn ghi nhận' },
+            },
+        });
     }
 };
 exports.getAdminDashboard = getAdminDashboard;
@@ -490,9 +535,11 @@ const getReportsStats = async (req, res) => {
                 const data = doc.data();
                 return data.username !== 'admin' && data.role !== 'admin';
             }).length;
+            console.log('✅ Loaded users from Firebase:', totalUsers);
         }
         catch (firebaseError) {
-            console.log('Firebase not available for users, trying MySQL');
+            console.log('⚠️ Firebase không khả dụng cho người dùng, đang thử MySQL');
+            console.log('   Error:', firebaseError?.message || firebaseError);
             // Fallback to MySQL for users
             try {
                 const [totalUsersRows] = await (0, db_1.query)(`SELECT COUNT(*) as total FROM users WHERE username != 'admin'`);
@@ -698,33 +745,72 @@ exports.getReportsStats = getReportsStats;
 const createUser = async (req, res) => {
     try {
         const { username, fullName, email, phone, password, gender, birthday, height, weight, goal } = req.body;
+        if (!fullName) {
+            return res.status(400).json({ error: 'fullName is required' });
+        }
         // Create in Firebase first (primary for users)
         const adminDb = (0, utils_1.getAdminFirestore)();
-        const userRef = adminDb.collection('users').doc();
-        const userId = userRef.id;
-        await userRef.set({
-            username,
-            fullName,
-            email,
-            phone,
-            password,
-            gender: gender || 'other',
-            birthday,
-            height,
-            weight,
-            goal,
-            role: 'user',
-            createdAt: new Date(),
-            acceptedTerms: true
+        // Generate user ID from username with "user_" prefix
+        const baseUserId = (0, utils_1.createUserDocumentId)(username || email.split('@')[0]);
+        const userId = await (0, utils_1.ensureUniqueUserId)(adminDb, 'users', baseUserId);
+        const userRef = adminDb.collection('users').doc(userId);
+        await (0, dualStore_1.dualWrite)({
+            id: `user:${userId}`,
+            firestore: {
+                op: async () => {
+                    await userRef.set({
+                        username,
+                        fullName,
+                        email,
+                        phone,
+                        password,
+                        gender: gender || 'other',
+                        birthday,
+                        height,
+                        weight,
+                        goal,
+                        role: 'user',
+                        createdAt: new Date(),
+                        acceptedTerms: true
+                    });
+                },
+                description: 'Create user in Firestore',
+                serialize: {
+                    type: 'firestore.set',
+                    collection: 'users',
+                    docId: userId,
+                    data: {
+                        username,
+                        fullName,
+                        email,
+                        phone,
+                        password,
+                        gender: gender || 'other',
+                        birthday,
+                        height,
+                        weight,
+                        goal,
+                        role: 'user',
+                        createdAt: new Date().toISOString(),
+                        acceptedTerms: true
+                    },
+                    merge: true
+                }
+            },
+            mysql: {
+                op: async () => {
+                    await (0, db_1.query)(`INSERT INTO users (id, username, full_name, email, phone, password, gender, accepted_terms, birthday, height, weight, goal, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [userId, username, fullName, email, phone, password, gender || 'other', true, birthday, height, weight, goal, new Date()]);
+                },
+                description: 'Insert user into MySQL',
+                serialize: {
+                    type: 'mysql.query',
+                    sql: `INSERT INTO users (id, username, full_name, email, phone, password, gender, accepted_terms, birthday, height, weight, goal, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    params: [userId, username, fullName, email, phone, password, gender || 'other', true, birthday, height, weight, goal, new Date().toISOString()]
+                }
+            }
         });
-        // Sync to MySQL
-        try {
-            await (0, db_1.query)(`INSERT INTO users (id, username, full_name, email, phone, password, gender, accepted_terms, birthday, height, weight, goal, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [userId, username, fullName, email, phone, password, gender || 'other', true, birthday, height, weight, goal, new Date()]);
-        }
-        catch (mysqlError) {
-            console.log('MySQL sync failed for user creation:', mysqlError);
-        }
         res.json({ success: true, userId });
     }
     catch (error) {
@@ -737,26 +823,44 @@ const updateUser = async (req, res) => {
     try {
         const { userId } = req.params;
         const { fullName, email, phone, gender, birthday, height, weight, goal } = req.body;
-        // Update in Firebase first (primary for users)
         const adminDb = (0, utils_1.getAdminFirestore)();
-        await adminDb.collection('users').doc(userId).update({
-            fullName,
-            email,
-            phone,
-            gender,
-            birthday,
-            height,
-            weight,
-            goal,
-            updatedAt: new Date()
+        await (0, dualStore_1.dualWrite)({
+            id: `user:${userId}`,
+            firestore: {
+                op: async () => {
+                    await adminDb.collection('users').doc(userId).set({
+                        fullName,
+                        email,
+                        phone,
+                        gender,
+                        birthday,
+                        height,
+                        weight,
+                        goal,
+                        updatedAt: new Date()
+                    }, { merge: true });
+                },
+                description: 'Update user in Firestore',
+                serialize: {
+                    type: 'firestore.set',
+                    collection: 'users',
+                    docId: userId,
+                    data: { fullName, email, phone, gender, birthday, height, weight, goal, updatedAt: new Date().toISOString() },
+                    merge: true
+                }
+            },
+            mysql: {
+                op: async () => {
+                    await (0, db_1.query)(`UPDATE users SET full_name = ?, email = ?, phone = ?, gender = ?, birthday = ?, height = ?, weight = ?, goal = ? WHERE id = ?`, [fullName, email, phone, gender, birthday, height, weight, goal, userId]);
+                },
+                description: 'Update user in MySQL',
+                serialize: {
+                    type: 'mysql.query',
+                    sql: `UPDATE users SET full_name = ?, email = ?, phone = ?, gender = ?, birthday = ?, height = ?, weight = ?, goal = ? WHERE id = ?`,
+                    params: [fullName, email, phone, gender, birthday, height, weight, goal, userId]
+                }
+            }
         });
-        // Sync to MySQL
-        try {
-            await (0, db_1.query)(`UPDATE users SET full_name = ?, email = ?, phone = ?, gender = ?, birthday = ?, height = ?, weight = ?, goal = ? WHERE id = ?`, [fullName, email, phone, gender, birthday, height, weight, goal, userId]);
-        }
-        catch (mysqlError) {
-            console.log('MySQL sync failed for user update:', mysqlError);
-        }
         res.json({ success: true });
     }
     catch (error) {
@@ -768,16 +872,24 @@ exports.updateUser = updateUser;
 const deleteUser = async (req, res) => {
     try {
         const { userId } = req.params;
-        // Delete from Firebase first (primary for users)
         const adminDb = (0, utils_1.getAdminFirestore)();
-        await adminDb.collection('users').doc(userId).delete();
-        // Sync to MySQL
-        try {
-            await (0, db_1.query)(`DELETE FROM users WHERE id = ?`, [userId]);
-        }
-        catch (mysqlError) {
-            console.log('MySQL sync failed for user deletion:', mysqlError);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `user:${userId}`,
+            firestore: {
+                op: async () => {
+                    await adminDb.collection('users').doc(userId).delete();
+                },
+                description: 'Delete user in Firestore',
+                serialize: { type: 'firestore.set', collection: 'users', docId: userId, data: {}, merge: true }
+            },
+            mysql: {
+                op: async () => {
+                    await (0, db_1.query)(`DELETE FROM users WHERE id = ?`, [userId]);
+                },
+                description: 'Delete user in MySQL',
+                serialize: { type: 'mysql.query', sql: 'DELETE FROM users WHERE id = ?', params: [userId] }
+            }
+        });
         res.json({ success: true });
     }
     catch (error) {
@@ -789,26 +901,40 @@ exports.deleteUser = deleteUser;
 const createActivity = async (req, res) => {
     try {
         const { userId, activityType, duration, distance, calories, reportDate } = req.body;
-        // Create in MySQL first (primary for activities)
+        const adminDb = (0, utils_1.getAdminFirestore)();
+        // First insert into MySQL to get ID
         const [result] = await (0, db_1.query)(`INSERT INTO user_reports (user_id, activity_type, total_duration, total_distance, total_calories, report_date, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?)`, [userId, activityType, duration, distance, calories, reportDate, new Date()]);
         const activityId = result.insertId;
-        // Sync to Firebase
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb.collection('run_activities').doc(activityId.toString()).set({
-                userId,
-                activityType,
-                duration,
-                distance,
-                calories,
-                createdAt: new Date(reportDate),
-                reportDate: new Date(reportDate)
-            });
-        }
-        catch (firebaseError) {
-            console.log('Firebase sync failed for activity creation:', firebaseError);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `activity:${activityId}`,
+            firestore: {
+                op: async () => {
+                    await adminDb.collection('run_activities').doc(String(activityId)).set({
+                        userId,
+                        activityType,
+                        duration,
+                        distance,
+                        calories,
+                        createdAt: new Date(reportDate),
+                        reportDate: new Date(reportDate)
+                    });
+                },
+                description: 'Create activity in Firestore',
+                serialize: {
+                    type: 'firestore.set',
+                    collection: 'run_activities',
+                    docId: String(activityId),
+                    data: { userId, activityType, duration, distance, calories, createdAt: new Date(reportDate).toISOString(), reportDate: new Date(reportDate).toISOString() },
+                    merge: true
+                }
+            },
+            mysql: {
+                op: async () => { },
+                description: 'Activity already inserted in MySQL',
+                serialize: { type: 'mysql.query', sql: '/* already inserted */', params: [] }
+            }
+        });
         res.json({ success: true, activityId });
     }
     catch (error) {
@@ -821,22 +947,41 @@ const updateActivity = async (req, res) => {
     try {
         const { activityId } = req.params;
         const { activityType, duration, distance, calories, reportDate } = req.body;
-        // Update in MySQL first (primary for activities)
-        await (0, db_1.query)(`UPDATE user_reports SET activity_type = ?, total_duration = ?, total_distance = ?, total_calories = ?, report_date = ? WHERE id = ?`, [activityType, duration, distance, calories, reportDate, activityId]);
-        // Sync to Firebase
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb.collection('run_activities').doc(activityId).update({
-                activityType,
-                duration,
-                distance,
-                calories,
-                reportDate: new Date(reportDate)
-            });
-        }
-        catch (firebaseError) {
-            console.log('Firebase sync failed for activity update:', firebaseError);
-        }
+        const adminDb = (0, utils_1.getAdminFirestore)();
+        await (0, dualStore_1.dualWrite)({
+            id: `activity:${activityId}`,
+            firestore: {
+                op: async () => {
+                    await adminDb.collection('run_activities').doc(String(activityId)).set({
+                        activityType,
+                        duration,
+                        distance,
+                        calories,
+                        reportDate: new Date(reportDate),
+                        updatedAt: new Date()
+                    }, { merge: true });
+                },
+                description: 'Update activity in Firestore',
+                serialize: {
+                    type: 'firestore.set',
+                    collection: 'run_activities',
+                    docId: String(activityId),
+                    data: { activityType, duration, distance, calories, reportDate: new Date(reportDate).toISOString(), updatedAt: new Date().toISOString() },
+                    merge: true
+                }
+            },
+            mysql: {
+                op: async () => {
+                    await (0, db_1.query)(`UPDATE user_reports SET activity_type = ?, total_duration = ?, total_distance = ?, total_calories = ?, report_date = ? WHERE id = ?`, [activityType, duration, distance, calories, reportDate, activityId]);
+                },
+                description: 'Update activity in MySQL',
+                serialize: {
+                    type: 'mysql.query',
+                    sql: `UPDATE user_reports SET activity_type = ?, total_duration = ?, total_distance = ?, total_calories = ?, report_date = ? WHERE id = ?`,
+                    params: [activityType, duration, distance, calories, reportDate, activityId]
+                }
+            }
+        });
         res.json({ success: true });
     }
     catch (error) {
@@ -848,16 +993,24 @@ exports.updateActivity = updateActivity;
 const deleteActivity = async (req, res) => {
     try {
         const { activityId } = req.params;
-        // Delete from MySQL first (primary for activities)
-        await (0, db_1.query)(`DELETE FROM user_reports WHERE id = ?`, [activityId]);
-        // Sync to Firebase
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb.collection('run_activities').doc(activityId).delete();
-        }
-        catch (firebaseError) {
-            console.log('Firebase sync failed for activity deletion:', firebaseError);
-        }
+        const adminDb = (0, utils_1.getAdminFirestore)();
+        await (0, dualStore_1.dualWrite)({
+            id: `activity:${activityId}`,
+            firestore: {
+                op: async () => {
+                    await adminDb.collection('run_activities').doc(String(activityId)).delete();
+                },
+                description: 'Delete activity in Firestore',
+                serialize: { type: 'firestore.set', collection: 'run_activities', docId: String(activityId), data: {}, merge: true }
+            },
+            mysql: {
+                op: async () => {
+                    await (0, db_1.query)(`DELETE FROM user_reports WHERE id = ?`, [activityId]);
+                },
+                description: 'Delete activity in MySQL',
+                serialize: { type: 'mysql.query', sql: 'DELETE FROM user_reports WHERE id = ?', params: [activityId] }
+            }
+        });
         res.json({ success: true });
     }
     catch (error) {
@@ -898,6 +1051,7 @@ const getUsers = async (req, res) => {
         // Try Firebase first (primary for users)
         try {
             const adminDb = (0, utils_1.getAdminFirestore)();
+            console.log('🔍 Attempting to load users from Firestore...');
             const usersSnapshot = await adminDb.collection('users').get();
             users = usersSnapshot.docs.map(doc => {
                 const data = doc.data();
@@ -913,9 +1067,22 @@ const getUsers = async (req, res) => {
                     createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString()
                 };
             });
+            console.log('✅ Loaded users from Firebase:', users.length);
         }
         catch (firebaseError) {
-            console.log('Firebase not available for users, trying MySQL');
+            console.log('⚠️ Firebase không khả dụng cho người dùng, đang thử MySQL');
+            const errorCode = firebaseError?.code || 'unknown';
+            const errorMessage = firebaseError?.message || String(firebaseError);
+            console.log('   Error code:', errorCode);
+            console.log('   Error message:', errorMessage);
+            if (errorCode === 16 || errorMessage.includes('UNAUTHENTICATED')) {
+                console.error('   ❌ Authentication error detected!');
+                console.error('   💡 This means the service account cannot authenticate with Firestore.');
+                console.error('   💡 Please check:');
+                console.error('      1. Service account has "Cloud Datastore User" role in Google Cloud Console');
+                console.error('      2. Firestore API is enabled for project tzone-0273');
+                console.error('      3. Service account key is valid and not expired');
+            }
             // Fallback to MySQL
             try {
                 const [usersRows] = await (0, db_1.query)(`SELECT id, username, full_name, email, phone, gender, role, accepted_terms, created_at 
@@ -1431,26 +1598,36 @@ const createNotification = async (req, res) => {
                 throw e;
             }
         }
-        // Sync to Firebase best-effort
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb.collection('admin_notifications').doc(String(insertedId)).set({
-                title: title || '',
-                message: message || '',
-                type: type || 'info',
-                target: target || 'all',
-                targetUsers: Array.isArray(targetUsers) ? targetUsers : [],
-                link: link || null,
-                icon: icon || '🔔',
-                sentAt: new Date(),
-                sentBy: 'admin',
-                readCount: 0,
-                totalSent: 0,
-            });
-        }
-        catch (e) {
-            console.log('Firebase sync failed for notification create (continuing):', e);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `notification:${insertedId}`,
+            firestore: {
+                op: async () => {
+                    const adminDb = (0, utils_1.getAdminFirestore)();
+                    await adminDb.collection('admin_notifications').doc(String(insertedId)).set({
+                        title: title || '',
+                        message: message || '',
+                        type: type || 'info',
+                        target: target || 'all',
+                        targetUsers: Array.isArray(targetUsers) ? targetUsers : [],
+                        link: link || null,
+                        icon: icon || '🔔',
+                        sentAt: new Date(),
+                        sentBy: 'admin',
+                        readCount: 0,
+                        totalSent: 0,
+                    });
+                },
+                description: 'Create notification in Firestore',
+                serialize: {
+                    type: 'firestore.set',
+                    collection: 'admin_notifications',
+                    docId: String(insertedId),
+                    data: { title, message, type, target, targetUsers, link, icon, sentAt: new Date().toISOString(), sentBy: 'admin', readCount: 0, totalSent: 0 },
+                    merge: true
+                }
+            },
+            mysql: { op: async () => { }, description: 'Notification already inserted in MySQL', serialize: { type: 'mysql.query', sql: '/* inserted */', params: [] } }
+        });
         res.json({ ok: true, id: String(insertedId) });
     }
     catch (error) {
@@ -1462,14 +1639,11 @@ exports.createNotification = createNotification;
 const deleteNotification = async (req, res) => {
     try {
         const { id } = req.params;
-        await (0, db_1.query)(`DELETE FROM admin_notifications WHERE id = ?`, [id]);
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb.collection('admin_notifications').doc(String(id)).delete();
-        }
-        catch (e) {
-            console.log('Firebase sync failed for notification delete (continuing):', e);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `notification:${id}`,
+            firestore: { op: async () => { const db = (0, utils_1.getAdminFirestore)(); await db.collection('admin_notifications').doc(String(id)).delete(); }, description: 'Delete notification in Firestore', serialize: { type: 'firestore.set', collection: 'admin_notifications', docId: String(id), data: {}, merge: true } },
+            mysql: { op: async () => { await (0, db_1.query)(`DELETE FROM admin_notifications WHERE id = ?`, [id]); }, description: 'Delete notification in MySQL', serialize: { type: 'mysql.query', sql: 'DELETE FROM admin_notifications WHERE id = ?', params: [id] } }
+        });
         res.json({ ok: true, deletedId: id });
     }
     catch (error) {
@@ -1631,29 +1805,37 @@ const createNutrition = async (req, res) => {
                 throw e;
             }
         }
-        // Try to sync to Firebase (best-effort)
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb
-                .collection('nutrition_foods')
-                .doc(String(insertedId))
-                .set({
-                name: name || '',
-                category: category || 'protein',
-                calories: Number(calories ?? 0),
-                protein: Number(protein ?? 0),
-                carbs: Number(carbs ?? 0),
-                fat: Number(fat ?? 0),
-                fiber: Number(fiber ?? 0),
-                serving_size: serving_size || '',
-                description: description || '',
-                createdAt: new Date(),
-                updatedAt: new Date(),
-            });
-        }
-        catch (e) {
-            console.log('Firebase sync failed for nutrition create (continuing):', e);
-        }
+        const adminDb = (0, utils_1.getAdminFirestore)();
+        await (0, dualStore_1.dualWrite)({
+            id: `nutrition:${insertedId}`,
+            firestore: {
+                op: async () => {
+                    await adminDb
+                        .collection('nutrition_foods')
+                        .doc(String(insertedId))
+                        .set({
+                        name: name || '',
+                        category: category || 'protein',
+                        calories: Number(calories ?? 0),
+                        protein: Number(protein ?? 0),
+                        carbs: Number(carbs ?? 0),
+                        fat: Number(fat ?? 0),
+                        fiber: Number(fiber ?? 0),
+                        serving_size: serving_size || '',
+                        description: description || '',
+                        createdAt: new Date(),
+                        updatedAt: new Date(),
+                    });
+                },
+                description: 'Create nutrition in Firestore',
+                serialize: {
+                    type: 'firestore.set', collection: 'nutrition_foods', docId: String(insertedId),
+                    data: { name, category, calories, protein, carbs, fat, fiber, serving_size, description, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
+                    merge: true
+                }
+            },
+            mysql: { op: async () => { }, description: 'Nutrition already inserted in MySQL', serialize: { type: 'mysql.query', sql: '/* inserted */', params: [] } }
+        });
         res.json({ ok: true, food: { id: String(insertedId), name, category, calories, protein, carbs, fat, fiber, serving_size, description } });
     }
     catch (error) {
@@ -1680,21 +1862,24 @@ const updateNutrition = async (req, res) => {
             return res.json({ ok: true, food: { id } });
         }
         values.push(id);
-        await (0, db_1.query)(`UPDATE nutrition_foods SET ${fields.join(', ')} WHERE id = ?`, values);
-        // Try to sync to Firebase (best-effort)
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb
-                .collection('nutrition_foods')
-                .doc(String(id))
-                .set({
-                ...updateData,
-                updatedAt: new Date(),
-            }, { merge: true });
-        }
-        catch (e) {
-            console.log('Firebase sync failed for nutrition update (continuing):', e);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `nutrition:${id}`,
+            firestore: {
+                op: async () => {
+                    const adminDb = (0, utils_1.getAdminFirestore)();
+                    await adminDb.collection('nutrition_foods').doc(String(id)).set({ ...updateData, updatedAt: new Date() }, { merge: true });
+                },
+                description: 'Update nutrition in Firestore',
+                serialize: { type: 'firestore.set', collection: 'nutrition_foods', docId: String(id), data: { ...updateData, updatedAt: new Date().toISOString() }, merge: true }
+            },
+            mysql: {
+                op: async () => {
+                    await (0, db_1.query)(`UPDATE nutrition_foods SET ${fields.join(', ')} WHERE id = ?`, values);
+                },
+                description: 'Update nutrition in MySQL',
+                serialize: { type: 'mysql.query', sql: `UPDATE nutrition_foods SET ${fields.join(', ')} WHERE id = ?`, params: values }
+            }
+        });
         res.json({ ok: true, food: { id, ...updateData } });
     }
     catch (error) {
@@ -1706,15 +1891,11 @@ exports.updateNutrition = updateNutrition;
 const deleteNutrition = async (req, res) => {
     try {
         const { id } = req.params;
-        await (0, db_1.query)(`DELETE FROM nutrition_foods WHERE id = ?`, [id]);
-        // Try to sync to Firebase (best-effort)
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb.collection('nutrition_foods').doc(String(id)).delete();
-        }
-        catch (e) {
-            console.log('Firebase sync failed for nutrition delete (continuing):', e);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `nutrition:${id}`,
+            firestore: { op: async () => { const adminDb = (0, utils_1.getAdminFirestore)(); await adminDb.collection('nutrition_foods').doc(String(id)).delete(); }, description: 'Delete nutrition in Firestore', serialize: { type: 'firestore.set', collection: 'nutrition_foods', docId: String(id), data: {}, merge: true } },
+            mysql: { op: async () => { await (0, db_1.query)(`DELETE FROM nutrition_foods WHERE id = ?`, [id]); }, description: 'Delete nutrition in MySQL', serialize: { type: 'mysql.query', sql: 'DELETE FROM nutrition_foods WHERE id = ?', params: [id] } }
+        });
         res.json({ ok: true, deletedId: id });
     }
     catch (error) {
@@ -1769,29 +1950,22 @@ const createMedia = async (req, res) => {
                 throw e;
             }
         }
-        // Try to sync to Firebase (best-effort)
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb
-                .collection('media_library')
-                .doc(String(insertedId))
-                .set({
-                title: title || '',
-                type: type || 'video',
-                url: url || '',
-                description: description || '',
-                tags: Array.isArray(tags) ? tags : [],
-                category: category || 'general',
-                duration: Number(duration ?? 0),
-                size: Number(size ?? 0),
-                uploadedBy: uploadedBy || 'admin',
-                createdAt: new Date(),
-                updatedAt: new Date(),
-            });
-        }
-        catch (e) {
-            console.log('Firebase sync failed for media create (continuing):', e);
-        }
+        const adminDb = (0, utils_1.getAdminFirestore)();
+        await (0, dualStore_1.dualWrite)({
+            id: `media:${insertedId}`,
+            firestore: {
+                op: async () => {
+                    await adminDb.collection('media_library').doc(String(insertedId)).set({
+                        title: title || '', type: type || 'video', url: url || '', description: description || '',
+                        tags: Array.isArray(tags) ? tags : [], category: category || 'general', duration: Number(duration ?? 0), size: Number(size ?? 0), uploadedBy: uploadedBy || 'admin',
+                        createdAt: new Date(), updatedAt: new Date()
+                    });
+                },
+                description: 'Create media in Firestore',
+                serialize: { type: 'firestore.set', collection: 'media_library', docId: String(insertedId), data: { title, type, url, description, tags, category, duration, size, uploadedBy, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }, merge: true }
+            },
+            mysql: { op: async () => { }, description: 'Media already inserted in MySQL', serialize: { type: 'mysql.query', sql: '/* inserted */', params: [] } }
+        });
         res.json({ ok: true, media: { id: String(insertedId), title, type, url, description, tags, category, duration, size, uploadedBy } });
     }
     catch (error) {
@@ -1824,21 +1998,11 @@ const updateMedia = async (req, res) => {
             return res.json({ ok: true, media: { id } });
         }
         values.push(id);
-        await (0, db_1.query)(`UPDATE media_library SET ${fields.join(', ')} WHERE id = ?`, values);
-        // Try to sync to Firebase (best-effort)
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb
-                .collection('media_library')
-                .doc(String(id))
-                .set({
-                ...updateData,
-                updatedAt: new Date(),
-            }, { merge: true });
-        }
-        catch (e) {
-            console.log('Firebase sync failed for media update (continuing):', e);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `media:${id}`,
+            firestore: { op: async () => { const db = (0, utils_1.getAdminFirestore)(); await db.collection('media_library').doc(String(id)).set({ ...updateData, updatedAt: new Date() }, { merge: true }); }, description: 'Update media in Firestore', serialize: { type: 'firestore.set', collection: 'media_library', docId: String(id), data: { ...updateData, updatedAt: new Date().toISOString() }, merge: true } },
+            mysql: { op: async () => { await (0, db_1.query)(`UPDATE media_library SET ${fields.join(', ')} WHERE id = ?`, values); }, description: 'Update media in MySQL', serialize: { type: 'mysql.query', sql: `UPDATE media_library SET ${fields.join(', ')} WHERE id = ?`, params: values } }
+        });
         res.json({ ok: true, media: { id, ...updateData } });
     }
     catch (error) {
@@ -1850,15 +2014,11 @@ exports.updateMedia = updateMedia;
 const deleteMedia = async (req, res) => {
     try {
         const { id } = req.params;
-        await (0, db_1.query)(`DELETE FROM media_library WHERE id = ?`, [id]);
-        // Try to sync to Firebase (best-effort)
-        try {
-            const adminDb = (0, utils_1.getAdminFirestore)();
-            await adminDb.collection('media_library').doc(String(id)).delete();
-        }
-        catch (e) {
-            console.log('Firebase sync failed for media delete (continuing):', e);
-        }
+        await (0, dualStore_1.dualWrite)({
+            id: `media:${id}`,
+            firestore: { op: async () => { const db = (0, utils_1.getAdminFirestore)(); await db.collection('media_library').doc(String(id)).delete(); }, description: 'Delete media in Firestore', serialize: { type: 'firestore.set', collection: 'media_library', docId: String(id), data: {}, merge: true } },
+            mysql: { op: async () => { await (0, db_1.query)(`DELETE FROM media_library WHERE id = ?`, [id]); }, description: 'Delete media in MySQL', serialize: { type: 'mysql.query', sql: 'DELETE FROM media_library WHERE id = ?', params: [id] } }
+        });
         res.json({ ok: true, deletedId: id });
     }
     catch (error) {

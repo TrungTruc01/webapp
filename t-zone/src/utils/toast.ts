@@ -13,6 +13,9 @@ export const toast = {
   },
   info: (message: string) => {
     console.log('ℹ️', message)
+  },
+  warning: (message: string) => {
+    console.warn('⚠️', message)
   }
 }
 

@@ -6,6 +6,8 @@ Object.defineProperty(exports, "__esModule", { value: true });
 const express_1 = __importDefault(require("express"));
 const firebaseAuth_1 = require("../middlewares/firebaseAuth");
 const surveyService_1 = require("../services/surveyService");
+const utils_1 = require("../utils");
+const dualStore_1 = require("../services/dualStore");
 const router = express_1.default.Router();
 // Sync survey data from Firebase to MySQL
 router.post('/sync', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
@@ -25,8 +27,37 @@ router.post('/sync', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
                 message: 'Unauthorized: Cannot sync data for another user'
             });
         }
-        // Save to MySQL database
-        await surveyService_1.mysqlSurveyService.saveSurveyData(userId, surveyData);
+        const db = (0, utils_1.getAdminFirestore)();
+        // Dual write survey to Firestore and MySQL
+        await (0, dualStore_1.dualWrite)({
+            id: `survey:${userId}`,
+            firestore: {
+                op: async () => {
+                    await db.collection('user_surveys').doc(userId).set({ userId, ...surveyData, syncedAt: new Date().toISOString() }, { merge: true });
+                },
+                description: 'Save survey to Firestore',
+                serialize: {
+                    type: 'firestore.set',
+                    collection: 'user_surveys',
+                    docId: userId,
+                    data: { userId, ...surveyData, syncedAt: new Date().toISOString() },
+                    merge: true
+                }
+            },
+            mysql: {
+                op: async () => {
+                    await surveyService_1.mysqlSurveyService.saveSurveyData(userId, surveyData);
+                },
+                description: 'Save survey to MySQL',
+                serialize: {
+                    // We do not serialize full SQL here because service contains multiple queries.
+                    // Leave mysql serialization empty to re-run via resolver only if needed.
+                    type: 'mysql.query',
+                    sql: '/* surveyService.saveSurveyData */',
+                    params: []
+                }
+            }
+        });
         res.json({
             success: true,
             message: 'Survey data synced successfully to MySQL',
@@ -39,11 +70,17 @@ router.post('/sync', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
         });
     }
     catch (error) {
-        console.error('Error syncing survey data:', error);
+        // Improve diagnostics for MySQL errors
+        const anyErr = error;
+        console.error('Error syncing survey data:', anyErr?.message || anyErr, anyErr);
         res.status(500).json({
             success: false,
             message: 'Internal server error',
-            error: error instanceof Error ? error.message : 'Unknown error'
+            error: anyErr?.message || 'Unknown error',
+            code: anyErr?.code,
+            errno: anyErr?.errno,
+            sqlState: anyErr?.sqlState,
+            sqlMessage: anyErr?.sqlMessage
         });
     }
 });
@@ -99,8 +136,34 @@ router.put('/:userId', firebaseAuth_1.verifyFirebaseAuth, async (req, res) => {
                 message: 'Unauthorized: Cannot update data for another user'
             });
         }
-        // Update survey data in MySQL
-        await surveyService_1.mysqlSurveyService.updateSurveyData(userId, surveyData);
+        const db = (0, utils_1.getAdminFirestore)();
+        await (0, dualStore_1.dualWrite)({
+            id: `survey:${userId}`,
+            firestore: {
+                op: async () => {
+                    await db.collection('user_surveys').doc(userId).set({ userId, ...surveyData, updatedAt: new Date().toISOString() }, { merge: true });
+                },
+                description: 'Update survey in Firestore',
+                serialize: {
+                    type: 'firestore.set',
+                    collection: 'user_surveys',
+                    docId: userId,
+                    data: { userId, ...surveyData, updatedAt: new Date().toISOString() },
+                    merge: true
+                }
+            },
+            mysql: {
+                op: async () => {
+                    await surveyService_1.mysqlSurveyService.updateSurveyData(userId, surveyData);
+                },
+                description: 'Update survey in MySQL',
+                serialize: {
+                    type: 'mysql.query',
+                    sql: '/* surveyService.updateSurveyData */',
+                    params: []
+                }
+            }
+        });
         res.json({
             success: true,
             message: 'Survey data updated successfully',

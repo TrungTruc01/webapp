@@ -53,11 +53,6 @@ export default function Dashboard() {
     activities: [],
     topUsers: []
   })
-  const [activityStats, setActivityStats] = useState({
-    running: { count: 0, trend: 0, label: 'hoạt động' },
-    meditation: { count: 0, trend: 0, label: 'phiên thiền' },
-    nutrition: { count: 0, trend: 0, label: 'bữa ăn ghi nhận' }
-  })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -76,11 +71,6 @@ export default function Dashboard() {
         supportTickets: 0,
         newUsersToday: 0,
         completedChallenges: 0
-      })
-      setActivityStats({
-        running: { count: 0, trend: 0, label: 'hoạt động' },
-        meditation: { count: 0, trend: 0, label: 'phiên thiền' },
-        nutrition: { count: 0, trend: 0, label: 'bữa ăn' }
       })
       setChartData({
         trends: [],
@@ -176,7 +166,6 @@ export default function Dashboard() {
 
       const [
         usersSnap,
-        adminsSnap,
         runningSnap,
         meditationSnap,
         achievementsSnap,
@@ -187,7 +176,6 @@ export default function Dashboard() {
         nutritionSnap
       ] = await Promise.all([
         fetchCollection('users'),
-        fetchCollection('admin'),
         fetchCollection('running_sessions'),
         fetchCollection('meditation_sessions'),
         fetchCollection('achievements'),
@@ -236,12 +224,9 @@ export default function Dashboard() {
         distance?: number
       }
 
-      const userDocs = [
-        ...(usersSnap?.docs ?? []),
-        ...(adminsSnap?.docs ?? [])
-      ]
+      const userDocs = usersSnap?.docs ?? []
 
-      const totalUsers = (usersSnap?.size ?? 0) + (adminsSnap?.size ?? 0)
+      const totalUsers = usersSnap?.size ?? 0
 
       const newUsersToday = userDocs.filter(docSnap => {
         const created = getCreatedAt(docSnap.data(), docSnap.id)
@@ -321,15 +306,6 @@ export default function Dashboard() {
 
       const todayActivities = combinedActivities.filter(record => record.createdAt >= startOfDay).length
       const totalCalories = Math.round(combinedActivities.reduce((sum, record) => sum + (Number.isFinite(record.calories) ? record.calories : 0), 0))
-
-      const runningThisWeek = runningRecords.filter(record => record.createdAt >= startOfWeek)
-      const runningPrevWeek = runningRecords.filter(record => record.createdAt >= prevWeekStart && record.createdAt < startOfWeek)
-
-      const meditationThisWeek = meditationRecords.filter(record => record.createdAt >= startOfWeek)
-      const meditationPrevWeek = meditationRecords.filter(record => record.createdAt >= prevWeekStart && record.createdAt < startOfWeek)
-
-      const nutritionThisWeek = nutritionRecords.filter(record => record.createdAt >= startOfWeek)
-      const nutritionPrevWeek = nutritionRecords.filter(record => record.createdAt >= prevWeekStart && record.createdAt < startOfWeek)
 
       const distinctActiveThisWeek = new Set<string>()
       const distinctActivePrevWeek = new Set<string>()
@@ -495,27 +471,6 @@ export default function Dashboard() {
         topUsers
       })
 
-      const runningTrend = percentChange(runningThisWeek.length, runningPrevWeek.length)
-      const meditationTrend = percentChange(meditationThisWeek.length, meditationPrevWeek.length)
-      const nutritionTrend = percentChange(nutritionThisWeek.length, nutritionPrevWeek.length)
-
-      setActivityStats({
-        running: {
-          count: runningRecords.length,
-          trend: Number.isFinite(runningTrend) ? Number(runningTrend.toFixed(1)) : 0,
-          label: 'hoạt động chạy'
-        },
-        meditation: {
-          count: meditationRecords.length,
-          trend: Number.isFinite(meditationTrend) ? Number(meditationTrend.toFixed(1)) : 0,
-          label: 'phiên thiền'
-        },
-        nutrition: {
-          count: nutritionRecords.length,
-          trend: Number.isFinite(nutritionTrend) ? Number(nutritionTrend.toFixed(1)) : 0,
-          label: 'bữa ăn ghi nhận'
-        }
-      })
     } catch (error) {
       console.error('Error loading dashboard:', error)
       setError('Có lỗi xảy ra khi tải dữ liệu dashboard từ Firebase')
@@ -719,95 +674,6 @@ export default function Dashboard() {
             <p className="text-xs text-white/50">7 ngày qua</p>
           </div>
           <BarStack data={barData} color="#ff6a00" />
-        </div>
-      </div>
-
-      {/* Activity Stats */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="tz-card p-5 lg:col-span-2">
-          <h3 className="text-base font-semibold mb-4">Thống kê hoạt động</h3>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <StatCard 
-              label="Chạy bộ" 
-              value={activityStats.running.count.toString()} 
-              hint={activityStats.running.label} 
-              color="blue" 
-              trend={activityStats.running.trend >= 0 ? "up" : "down"} 
-              trendValue={`${activityStats.running.trend >= 0 ? '+' : ''}${activityStats.running.trend}%`} 
-            />
-            <StatCard 
-              label="Dinh dưỡng" 
-              value={activityStats.nutrition.count.toString()} 
-              hint={activityStats.nutrition.label} 
-              color="green" 
-              trend={activityStats.nutrition.trend >= 0 ? "up" : "down"} 
-              trendValue={`${activityStats.nutrition.trend >= 0 ? '+' : ''}${activityStats.nutrition.trend}%`} 
-            />
-            <StatCard 
-              label="Thiền" 
-              value={activityStats.meditation.count.toString()} 
-              hint={activityStats.meditation.label} 
-              color="purple" 
-              trend={activityStats.meditation.trend >= 0 ? "up" : "down"} 
-              trendValue={`${activityStats.meditation.trend >= 0 ? '+' : ''}${activityStats.meditation.trend}%`} 
-            />
-          </div>
-          
-          {/* Recent Activities */}
-          <div className="mt-6">
-            <h4 className="text-sm font-semibold text-white/70 mb-3">Hoạt động gần đây</h4>
-            <div className="space-y-2">
-              {chartData.activities && chartData.activities.length > 0 ? (
-                chartData.activities.slice(0, 3).map((item: any, i: number) => (
-                  <div key={i} className="flex items-center gap-3 p-3 rounded-lg bg-white/5 hover:bg-white/10 transition">
-                    <span className="text-2xl">{item.activityType === 'running' ? '🏃' : item.activityType === 'meditation' ? '🧘' : '🍎'}</span>
-                    <div className="flex-1 text-sm">
-                      <span className="font-medium">{item.userName}</span>
-                      <span className="text-white/60"> hoàn thành </span>
-                      <span className="text-white/80">{item.activityType} {item.duration} phút</span>
-                    </div>
-                    <span className="text-xs text-white/40">{item.timeAgo}</span>
-                  </div>
-                ))
-              ) : (
-                <div className="text-center text-white/60 py-4">
-                  <p>Không có hoạt động gần đây</p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Top Users */}
-        <div className="tz-card p-5">
-          <h3 className="text-base font-semibold mb-4">Top người dùng</h3>
-          <div className="space-y-3">
-            {chartData.topUsers && chartData.topUsers.length > 0 ? (
-              chartData.topUsers.slice(0, 5).map((u: any, i: number) => (
-                <div key={i} className="flex items-center gap-3 p-2 rounded-lg hover:bg-white/5 transition">
-                  <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-500 to-blue-800 flex items-center justify-center font-bold">
-                    {u.name.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="flex-1">
-                    <div className="text-sm font-medium">{u.name}</div>
-                    <div className="text-xs text-white/50">{u.badge}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-sm font-bold">{u.totalMinutes}</div>
-                    <div className="text-xs text-white/40">phút</div>
-                  </div>
-                </div>
-              ))
-            ) : (
-              <div className="text-center text-white/60 py-4">
-                <p>Không có dữ liệu người dùng</p>
-              </div>
-            )}
-          </div>
-          
-          <button className="w-full mt-4 px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-sm font-medium">
-            Xem tất cả →
-          </button>
         </div>
       </div>
 

@@ -36,6 +36,9 @@ const envSchema = z.object({
   CLOUDINARY_CLOUD_NAME: z.string().optional(),
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
+  SUPABASE_URL: z.string().optional(),
+  SUPABASE_ANON_KEY: z.string().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -113,6 +116,11 @@ export const env = {
       apiSecret: parsed.data.CLOUDINARY_API_SECRET || 'LDKstzFmC-S7C-wnPaEt7b8ApFo',
     };
   })(),
+  supabase: {
+    url: parsed.data.SUPABASE_URL || 'https://tfeeshbcosiriqskclzh.supabase.co',
+    anonKey: parsed.data.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRmZWVzYmhjb3Npcmlxc2tjbHpoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjMyOTYzMTgsImV4cCI6MjA3ODg3MjMxOH0.pUaJfA48kCiNgfK8vr_Tlo9jFwQH60QtfcFqoP2ns3Q',
+    serviceRoleKey: parsed.data.SUPABASE_SERVICE_ROLE_KEY,
+  },
 };
 
 export type AppEnv = typeof env;

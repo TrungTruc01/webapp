@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react'
-import { MeditationChart } from '../components/MeditationChart'
 import meditationService, { type Meditation, type CreateMeditationData, type UpdateMeditationData, type MeditationFilters } from '../../../services/meditationService'
 import meditationStatsService, { type WeeklyStats, type OverallStats } from '../../../services/meditationStatsService'
 import { collection, getDocs } from 'firebase/firestore'
 import { getFirebase } from '../../../lib/firebase'
+import { extractVideoId, fetchYouTubeVideoInfo, getYouTubeThumbnail, extractYouTubeChapters, fetchYouTubeAudioStream } from '../../../utils/youtubeUtils'
+import { uploadRemoteFile } from '../../../services/cloudinaryService'
 
 // Default data (will be replaced by real data)
 const defaultWeek = [
@@ -20,21 +21,24 @@ interface LoadingState {
 export default function Meditation() {
   const [meditations, setMeditations] = useState<Meditation[]>([])
   const [showModal, setShowModal] = useState(false)
+  const [showYouTubeModal, setShowYouTubeModal] = useState(false)
   const [editingMeditation, setEditingMeditation] = useState<Meditation | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<number | null>(null)
+  const [youtubeUrl, setYoutubeUrl] = useState('')
+  const [extractingYouTube, setExtractingYouTube] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [filterType, setFilterType] = useState('')
   const [filterLevel, setFilterLevel] = useState('')
   const [sortBy, setSortBy] = useState<'name' | 'duration' | 'createdAt'>('name')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc')
   const [loading, setLoading] = useState<LoadingState>({ loading: false, error: null })
-  const [useFirebase, setUseFirebase] = useState(false)
+  const useFirebase = true // Always use Firebase
   
   // Statistics data
-  const [weeklyStats, setWeeklyStats] = useState<WeeklyStats[]>(defaultWeek)
-  const [streaks, setStreaks] = useState<string[]>(defaultStreaks)
-  const [suggestions, setSuggestions] = useState<string[]>(['Gửi thông báo khuyến khích thiền mỗi tối lúc 21:00.'])
-  const [overallStats, setOverallStats] = useState<OverallStats | null>(null)
+  const [_weeklyStats, setWeeklyStats] = useState<WeeklyStats[]>(defaultWeek)
+  const [_streaks, setStreaks] = useState<string[]>(defaultStreaks)
+  const [_suggestions, setSuggestions] = useState<string[]>(['Gửi thông báo khuyến khích thiền mỗi tối lúc 21:00.'])
+  const [_overallStats, setOverallStats] = useState<OverallStats | null>(null)
 
   // Form state
   const [formData, setFormData] = useState({
@@ -45,7 +49,8 @@ export default function Meditation() {
     type: 'thiền chánh niệm' as Meditation['type'],
     status: 'hiển thị' as Meditation['status'],
     audioUrl: '',
-    imageUrl: ''
+    imageUrl: '',
+    youtubeUrl: ''
   })
 
   // Load meditations from API
@@ -60,7 +65,7 @@ export default function Meditation() {
         sortOrder
       }
       
-      const response = await meditationService.getAllMeditations(filters, useFirebase)
+      const response = await meditationService.getAllMeditations(filters, true)
       
       if (response.success && response.data) {
         setMeditations(response.data)
@@ -285,7 +290,8 @@ export default function Meditation() {
           type: formData.type,
           status: formData.status,
           audioUrl: formData.audioUrl,
-          imageUrl: formData.imageUrl
+          imageUrl: formData.imageUrl,
+          youtubeUrl: formData.youtubeUrl
         }
         
         const response = await meditationService.updateMeditation(editingMeditation.id, updateData)
@@ -310,7 +316,8 @@ export default function Meditation() {
           type: formData.type,
           status: formData.status,
           audioUrl: formData.audioUrl,
-          imageUrl: formData.imageUrl
+          imageUrl: formData.imageUrl,
+          youtubeUrl: formData.youtubeUrl
         }
         
         const response = await meditationService.createMeditation(createData)
@@ -345,7 +352,8 @@ export default function Meditation() {
       type: meditation.type,
       status: meditation.status,
       audioUrl: meditation.audioUrl || '',
-      imageUrl: meditation.imageUrl || ''
+      imageUrl: meditation.imageUrl || '',
+      youtubeUrl: meditation.youtubeUrl || ''
     })
     setShowModal(true)
   }
@@ -401,8 +409,121 @@ export default function Meditation() {
       type: 'thiền chánh niệm',
       status: 'hiển thị',
       audioUrl: '',
-      imageUrl: ''
+      imageUrl: '',
+      youtubeUrl: ''
     })
+  }
+
+  // Handle open YouTube modal
+  const handleOpenYouTubeModal = () => {
+    setYoutubeUrl('')
+    setShowYouTubeModal(true)
+  }
+
+  // Handle close YouTube modal
+  const handleCloseYouTubeModal = () => {
+    setShowYouTubeModal(false)
+    setYoutubeUrl('')
+    setExtractingYouTube(false)
+  }
+
+  // Extract and auto-fill from YouTube
+  const handleExtractFromYouTube = async () => {
+    if (!youtubeUrl) {
+      setLoading({ loading: false, error: 'Vui lòng nhập URL video YouTube' })
+      return
+    }
+
+    setExtractingYouTube(true)
+    try {
+      const videoId = extractVideoId(youtubeUrl)
+      if (!videoId) {
+        setLoading({ loading: false, error: 'URL YouTube không hợp lệ' })
+        setExtractingYouTube(false)
+        return
+      }
+
+      const videoInfo = await fetchYouTubeVideoInfo(videoId)
+
+      // Fetch direct audio stream via Piped (through backend) and upload to Cloudinary
+      let uploadedAudioUrl = ''
+      try {
+        const directAudioUrl = await fetchYouTubeAudioStream(videoId)
+        const audioResult = await uploadRemoteFile(directAudioUrl, {
+          folder: 'tzone_uploads/meditations/audio',
+          resourceType: 'video',
+          publicId: `meditation_audio_${videoId}`,
+          tags: ['meditation', 'audio', videoId]
+        })
+        uploadedAudioUrl = audioResult.secure_url || audioResult.url || ''
+      } catch (audioError) {
+        console.error('Error uploading YouTube audio to Cloudinary:', audioError)
+      }
+
+      // Try to get chapters (may fail due to CORS, but that's OK)
+      let result
+      try {
+        result = await extractYouTubeChapters(youtubeUrl)
+      } catch (chapterError) {
+        console.warn('Could not extract chapters, continuing with basic info:', chapterError)
+        result = {
+          videoId,
+          title: videoInfo.title || 'Bài thiền từ YouTube',
+          chapters: [],
+          error: 'Không thể lấy chapters tự động (có thể do CORS).'
+        }
+      }
+
+      // Calculate duration: prioritize videoInfo.duration, then chapters, then default
+      let duration = 10 // default
+      
+      // Priority 1: Use duration from video info (most accurate)
+      if (videoInfo.duration && videoInfo.duration > 0) {
+        duration = Math.ceil(videoInfo.duration / 60) // Convert seconds to minutes
+      }
+      // Priority 2: Calculate from chapters if available
+      else if (result.chapters.length > 0) {
+        const lastChapter = result.chapters[result.chapters.length - 1]
+        duration = Math.ceil((lastChapter.endTime || lastChapter.startTime + 60) / 60)
+      }
+
+      // Get YouTube thumbnail (first frame/thumbnail)
+      const thumbnailUrl = getYouTubeThumbnail(videoId, 'maxres')
+      
+      // Get YouTube embed URL for audio (can be used as audio source)
+      // Note: YouTube doesn't provide direct audio stream, but embed URL can be used
+      const embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=0&controls=1&modestbranding=1`
+
+      // Auto-fill form data
+      setFormData({
+        name: result.title || 'Bài thiền từ YouTube',
+        description: result.title 
+          ? `${result.title} - Bài thiền được tạo từ video YouTube`
+          : 'Bài thiền được tạo từ video YouTube',
+        duration: duration,
+        level: 'dễ' as Meditation['level'],
+        type: 'thiền chánh niệm' as Meditation['type'],
+        status: 'hiển thị' as Meditation['status'],
+        audioUrl: uploadedAudioUrl || embedUrl,
+        imageUrl: thumbnailUrl, // Use thumbnail as image
+        youtubeUrl: '' // Don't save YouTube URL
+      })
+
+
+      // Close YouTube modal and open main form
+      setShowYouTubeModal(false)
+      setShowModal(true)
+      setYoutubeUrl('')
+      setExtractingYouTube(false)
+
+      if (typeof window !== 'undefined') {
+        window.alert('Đã lấy thông tin từ YouTube thành công.')
+      }
+    } catch (error) {
+      console.error('Error extracting YouTube info:', error)
+      setLoading({ loading: false, error: 'Không thể lấy thông tin video YouTube' })
+      setExtractingYouTube(false)
+    }
   }
 
   // Open add modal
@@ -414,89 +535,26 @@ export default function Meditation() {
 
   return (
     <div className="space-y-6">
-      {/* Statistics Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div className="tz-card p-4">
-        <div className="text-sm text-white/70 mb-2">Tổng thời gian thiền (phút) trong tuần</div>
-          <MeditationChart data={weeklyStats} />
-      </div>
-      <div className="tz-card p-4">
-        <div className="text-sm text-white/70 mb-2">Người dùng có streak dài nhất</div>
-        <ul className="text-sm space-y-1">
-            {streaks.map((s, index) => (<li key={index}>• {s}</li>))}
-        </ul>
-      </div>
-      <div className="tz-card p-4">
-        <div className="text-sm text-white/70 mb-1">Gợi ý</div>
-          <div className="text-sm space-y-1">
-            {suggestions.map((suggestion, index) => (
-              <div key={index}>{suggestion}</div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* Overall Statistics */}
-      {overallStats && (
-        <div className="tz-card p-4">
-          <div className="text-sm text-white/70 mb-4">Thống kê tổng quan</div>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="text-center">
-              <div className="text-2xl font-bold text-blue-400">{overallStats.totalSessions}</div>
-              <div className="text-xs text-white/70">Tổng sessions</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-green-400">{overallStats.totalMinutes}</div>
-              <div className="text-xs text-white/70">Tổng phút thiền</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-orange-400">{overallStats.activeUsers}</div>
-              <div className="text-xs text-white/70">Người dùng hoạt động</div>
-            </div>
-            <div className="text-center">
-              <div className="text-2xl font-bold text-purple-400">{overallStats.todaySessions}</div>
-              <div className="text-xs text-white/70">Sessions hôm nay</div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Management Section */}
       <div className="tz-card p-6">
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
-          <div className="flex items-center gap-4">
             <h2 className="text-xl font-semibold text-white">Quản lý Bài Thiền</h2>
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-white/70">Nguồn dữ liệu:</span>
+          <div className="flex gap-3">
               <button
-                onClick={() => setUseFirebase(false)}
-                className={`px-3 py-1 rounded-lg text-sm transition-colors ${
-                  !useFirebase 
-                    ? 'bg-blue-600 text-white' 
-                    : 'bg-white/10 text-white/70 hover:bg-white/20'
-                }`}
-              >
-                MySQL
+              onClick={handleOpenYouTubeModal}
+              className="px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center gap-2"
+            >
+              <span className="text-xl">🎬</span>
+              Thêm từ YouTube
               </button>
-              <button
-                onClick={() => setUseFirebase(true)}
-                className={`px-3 py-1 rounded-lg text-sm transition-colors ${
-                  useFirebase 
-                    ? 'bg-orange-600 text-white' 
-                    : 'bg-white/10 text-white/70 hover:bg-white/20'
-                }`}
-              >
-                Firebase
-              </button>
-            </div>
-          </div>
           <button
             onClick={openAddModal}
-            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg flex items-center gap-2 transition-colors"
+              className="px-6 py-3 bg-gradient-to-r from-orange-500 to-red-500 hover:from-orange-600 hover:to-red-600 rounded-lg font-semibold text-white shadow-lg transition-all flex items-center gap-2"
           >
-            <span>+</span>
+              <span className="text-xl">➕</span>
             Thêm Bài Thiền
           </button>
+          </div>
         </div>
 
         {/* Filters and Search */}
@@ -516,14 +574,14 @@ export default function Meditation() {
             <select
               value={filterType}
               onChange={(e) => setFilterType(e.target.value)}
-              className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500"
+              className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500 [&>option]:bg-gray-800 [&>option]:text-white"
             >
-              <option value="">Tất cả</option>
-              <option value="thiền tập trung">Thiền tập trung</option>
-              <option value="thiền thư giãn">Thiền thư giãn</option>
-              <option value="thiền hít thở">Thiền hít thở</option>
-              <option value="thiền chánh niệm">Thiền chánh niệm</option>
-              <option value="thiền yoga">Thiền yoga</option>
+              <option value="" className="bg-gray-800 text-white">Tất cả</option>
+              <option value="thiền tập trung" className="bg-gray-800 text-white">Thiền tập trung</option>
+              <option value="thiền thư giãn" className="bg-gray-800 text-white">Thiền thư giãn</option>
+              <option value="thiền hít thở" className="bg-gray-800 text-white">Thiền hít thở</option>
+              <option value="thiền chánh niệm" className="bg-gray-800 text-white">Thiền chánh niệm</option>
+              <option value="thiền yoga" className="bg-gray-800 text-white">Thiền yoga</option>
             </select>
           </div>
           <div>
@@ -531,12 +589,12 @@ export default function Meditation() {
             <select
               value={filterLevel}
               onChange={(e) => setFilterLevel(e.target.value)}
-              className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500"
+              className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500 [&>option]:bg-gray-800 [&>option]:text-white"
             >
-              <option value="">Tất cả</option>
-              <option value="dễ">Dễ</option>
-              <option value="trung bình">Trung bình</option>
-              <option value="khó">Khó</option>
+              <option value="" className="bg-gray-800 text-white">Tất cả</option>
+              <option value="dễ" className="bg-gray-800 text-white">Dễ</option>
+              <option value="trung bình" className="bg-gray-800 text-white">Trung bình</option>
+              <option value="khó" className="bg-gray-800 text-white">Khó</option>
             </select>
           </div>
           <div>
@@ -548,14 +606,14 @@ export default function Meditation() {
                 setSortBy(field as any)
                 setSortOrder(order as any)
               }}
-              className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500"
+              className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500 [&>option]:bg-gray-800 [&>option]:text-white"
             >
-              <option value="name-asc">Tên A-Z</option>
-              <option value="name-desc">Tên Z-A</option>
-              <option value="duration-asc">Thời lượng tăng dần</option>
-              <option value="duration-desc">Thời lượng giảm dần</option>
-              <option value="createdAt-desc">Mới nhất</option>
-              <option value="createdAt-asc">Cũ nhất</option>
+              <option value="name-asc" className="bg-gray-800 text-white">Tên A-Z</option>
+              <option value="name-desc" className="bg-gray-800 text-white">Tên Z-A</option>
+              <option value="duration-asc" className="bg-gray-800 text-white">Thời lượng tăng dần</option>
+              <option value="duration-desc" className="bg-gray-800 text-white">Thời lượng giảm dần</option>
+              <option value="createdAt-desc" className="bg-gray-800 text-white">Mới nhất</option>
+              <option value="createdAt-asc" className="bg-gray-800 text-white">Cũ nhất</option>
             </select>
           </div>
         </div>
@@ -577,20 +635,6 @@ export default function Meditation() {
                 className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm transition-colors"
               >
                 Thử lại
-              </button>
-              <button
-                onClick={async () => {
-                  const resp = await meditationService.syncAllToFirebase()
-                  if (!resp.success) {
-                    setLoading({ loading: false, error: resp.error || 'Đồng bộ Firebase thất bại' })
-                  } else {
-                    setLoading({ loading: false, error: null })
-                    await loadMeditations()
-                  }
-                }}
-                className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-lg text-sm transition-colors"
-              >
-                Đồng bộ lại Firebase
               </button>
             </div>
           </div>
@@ -615,7 +659,7 @@ export default function Meditation() {
               <tbody>
                 {filteredMeditations.map((meditation) => (
                   <tr key={meditation.id} className="border-b border-white/10 hover:bg-white/5">
-                  <td className="py-3 px-4 text-white/70">{useFirebase && meditation.seqId ? meditation.seqId : meditation.id}</td>
+                  <td className="py-3 px-4 text-white/70">{meditation.seqId || meditation.id}</td>
                   <td className="py-3 px-4 text-white font-medium">{meditation.name}</td>
                   <td className="py-3 px-4 text-white/70 max-w-xs truncate">{meditation.description}</td>
                   <td className="py-3 px-4 text-white/70">{meditation.duration} phút</td>
@@ -672,16 +716,6 @@ export default function Meditation() {
           </div>
         )}
 
-        {/* Data Source Indicator */}
-        {!loading.loading && filteredMeditations.length > 0 && (
-          <div className="mt-4 text-center">
-            <span className="text-xs text-white/50">
-              Dữ liệu từ: <span className={`font-medium ${useFirebase ? 'text-orange-400' : 'text-blue-400'}`}>
-                {useFirebase ? 'Firebase' : 'MySQL'}
-              </span>
-            </span>
-          </div>
-        )}
       </div>
 
       {/* Add/Edit Modal */}
@@ -744,11 +778,11 @@ export default function Meditation() {
                       required
                       value={formData.level}
                       onChange={(e) => setFormData(prev => ({ ...prev, level: e.target.value as Meditation['level'] }))}
-                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500 [&>option]:bg-gray-800 [&>option]:text-white"
                     >
-                      <option value="dễ">Dễ</option>
-                      <option value="trung bình">Trung bình</option>
-                      <option value="khó">Khó</option>
+                      <option value="dễ" className="bg-gray-800 text-white">Dễ</option>
+                      <option value="trung bình" className="bg-gray-800 text-white">Trung bình</option>
+                      <option value="khó" className="bg-gray-800 text-white">Khó</option>
                     </select>
                   </div>
                   <div>
@@ -757,13 +791,13 @@ export default function Meditation() {
                       required
                       value={formData.type}
                       onChange={(e) => setFormData(prev => ({ ...prev, type: e.target.value as Meditation['type'] }))}
-                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500 [&>option]:bg-gray-800 [&>option]:text-white"
                     >
-                      <option value="thiền tập trung">Thiền tập trung</option>
-                      <option value="thiền thư giãn">Thiền thư giãn</option>
-                      <option value="thiền hít thở">Thiền hít thở</option>
-                      <option value="thiền chánh niệm">Thiền chánh niệm</option>
-                      <option value="thiền yoga">Thiền yoga</option>
+                      <option value="thiền tập trung" className="bg-gray-800 text-white">Thiền tập trung</option>
+                      <option value="thiền thư giãn" className="bg-gray-800 text-white">Thiền thư giãn</option>
+                      <option value="thiền hít thở" className="bg-gray-800 text-white">Thiền hít thở</option>
+                      <option value="thiền chánh niệm" className="bg-gray-800 text-white">Thiền chánh niệm</option>
+                      <option value="thiền yoga" className="bg-gray-800 text-white">Thiền yoga</option>
                     </select>
                   </div>
                   <div>
@@ -772,10 +806,10 @@ export default function Meditation() {
                       required
                       value={formData.status}
                       onChange={(e) => setFormData(prev => ({ ...prev, status: e.target.value as Meditation['status'] }))}
-                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500"
+                      className="w-full px-3 py-2 bg-white/10 border border-white/20 rounded-lg text-white focus:outline-none focus:border-blue-500 [&>option]:bg-gray-800 [&>option]:text-white"
                     >
-                      <option value="hiển thị">Hiển thị</option>
-                      <option value="ẩn">Ẩn</option>
+                      <option value="hiển thị" className="bg-gray-800 text-white">Hiển thị</option>
+                      <option value="ẩn" className="bg-gray-800 text-white">Ẩn</option>
                     </select>
                   </div>
                 </div>
@@ -802,6 +836,7 @@ export default function Meditation() {
                     />
                   </div>
                 </div>
+
 
                 <div className="flex justify-end gap-3 pt-4">
                   <button
@@ -851,6 +886,77 @@ export default function Meditation() {
               >
                 Xác nhận xóa
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* YouTube Import Modal */}
+      {showYouTubeModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-gradient-to-br from-gray-900 to-gray-800 rounded-2xl border border-white/10 max-w-2xl w-full shadow-2xl">
+            <div className="sticky top-0 bg-gradient-to-r from-blue-500/20 to-purple-500/20 border-b border-white/10 p-6 backdrop-blur-sm">
+              <h2 className="text-2xl font-bold text-white flex items-center gap-2">
+                <span>🎬</span>
+                Thêm bài thiền từ YouTube
+              </h2>
+              <p className="text-white/60 text-sm mt-1">
+                Nhập link video YouTube để tự động lấy thông tin và tạo bài thiền
+              </p>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-white/80 mb-2">
+                  URL Video YouTube *
+                </label>
+                <input
+                  type="url"
+                  value={youtubeUrl}
+                  onChange={(e) => setYoutubeUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=..."
+                  className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-blue-500/50"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !extractingYouTube) {
+                      handleExtractFromYouTube()
+                    }
+                  }}
+                />
+                <p className="text-xs text-white/50 mt-2">
+                  💡 Hệ thống sẽ tự động lấy tên video, thumbnail và thông tin cơ bản.
+                  <br />
+                  ⚠️ Nếu video có chapters (timestamps), thời lượng sẽ được tính tự động.
+                </p>
+              </div>
+
+              <div className="flex gap-3 pt-4">
+                <button
+                  type="button"
+                  onClick={handleCloseYouTubeModal}
+                  disabled={extractingYouTube}
+                  className="flex-1 px-6 py-3 bg-white/10 hover:bg-white/20 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg font-semibold text-white transition-colors"
+                >
+                  ❌ Hủy
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExtractFromYouTube}
+                  disabled={extractingYouTube || !youtubeUrl}
+                  className="flex-1 px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-500 hover:from-blue-600 hover:to-purple-600 disabled:from-gray-500 disabled:to-gray-600 disabled:cursor-not-allowed rounded-lg font-semibold text-white shadow-lg transition-all flex items-center justify-center gap-2"
+                >
+                  {extractingYouTube ? (
+                    <>
+                      <span className="inline-block w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                      <span>Đang lấy dữ liệu...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>🔍</span>
+                      <span>Lấy dữ liệu và điền form</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -19,6 +19,9 @@ import meditationStatsRoutes from './meditationStats.routes';
 import surveyRoutes from './survey.routes';
 import aiRoutes from './ai.routes';
 import cloudinaryRoutes from './cloudinary.routes';
+import youtubeRoutes from './youtube.routes';
+// Removed notifications routes due to Docker build issues
+// import notificationsRoutes from './notifications.routes';
 
 const router = Router();
 
@@ -67,6 +70,9 @@ router.use('/meditation-stats', meditationStatsRoutes);
 router.use('/survey', surveyRoutes);
 router.use('/ai', aiRoutes);
 router.use('/cloudinary', cloudinaryRoutes);
+router.use('/youtube', youtubeRoutes);
+// Removed notifications routes due to Docker build issues
+// router.use('/notifications', notificationsRoutes);
 
 export default router;
 

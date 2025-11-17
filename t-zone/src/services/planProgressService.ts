@@ -16,6 +16,7 @@ export interface Plan {
   category: 'running' | 'meditation' | 'workout' | string
   frequency: 'daily' | 'weekly' | 'monthly'
   daysPerWeek?: number
+  scheduledDays?: string[]
   startDate: string | Date
   endDate?: string | Date
   totalSessions?: number

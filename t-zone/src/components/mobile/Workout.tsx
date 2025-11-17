@@ -32,21 +32,27 @@ import {
   CheckCircle,
   Add,
   Share,
-  FilterList
+  FilterList,
+  VolumeUp,
+  History,
+  Timer
 } from '@mui/icons-material'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useWorkoutSessions, useAuth, useExercises, useActivityLogs, useUserChallenges, useChallenges, useUserWorkouts } from '../../hooks/useFirebase'
 import firebaseService from '../../services/firebaseService'
 import { useUserData } from '../../services/userData'
 import { updateAllUserPlansProgress } from '../../services/planProgressService'
+import { collection, query, where, getDocs, getDoc, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore'
+import { db } from '../../lib/firebase'
+import { playCelebrationSound, getRandomCongratulation, speakCongratulation, loadVoices, generateAICongratulation } from '../../utils/soundUtils'
  
 
 // Using data from Firebase via useExercises()
 
 export function Workout() {
   const { user, isAuthenticated } = useAuth()
-  const { username } = useUserData() // Lấy username để lưu XP đúng document
+  const { username } = useUserData() // Lấy username để truy cập user data
   const { addSession } = useWorkoutSessions()
   const { addActivityLog } = useActivityLogs(50)
   
@@ -74,22 +80,211 @@ export function Workout() {
   const [completedExercises, setCompletedExercises] = useState<any[]>([])
   const [sessionNotes, setSessionNotes] = useState('')
   
+  // Video player state
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const youtubeIframeRef = useRef<HTMLIFrameElement>(null) // Ref for YouTube iframe
+  const videoReadyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null) // Track timeout for video ready
+  const [videoUrl, setVideoUrl] = useState<string>('')
+  const [videoStartTime, setVideoStartTime] = useState<number>(0)
+  const [videoEndTime, setVideoEndTime] = useState<number>(0)
+  const [isVideoPlaying, setIsVideoPlaying] = useState<boolean>(false)
+  const [isVideoReady, setIsVideoReady] = useState<boolean>(false) // Track if video is loaded and ready
+  const [exerciseStartTime, setExerciseStartTime] = useState<number>(0)
+  const exerciseTimeRef = useRef<number>(0)
+  
   // Filter dropdown states
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false)
   const [showDifficultyDropdown, setShowDifficultyDropdown] = useState(false)
   const [showDurationDropdown, setShowDurationDropdown] = useState(false)
+  const [showAIChat, setShowAIChat] = useState(true)
+  const [aiMessage, setAiMessage] = useState<string>('')
+  const [congratulationMessage, setCongratulationMessage] = useState<string>('')
+  const [showHistory, setShowHistory] = useState(false)
+  const [showFavorites, setShowFavorites] = useState(false)
+  const [favoriteWorkoutIds, setFavoriteWorkoutIds] = useState<Set<string>>(new Set())
 
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
 
+  // Load speech synthesis voices on component mount
+  useEffect(() => {
+    loadVoices().then(() => {
+      console.log('🗣️ Text-to-speech voices loaded')
+      
+      // Get all available voices for debugging
+      const voices = window.speechSynthesis?.getVoices() || []
+      console.log(`📢 Total voices available: ${voices.length}`)
+      
+      // Log Vietnamese voices if any
+      const viVoices = voices.filter(v => v.lang.startsWith('vi') || v.lang.includes('VN'))
+      if (viVoices.length > 0) {
+        console.log('🇻🇳 Vietnamese voices found:', viVoices.map(v => v.name))
+      } else {
+        console.log('⚠️ No Vietnamese voices found, will use default voice')
+      }
+    })
+    
+    // Ensure speech synthesis is ready
+    if ('speechSynthesis' in window) {
+      // This helps ensure voices are loaded in Chrome/Edge
+      window.speechSynthesis.getVoices()
+    }
+  }, [])
+
+  // Function to analyze data and generate personalized message
+  const analyzeAndGenerateMessage = useCallback((sessions: any[], profile: any) => {
+    const workoutCount = sessions.length
+    
+    // Nếu chưa tập lần nào trong 7 ngày
+    if (workoutCount === 0) {
+      const goals = profile?.fitnessGoals || profile?.goals || []
+      if (goals.includes('lose_weight') || goals.includes('Giảm cân')) {
+        return '💪 Hãy bắt đầu với bài tập Cardio để đốt cháy calo và giảm cân hiệu quả! Chỉ 20 phút mỗi ngày thôi!'
+      } else if (goals.includes('build_muscle') || goals.includes('Tăng cơ')) {
+        return '🏋️ Bạn cần tập Strength Training để xây dựng cơ bắp! Hãy bắt đầu với các bài tập cơ bản nhé!'
+      } else if (goals.includes('flexibility') || goals.includes('Tăng sự linh hoạt')) {
+        return '🧘 Yoga sẽ giúp bạn tăng sự linh hoạt và thư giãn. Hãy thử ngay hôm nay!'
+      }
+      return '🌟 Đã 7 ngày bạn chưa tập! Hãy bắt đầu lại hành trình khỏe mạnh ngay hôm nay để có một tuần trải nghiệm tuyệt vời!'
+    }
+
+    // Nếu đã tập trong tuần
+    if (workoutCount >= 1 && workoutCount <= 2) {
+      return '👏 Tuyệt vời! Bạn đã tập ' + workoutCount + ' buổi tuần này. Hãy duy trì đều đặn để đạt mục tiêu nhé!'
+    } else if (workoutCount >= 3 && workoutCount <= 4) {
+      return '🔥 Xuất sắc! ' + workoutCount + ' buổi tập rồi! Bạn đang trên đà hoàn thành mục tiêu tuần này!'
+    } else if (workoutCount >= 5) {
+      return '🏆 Wow! ' + workoutCount + ' buổi tập trong tuần! Bạn thật kiên trì! Đừng quên nghỉ ngơi hợp lý nhé!'
+    }
+
+    // Phân tích loại bài tập
+    const workoutTypes = sessions.map(s => s.workoutType).filter(Boolean)
+    const hasCardio = workoutTypes.some(t => t.toLowerCase().includes('cardio'))
+    const hasStrength = workoutTypes.some(t => t.toLowerCase().includes('strength'))
+    
+    if (!hasCardio && hasStrength) {
+      return '💓 Bạn đã tập Strength tốt rồi! Hãy thử thêm Cardio để cân bằng và tăng sức bền nhé!'
+    } else if (hasCardio && !hasStrength) {
+      return '💪 Cardio tuyệt vời! Đừng quên bổ sung Strength Training để xây dựng cơ bắp và tăng cường sức mạnh!'
+    }
+
+    return 'Tuyệt vời! Hãy bắt đầu hành trình khỏe mạnh của bạn ngay hôm nay và cùng nhau tạo nên những thói quen tốt nhé!'
+  }, [])
+
+  // Generate AI message based on user data
+  useEffect(() => {
+    async function generateAIMessage() {
+      if (!user?.uid) {
+        setAiMessage('Tuyệt vời! Hãy bắt đầu hành trình khỏe mạnh của bạn ngay hôm nay và cùng nhau tạo nên những thói quen tốt nhé!')
+        return
+      }
+
+      try {
+        // Lấy dữ liệu tập luyện gần đây (7 ngày gần nhất)
+        const sevenDaysAgo = new Date()
+        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
+        
+        const recentSessionsQuery = query(
+          collection(db, 'workout_sessions'),
+          where('userId', '==', user.uid),
+          where('date', '>=', sevenDaysAgo)
+        )
+        const sessionsSnapshot = await getDocs(recentSessionsQuery)
+        const recentSessions = sessionsSnapshot.docs.map(doc => doc.data())
+
+        // Lấy dữ liệu khảo sát/profile người dùng
+        const userProfileDoc = await getDoc(doc(db, 'users', user.uid))
+        const userProfile = userProfileDoc.data()
+
+        // Phân tích và tạo gợi ý
+        const message = analyzeAndGenerateMessage(recentSessions, userProfile)
+        setAiMessage(message)
+      } catch (error) {
+        console.error('Error generating AI message:', error)
+        setAiMessage('Tuyệt vời! Hãy bắt đầu hành trình khỏe mạnh của bạn ngay hôm nay và cùng nhau tạo nên những thói quen tốt nhé!')
+      }
+    }
+
+    generateAIMessage()
+  }, [user, analyzeAndGenerateMessage])
+
+  // Auto-hide AI chat after 10 seconds
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowAIChat(false)
+    }, 10000) // 10 seconds
+
+    return () => clearTimeout(timer)
+  }, [])
+
+  // Play celebration sound and show congratulation message when workout is completed
+  useEffect(() => {
+    if (showSummary) {
+      console.log('🎉 Workout completed! Triggering celebration...')
+      
+      // Play celebration sound immediately
+      playCelebrationSound()
+      console.log('🎵 Sound playing...')
+      
+      // Generate AI congratulation message with context
+      const generateAndSpeak = async () => {
+        try {
+          // Get workout context
+          const workout: any = selectedWorkout
+          const context = {
+            activityType: 'workout' as const,
+            duration: sessionTime, // in seconds
+            exerciseCount: completedExercises.length,
+            calories: workout?.calories || 0,
+            difficulty: workout?.difficulty || ''
+          }
+          
+          // Generate AI message (with fallback if AI fails)
+          const message = await generateAICongratulation(context)
+          setCongratulationMessage(message)
+          console.log('💬 AI Message:', message)
+          
+          // Speak the congratulation message
+          setTimeout(() => {
+            console.log('🗣️ Starting speech...')
+            speakCongratulation(message)
+          }, 300) // Shorter delay for more immediate speech
+        } catch (error) {
+          console.error('Error generating AI message:', error)
+          // Fallback to random message
+          const fallback = getRandomCongratulation()
+          setCongratulationMessage(fallback)
+          setTimeout(() => speakCongratulation(fallback), 300)
+        }
+      }
+      
+      generateAndSpeak()
+    }
+  }, [showSummary, selectedWorkout, sessionTime, completedExercises])
+
   // Merge per-user workouts (from user_workouts) and joined challenges (from user_challenges) with regular workouts
   useEffect(() => {
     console.log('🔄 Workout useEffect - Items:', items?.length, 'UserWorkouts:', userWorkoutItems?.length, 'Challenges:', challenges?.length, 'UserChallenges:', userChallenges?.length)
     
-    // Initialize with items if available
-    const regularWorkouts = Array.isArray(items) ? items : []
+    // Initialize with items if available - preserve all fields including videoUrl and exercises
+    const regularWorkouts = Array.isArray(items) ? items.map((item: any) => {
+      const workout = {
+        ...item,
+        videoUrl: item.videoUrl || undefined,
+        exercises: Array.isArray(item.exercises) ? item.exercises : []
+      }
+      console.log('📦 Regular workout loaded:', {
+        id: workout.id,
+        title: workout.title,
+        hasVideoUrl: !!workout.videoUrl,
+        videoUrl: workout.videoUrl,
+        exercisesCount: workout.exercises?.length,
+        exercises: workout.exercises
+      })
+      return workout
+    }) : []
     // Bring in persisted user_workouts linked to challenges (server-side)
     const fromUserWorkouts = (Array.isArray(userWorkoutItems) ? userWorkoutItems : []).map((uw: any) => {
       const durationMin = Math.max(1, Number.isFinite(uw.duration) && uw.duration > 0
@@ -174,24 +369,26 @@ export function Workout() {
         : (w?.id ? `id:${w.id}` : `t:${String(w?.title||'')}|c:${String(w?.category||'')}|d:${String(w?.duration||'')}`)
       if (seen.has(key)) continue
       seen.add(key)
-      dedup.push(w)
+      // Set isFavorite based on favoriteWorkoutIds (normalize to string for comparison)
+      const workoutId = w?.id
+      const isFavorite = workoutId !== undefined && workoutId !== null 
+        ? favoriteWorkoutIds.has(String(workoutId))
+        : false
+      dedup.push({
+        ...w,
+        isFavorite
+      })
     }
     console.log(`📊 Total workouts (deduped): ${dedup.length} (src: ${fromUserWorkouts.length} user-linked, ${joinedFromChallenges.length} joined, ${regularWorkouts.length} regular)`)
     setWorkouts(dedup)
     setFilteredWorkouts(dedup)
-  }, [items, userWorkoutItems, challenges, userChallenges])
+  }, [items, userWorkoutItems, challenges, userChallenges, favoriteWorkoutIds])
 
   // Auto-select first workout for a smoother start (only once)
   useEffect(() => {
     if (!selectedWorkout && workouts && workouts.length > 0) {
       const first: any = { ...workouts[0] }
-      if (!Array.isArray(first.exercises) || first.exercises.length === 0) {
-        first.exercises = [
-          { name: 'Khởi động toàn thân', sets: 1, reps: 20, rest: 20 },
-          { name: 'Squat', sets: 3, reps: 12, rest: 30 },
-          { name: 'Chống đẩy', sets: 3, reps: 10, rest: 30 }
-        ]
-      }
+      // Chọn workout dù có exercises hay không (bài tập đơn lẻ sẽ được xử lý khi start)
       setSelectedWorkout(first)
     }
   }, [workouts, selectedWorkout])
@@ -201,6 +398,22 @@ export function Workout() {
     if (!isAuthenticated || !user) {
       alert('Vui lòng đăng nhập để bắt đầu tập luyện!')
       return
+    }
+
+    // Prime speech synthesis on user interaction
+    // This ensures speech will work later when workout completes
+    if ('speechSynthesis' in window) {
+      try {
+        // Create and immediately cancel a silent utterance
+        // This "unlocks" speech synthesis for later use
+        const silent = new SpeechSynthesisUtterance('')
+        silent.volume = 0
+        window.speechSynthesis.speak(silent)
+        window.speechSynthesis.cancel()
+        console.log('🔓 Speech synthesis primed for later use')
+      } catch (e) {
+        console.log('Could not prime speech synthesis:', e)
+      }
     }
 
     let workout: any = selectedWorkout
@@ -214,16 +427,23 @@ export function Workout() {
       return
     }
 
+    // Phân biệt: bài tập đơn lẻ (không có exercises) vs workout có bài tập con
     if (!Array.isArray(workout.exercises) || workout.exercises.length === 0) {
-      // Generate a minimal default routine so session can run
+      // Đây là bài tập đơn lẻ (như Plank) - tạo 1 exercise từ chính workout đó
       workout = {
         ...workout,
-        exercises: [
-          { name: 'Khởi động', sets: 1, reps: 20, rest: 20 },
-          { name: 'Bài chính', sets: 3, reps: 12, rest: 30 },
-          { name: 'Hạ nhiệt', sets: 1, reps: 15, rest: 0 }
-        ]
+        exercises: [{
+          name: workout.title || workout.name || 'Bài tập',
+          sets: workout.sets || undefined,
+          reps: workout.reps || undefined,
+          rest: workout.rest || 0,
+          duration: workout.duration || 0,
+          videoUrl: workout.videoUrl || undefined
+        }]
       }
+      console.log('📝 Single exercise workout - created from workout data:', workout.exercises)
+    } else {
+      console.log('📋 Multi-exercise workout - using exercises array:', workout.exercises)
     }
 
     console.log('Starting workout:', workout)
@@ -236,6 +456,16 @@ export function Workout() {
       setShowSession(true)
       setIsPlaying(true)
       setSessionTime(0)
+      setExerciseStartTime(0)
+      exerciseTimeRef.current = 0
+      setIsVideoReady(false) // Reset video ready state - sẽ được set khi video load xong
+      
+      // Initialize video URL
+      const url = workout.videoUrl || ''
+      if (url) {
+        setVideoUrl(url)
+      }
+      
       console.log('Workout session started')
 
       // Update challenges progress by workout category and duration
@@ -327,18 +557,98 @@ export function Workout() {
 
   // Handle play/pause
   const handlePlayPause = () => {
-    setIsPlaying(!isPlaying)
+    const newPlayingState = !isPlaying
+    setIsPlaying(newPlayingState)
+    
+    // Đảm bảo video cũng dừng/phát theo
+    const isYouTube = videoUrl && (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be'))
+    
+    if (isYouTube && youtubeIframeRef.current) {
+      // Với YouTube, reload iframe với autoplay tương ứng
+      const iframe = youtubeIframeRef.current
+      const currentSrc = iframe.src
+      
+      if (newPlayingState) {
+        // Play - reload with autoplay=1
+        if (currentSrc.includes('autoplay=0')) {
+          iframe.src = currentSrc.replace('autoplay=0', 'autoplay=1')
+        } else if (!currentSrc.includes('autoplay=')) {
+          const separator = currentSrc.includes('?') ? '&' : '?'
+          iframe.src = `${currentSrc}${separator}autoplay=1`
+        }
+        setIsVideoPlaying(true)
+      } else {
+        // Pause - reload with autoplay=0
+        if (currentSrc.includes('autoplay=1')) {
+          iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
+        } else if (!currentSrc.includes('autoplay=')) {
+          const separator = currentSrc.includes('?') ? '&' : '?'
+          iframe.src = `${currentSrc}${separator}autoplay=0`
+        }
+        setIsVideoPlaying(false)
+      }
+    } else if (videoRef.current) {
+      // Với video trực tiếp
+      if (newPlayingState) {
+        videoRef.current.play().catch(err => {
+          console.error('Error playing video:', err)
+        })
+        setIsVideoPlaying(true)
+      } else {
+        videoRef.current.pause()
+        setIsVideoPlaying(false)
+      }
+    }
   }
 
   // Handle next exercise
   const handleNextExercise = () => {
     if (selectedWorkout && (selectedWorkout as any)?.exercises && currentExercise < (selectedWorkout as any).exercises.length - 1) {
-      setCurrentExercise(prev => prev + 1)
-      setRestTime((selectedWorkout as any)?.exercises?.[currentExercise + 1]?.rest || 0)
-      setShowRestTimer(true)
+      const nextIndex = currentExercise + 1
+      const nextExercise = (selectedWorkout as any).exercises[nextIndex]
+      
+      // Dừng video hiện tại trước khi chuyển
+      const isYouTube = videoUrl && (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be'))
+      if (isYouTube && youtubeIframeRef.current) {
+        const iframe = youtubeIframeRef.current
+        const currentSrc = iframe.src
+        if (currentSrc.includes('autoplay=1')) {
+          iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
+        }
+        setIsVideoPlaying(false)
+      } else if (videoRef.current) {
+        videoRef.current.pause()
+        setIsVideoPlaying(false)
+      }
+      
+      // Chuyển sang bài tập tiếp theo
+      setCurrentExercise(nextIndex)
+      // Video sẽ tự động chuyển segment trong useEffect khi currentExercise thay đổi
+      
+      const restDuration = nextExercise?.rest || 0
+      if (restDuration > 0) {
+        setRestTime(restDuration)
+        setShowRestTimer(true)
+        setIsPlaying(false)
+      } else {
+        setShowRestTimer(false)
+        setIsPlaying(true)
+      }
     } else {
       // Workout completed
       setIsPlaying(false) // stop timer
+      const isYouTube = videoUrl && (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be'))
+      if (isYouTube && youtubeIframeRef.current) {
+        const iframe = youtubeIframeRef.current
+        const currentSrc = iframe.src
+        if (currentSrc.includes('autoplay=1')) {
+          iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
+        }
+        setIsVideoPlaying(false)
+      } else if (videoRef.current) {
+        videoRef.current.pause()
+        setIsVideoPlaying(false)
+      }
       setShowSummary(true)
       setShowSession(false)
     }
@@ -347,32 +657,140 @@ export function Workout() {
   // Handle previous exercise
   const handlePrevExercise = () => {
     if (currentExercise > 0) {
+      // Dừng video hiện tại trước khi chuyển
+      const isYouTube = videoUrl && (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be'))
+      if (isYouTube && youtubeIframeRef.current) {
+        const iframe = youtubeIframeRef.current
+        const currentSrc = iframe.src
+        if (currentSrc.includes('autoplay=1')) {
+          iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
+        }
+        setIsVideoPlaying(false)
+      } else if (videoRef.current) {
+        videoRef.current.pause()
+        setIsVideoPlaying(false)
+      }
+      
+      // Chuyển sang bài tập trước
       setCurrentExercise(prev => prev - 1)
+      // Video sẽ tự động chuyển segment trong useEffect khi currentExercise thay đổi
     }
   }
 
   // Handle complete exercise
   const handleCompleteExercise = () => {
     setCompletedExercises(prev => [...prev, currentExercise])
+    
+    // Pause video when completing exercise
+    if (videoRef.current) {
+      videoRef.current.pause()
+      setIsVideoPlaying(false)
+    }
+    setIsPlaying(false)
+    
     handleNextExercise()
   }
 
-  // Handle favorite toggle
-  const handleToggleFavorite = (id: number) => {
-    setWorkouts(prev => prev.map(workout => 
-      workout.id === id ? { ...workout, isFavorite: !workout.isFavorite } : workout
-    ))
+  // Load and subscribe to workout favorites from Firebase
+  useEffect(() => {
+    if (!isAuthenticated || !user?.uid) {
+      setFavoriteWorkoutIds(new Set())
+      return
+    }
+
+    // Use username if available, otherwise fallback to uid
+    const userId = username || user.uid
+    const favoritesRef = collection(db, 'users', userId, 'workout_favorites')
+    
+    const unsubscribe = onSnapshot(favoritesRef, (snapshot) => {
+      const favoriteIds = new Set<string>()
+      snapshot.docs.forEach((doc) => {
+        const data = doc.data()
+        const workoutId = data.workoutId
+        if (workoutId !== undefined && workoutId !== null) {
+          // Normalize all IDs to string for consistent comparison
+          favoriteIds.add(String(workoutId))
+        }
+      })
+      setFavoriteWorkoutIds(favoriteIds)
+      console.log('❤️ Loaded workout favorites:', Array.from(favoriteIds))
+    }, (error) => {
+      console.error('Error loading workout favorites:', error)
+    })
+
+    return () => unsubscribe()
+  }, [isAuthenticated, user?.uid, username])
+
+  // Handle favorite toggle - save to Firebase
+  const handleToggleFavorite = async (id: string | number) => {
+    if (!isAuthenticated || !user?.uid) {
+      console.warn('User not authenticated, cannot save favorite')
+      return
+    }
+
+    // Use username if available, otherwise fallback to uid
+    const userId = username || user.uid
+    // Normalize ID to string for consistent comparison
+    const idString = String(id)
+    const isFavorite = favoriteWorkoutIds.has(idString)
+    
+    // Use string ID for document path to avoid issues with special characters
+    const favoriteDocId = `workout_${idString.replace(/\//g, '_').replace(/[^a-zA-Z0-9_-]/g, '_')}`
+    const favoriteRef = doc(db, 'users', userId, 'workout_favorites', favoriteDocId)
+
+    try {
+      if (isFavorite) {
+        // Remove from favorites
+        console.log('🗑️ Attempting to remove favorite:', { id, userId, favoriteRef: favoriteRef.path })
+        await deleteDoc(favoriteRef)
+        console.log('✅ Successfully removed workout from favorites:', id)
+      } else {
+        // Add to favorites
+        console.log('❤️ Attempting to add favorite:', { id, userId, favoriteRef: favoriteRef.path })
+        // Save workoutId as string for consistency
+        await setDoc(favoriteRef, {
+          workoutId: idString, // Save as string for consistent comparison
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
+        console.log('✅ Successfully added workout to favorites:', id)
+      }
+    } catch (error: any) {
+      console.error('❌ Error toggling favorite:', {
+        error,
+        message: error?.message,
+        code: error?.code,
+        id,
+        userId,
+        isFavorite,
+        favoriteRef: favoriteRef.path
+      })
+      // Show user-friendly error message
+      alert(`Không thể ${isFavorite ? 'xóa' : 'thêm'} yêu thích: ${error?.message || 'Lỗi không xác định'}`)
+    }
   }
 
-  // Mock session timer
+  // Session timer - đếm tổng thời gian workout
   useEffect(() => {
-    if (isPlaying) {
+    if (isPlaying && !showRestTimer) {
       const interval = setInterval(() => {
         setSessionTime(prev => prev + 1)
       }, 1000)
       return () => clearInterval(interval)
     }
-  }, [isPlaying])
+  }, [isPlaying, showRestTimer])
+
+  // Exercise timer - đếm thời gian bài tập hiện tại
+  // Chỉ bắt đầu timer khi video đã sẵn sàng để đồng bộ với video
+  useEffect(() => {
+    if (isPlaying && !showRestTimer && selectedWorkout && isVideoReady) {
+      const interval = setInterval(() => {
+        setExerciseStartTime(prev => prev + 1)
+        exerciseTimeRef.current = exerciseTimeRef.current + 1
+      }, 1000)
+      return () => clearInterval(interval)
+    }
+  }, [isPlaying, showRestTimer, selectedWorkout, isVideoReady])
 
   // Mock rest timer
   useEffect(() => {
@@ -397,20 +815,459 @@ export function Workout() {
   }
 
   const getCurrentExercise = () => {
-    console.log('getCurrentExercise called:', { selectedWorkout, currentExercise })
-    if (!selectedWorkout || !(selectedWorkout as any)?.exercises) {
-      console.log('No selectedWorkout or exercises found')
+    if (!selectedWorkout) {
+      console.log('❌ getCurrentExercise: No selectedWorkout')
       return null
     }
-    const exercise = (selectedWorkout as any).exercises[currentExercise]
-    console.log('Current exercise:', exercise)
+    
+    const workout = selectedWorkout as any
+    const exercises = workout?.exercises
+    
+    console.log('🔍 getCurrentExercise:', {
+      hasExercises: !!exercises,
+      isArray: Array.isArray(exercises),
+      exercisesCount: exercises?.length,
+      currentExerciseIndex: currentExercise,
+      exercises: exercises
+    })
+    
+    if (!exercises || !Array.isArray(exercises) || exercises.length === 0) {
+      console.log('❌ No exercises found or exercises is not an array')
+      return null
+    }
+    
+    if (currentExercise >= exercises.length) {
+      console.log('❌ currentExercise index out of bounds')
+      return null
+    }
+    
+    const exercise = exercises[currentExercise]
+    
+    // Tính duration dựa trên startTime nếu có
+    // Luôn ưu tiên dùng thời gian thực từ startTime, không dùng duration từ dữ liệu
+    if (exercise.startTime !== undefined && exercise.startTime !== null) {
+      const currentStartTime = Number(exercise.startTime)
+      const nextExercise = exercises[currentExercise + 1]
+      const TRANSITION_TIME = 5 // 5 giây transition trước khi bắt đầu bài tiếp theo
+      
+      let calculatedDuration: number | undefined
+      
+      if (nextExercise && nextExercise.startTime !== undefined && nextExercise.startTime !== null) {
+        // Có startTime của bài tiếp theo: duration = khoảng cách giữa 2 startTime - transition time (5s)
+        const nextStartTime = Number(nextExercise.startTime)
+        const timeBetween = nextStartTime - currentStartTime
+        
+        // Trừ đi 5 giây transition và thời gian nghỉ (rest) nếu có
+        const restTime = exercise.rest || 0
+        calculatedDuration = Math.max(0, timeBetween - TRANSITION_TIME - restTime)
+      } else {
+        // Không có bài tiếp theo: dùng duration từ dữ liệu hoặc mặc định 30 giây
+        if (exercise.duration) {
+          // Chuyển từ phút sang giây
+          calculatedDuration = exercise.duration * 60
+        } else {
+          // Mặc định 30 giây nếu không có duration
+          calculatedDuration = 30
+        }
+      }
+      
+      // Nếu tính được duration, trả về với calculatedDurationSeconds
+      if (calculatedDuration !== undefined && calculatedDuration > 0) {
+        return {
+          ...exercise,
+          calculatedDurationSeconds: calculatedDuration
+        }
+      }
+    }
+    
+    console.log('✅ Current exercise:', exercise)
     return exercise
   }
 
   const getProgress = () => {
     if (!selectedWorkout) return 0
-    return ((currentExercise + 1) / ((selectedWorkout as any)?.exercises?.length || 1)) * 100
+    const totalExercises = (selectedWorkout as any)?.exercises?.length || 1
+    if (totalExercises === 0) return 0
+    
+    // Progress dựa trên số bài tập đã hoàn thành (không tính bài hiện tại)
+    // Bài 1 đang làm: 0%, Bài 2 đang làm: 33%, Bài 3 đang làm: 66%, Hoàn thành: 100%
+    return (currentExercise / totalExercises) * 100
   }
+
+  // Calculate video segments based on exercise durations and startTime
+  const calculateVideoSegments = useCallback(() => {
+    if (!selectedWorkout || !(selectedWorkout as any)?.exercises) return []
+    
+    const exercises = (selectedWorkout as any).exercises
+    const segments: Array<{ startTime: number; endTime: number }> = []
+    
+    exercises.forEach((exercise: any, index: number) => {
+      // Sử dụng startTime từ exercise nếu có
+      let startTime: number
+      let endTime: number
+      
+      if (exercise.startTime !== undefined && exercise.startTime !== null) {
+        // startTime từ admin (tính bằng giây)
+        startTime = Number(exercise.startTime)
+        
+        // Tính endTime dựa trên startTime của bài tiếp theo hoặc duration
+        const nextExercise = exercises[index + 1]
+        if (nextExercise && nextExercise.startTime !== undefined && nextExercise.startTime !== null) {
+          // Có startTime của bài tiếp theo
+          const nextStartTime = Number(nextExercise.startTime)
+          // Trừ đi thời gian nghỉ (rest) để endTime là thời điểm kết thúc bài tập (trước khi nghỉ)
+          const restTime = exercise.rest || 0
+          endTime = nextStartTime - restTime
+        } else {
+          // Không có bài tiếp theo, tính từ duration
+          const duration = exercise.duration || 0 // duration in minutes
+          const durationSeconds = duration * 60 // convert to seconds
+          endTime = startTime + durationSeconds
+        }
+      } else {
+        // Fallback: tính từ thời gian trước đó
+        const lastSegment = segments.length > 0 ? segments[segments.length - 1] : null
+        startTime = lastSegment ? lastSegment.endTime : 0
+        const duration = exercise.duration || 0 // duration in minutes
+        const durationSeconds = duration * 60 // convert to seconds
+        endTime = startTime + durationSeconds
+      }
+      
+      segments.push({
+        startTime: startTime,
+        endTime: endTime
+      })
+    })
+    
+    return segments
+  }, [selectedWorkout])
+
+  // Convert YouTube URL to embed URL if needed
+  // startTime: thời gian bắt đầu trong video (giây) - optional
+  const convertToEmbedUrl = (url: string, startTime?: number): string => {
+    if (!url || typeof url !== 'string') return ''
+    
+    console.log('🔍 convertToEmbedUrl - Original URL:', url, 'startTime:', startTime)
+    
+    // Normalize URL - remove m.youtube.com and convert to www.youtube.com
+    // Handle all possible YouTube URL formats
+    url = url.trim()
+    
+    // Replace m.youtube.com with www.youtube.com
+    url = url.replace(/https?:\/\/(m\.)?youtube\.com/g, 'https://www.youtube.com')
+    
+    console.log('🔍 convertToEmbedUrl - After normalize:', url)
+    
+    // Handle YouTube Shorts FIRST: https://www.youtube.com/shorts/VIDEO_ID
+    const shortsMatch = url.match(/youtube\.com\/shorts\/([^&\n?#\/]+)/)
+    if (shortsMatch) {
+      const videoId = shortsMatch[1]
+      // No controls, no UI, full screen fit, LOOP for short videos
+      let embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&modestbranding=1&showinfo=0&rel=0&iv_load_policy=3&playsinline=1&mute=1&loop=1&playlist=${videoId}&enablejsapi=1&fs=0&cc_load_policy=0&disablekb=1&origin=${encodeURIComponent(window.location.origin)}`
+      // Thêm thời gian bắt đầu nếu có
+      if (startTime !== undefined && startTime !== null && startTime > 0) {
+        embedUrl += `&start=${Math.floor(startTime)}`
+      }
+      console.log('✅ convertToEmbedUrl - Shorts detected! Video ID:', videoId)
+      console.log('✅ convertToEmbedUrl - Shorts Embed URL (with loop):', embedUrl)
+      return embedUrl
+    }
+    
+    // Convert youtu.be to watch URL
+    if (url.includes('youtu.be/')) {
+      const youtuBeMatch = url.match(/youtu\.be\/([^&\n?#]+)/)
+      if (youtuBeMatch) {
+        url = `https://www.youtube.com/watch?v=${youtuBeMatch[1]}`
+      }
+    }
+    
+    console.log('🔍 convertToEmbedUrl - Normalized URL:', url)
+    
+    // YouTube watch URL: https://www.youtube.com/watch?v=VIDEO_ID
+    const watchMatch = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/)([^&\n?#]+)/)
+    if (watchMatch) {
+      const videoId = watchMatch[1]
+      // Check if it's a short video (duration < 60 seconds) - auto loop
+      // For now, we'll loop all videos, but you can add duration check later
+      // No controls, no UI, full screen fit, LOOP for better UX
+      let embedUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&modestbranding=1&showinfo=0&rel=0&iv_load_policy=3&playsinline=1&mute=1&loop=1&playlist=${videoId}&enablejsapi=1&fs=0&cc_load_policy=0&disablekb=1&origin=${encodeURIComponent(window.location.origin)}`
+      // Thêm thời gian bắt đầu nếu có
+      if (startTime !== undefined && startTime !== null && startTime > 0) {
+        embedUrl += `&start=${Math.floor(startTime)}`
+      }
+      console.log('✅ convertToEmbedUrl - Watch URL detected! Video ID:', videoId)
+      console.log('✅ convertToEmbedUrl - Embed URL (with loop):', embedUrl)
+      return embedUrl
+    }
+    
+    // Already embed URL - update parameters and ensure it's www.youtube.com
+    if (url.includes('youtube.com/embed')) {
+      // Ensure it's www.youtube.com, not m.youtube.com
+      url = url.replace(/https?:\/\/(m\.)?youtube\.com/g, 'https://www.youtube.com')
+      try {
+        const urlObj = new URL(url)
+        urlObj.searchParams.set('autoplay', '1')
+        urlObj.searchParams.set('controls', '0')
+        urlObj.searchParams.set('modestbranding', '1')
+        urlObj.searchParams.set('showinfo', '0')
+        urlObj.searchParams.set('rel', '0')
+        urlObj.searchParams.set('iv_load_policy', '3')
+        urlObj.searchParams.set('playsinline', '1')
+        urlObj.searchParams.set('mute', '1')
+        urlObj.searchParams.set('enablejsapi', '1')
+        urlObj.searchParams.set('fs', '0') // Disable fullscreen button
+        urlObj.searchParams.set('cc_load_policy', '0') // No captions
+        urlObj.searchParams.set('disablekb', '1') // Disable keyboard controls
+        // Add loop for short videos
+        urlObj.searchParams.set('loop', '1')
+        const videoIdMatch = url.match(/embed\/([^&\n?#]+)/)
+        if (videoIdMatch) {
+          urlObj.searchParams.set('playlist', videoIdMatch[1]) // Required for loop to work
+        }
+        // Thêm thời gian bắt đầu nếu có
+        if (startTime !== undefined && startTime !== null && startTime > 0) {
+          urlObj.searchParams.set('start', Math.floor(startTime).toString())
+        }
+        const finalUrl = urlObj.toString()
+        console.log('✅ convertToEmbedUrl - Updated embed URL (with loop):', finalUrl)
+        return finalUrl
+      } catch (e) {
+        console.error('❌ Error parsing YouTube URL:', e, url)
+        // Fallback: try to extract video ID and create embed URL
+        const embedMatch = url.match(/youtube\.com\/embed\/([^&\n?#]+)/)
+        if (embedMatch) {
+          const videoId = embedMatch[1]
+          let fallbackUrl = `https://www.youtube.com/embed/${videoId}?autoplay=1&controls=0&modestbranding=1&showinfo=0&rel=0&iv_load_policy=3&playsinline=1&mute=1&loop=1&playlist=${videoId}&enablejsapi=1&fs=0&cc_load_policy=0&disablekb=1&origin=${encodeURIComponent(window.location.origin)}`
+          // Thêm thời gian bắt đầu nếu có
+          if (startTime !== undefined && startTime !== null && startTime > 0) {
+            fallbackUrl += `&start=${Math.floor(startTime)}`
+          }
+          return fallbackUrl
+        }
+        return url
+      }
+    }
+    
+    // Direct video URL (mp4, webm, etc.)
+    console.log('✅ convertToEmbedUrl - Direct video URL:', url)
+    return url
+  }
+
+  // Get video URL from workout or exercise
+  const getVideoUrl = useCallback(() => {
+    if (!selectedWorkout) {
+      console.log('❌ getVideoUrl: No selectedWorkout')
+      return ''
+    }
+    
+    const workout = selectedWorkout as any
+    let url = ''
+    
+    // Check if workout has videoUrl
+    if (workout.videoUrl && typeof workout.videoUrl === 'string' && workout.videoUrl.trim()) {
+      url = workout.videoUrl.trim()
+      console.log('✅ Using workout videoUrl:', url)
+    } else {
+      // Check if current exercise has videoUrl
+      const exercises = workout?.exercises
+      if (exercises && Array.isArray(exercises) && exercises[currentExercise]?.videoUrl) {
+        const exUrl = exercises[currentExercise].videoUrl
+        if (typeof exUrl === 'string' && exUrl.trim()) {
+          url = exUrl.trim()
+          console.log('✅ Using exercise videoUrl:', url)
+        }
+      }
+    }
+    
+    if (!url) {
+      console.log('❌ No videoUrl found')
+      return ''
+    }
+    
+    // Normalize YouTube URLs immediately
+    if (url.includes('youtube.com') || url.includes('youtu.be')) {
+      // Convert m.youtube.com to www.youtube.com
+      url = url.replace(/^https?:\/\/(m\.)?youtube\.com/, 'https://www.youtube.com')
+      // Convert youtu.be to watch URL
+      url = url.replace(/^https?:\/\/youtu\.be\//, 'https://www.youtube.com/watch?v=')
+      // YouTube Shorts URLs are already handled in convertToEmbedUrl
+    }
+    
+    return url
+  }, [selectedWorkout, currentExercise])
+
+  // Update video segment when exercise changes
+  useEffect(() => {
+    if (!selectedWorkout || !(selectedWorkout as any)?.exercises) return
+    
+    const url = getVideoUrl()
+    const isYouTube = url && (url.includes('youtube.com') || url.includes('youtu.be'))
+    
+    // Reset video ready state khi chuyển bài tập hoặc đổi video URL
+    setIsVideoReady(false)
+    
+    if (url && url !== videoUrl) {
+      setVideoUrl(url)
+    }
+    
+    const segments = calculateVideoSegments()
+    if (segments.length > 0 && currentExercise < segments.length) {
+      const segment = segments[currentExercise]
+      setVideoStartTime(segment.startTime)
+      setVideoEndTime(segment.endTime)
+      
+      // Nếu không có video URL, timer có thể chạy ngay
+      if (!url || !url.trim()) {
+        setIsVideoReady(true)
+        return
+      }
+      
+      // For direct video URLs, wait for video to load and seek to start time
+      if (!isYouTube && videoRef.current) {
+        const video = videoRef.current
+        if (video.readyState >= 2) { // HAVE_CURRENT_DATA or higher
+          video.currentTime = segment.startTime
+          setIsVideoReady(true) // Video is ready
+        } else {
+          // Wait for video to load
+          const onLoadedData = () => {
+            if (videoRef.current) {
+              videoRef.current.currentTime = segment.startTime
+              setIsVideoReady(true) // Video is ready after loading
+              videoRef.current.removeEventListener('loadeddata', onLoadedData)
+            }
+          }
+          video.addEventListener('loadeddata', onLoadedData)
+        }
+      } else if (isYouTube) {
+        // For YouTube iframes, we'll set ready after a short delay
+        // The iframe onLoad event will be handled in the JSX
+        // Set a timeout as fallback in case onLoad doesn't fire
+        // Clear any existing timeout first
+        if (videoReadyTimeoutRef.current) {
+          clearTimeout(videoReadyTimeoutRef.current)
+        }
+        videoReadyTimeoutRef.current = setTimeout(() => {
+          setIsVideoReady(true)
+          videoReadyTimeoutRef.current = null
+        }, 1500) // 1.5 second delay for YouTube iframe to load (fallback)
+        return () => {
+          if (videoReadyTimeoutRef.current) {
+            clearTimeout(videoReadyTimeoutRef.current)
+            videoReadyTimeoutRef.current = null
+          }
+        }
+      }
+    } else {
+      // No segments or exercise out of bounds - allow timer to run
+      setIsVideoReady(true)
+    }
+    
+    // Reset exercise timer khi chuyển bài tập
+    setExerciseStartTime(0)
+    exerciseTimeRef.current = 0
+  }, [currentExercise, selectedWorkout, calculateVideoSegments, getVideoUrl, videoUrl])
+
+  // Control video playback based on exercise state
+  useEffect(() => {
+    if (!videoUrl) return
+    
+    const isYouTube = videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be')
+    
+    // For YouTube iframe, reload iframe to pause/play
+    if (isYouTube) {
+      // Với YouTube iframe, chúng ta cần reload iframe để pause/play
+      // Khi pause: reload với autoplay=0
+      // Khi play: reload với autoplay=1
+      if (youtubeIframeRef.current) {
+        const iframe = youtubeIframeRef.current
+        const currentSrc = iframe.src
+        
+        if (showRestTimer && restTime > 0) {
+          // Pause during rest - reload with autoplay=0
+          if (currentSrc.includes('autoplay=1')) {
+            iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
+            setIsVideoPlaying(false)
+          }
+        } else if (isPlaying && !showRestTimer) {
+          // Play - reload with autoplay=1
+          if (currentSrc.includes('autoplay=0')) {
+            iframe.src = currentSrc.replace('autoplay=0', 'autoplay=1')
+            setIsVideoPlaying(true)
+          } else if (!currentSrc.includes('autoplay=')) {
+            // Add autoplay if not present
+            const separator = currentSrc.includes('?') ? '&' : '?'
+            iframe.src = `${currentSrc}${separator}autoplay=1`
+            setIsVideoPlaying(true)
+          }
+        } else {
+          // Pause - reload with autoplay=0
+          if (currentSrc.includes('autoplay=1')) {
+            iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
+            setIsVideoPlaying(false)
+          }
+        }
+      }
+      return
+    }
+    
+    // For direct video URLs, control playback
+    if (!videoRef.current) return
+    
+    const video = videoRef.current
+    
+    // Pause video during rest period
+    if (showRestTimer && restTime > 0) {
+      if (!video.paused) {
+        video.pause()
+        setIsVideoPlaying(false)
+      }
+      return
+    }
+    
+    // Play/pause video based on isPlaying state
+    if (isPlaying && !showRestTimer) {
+      if (video.paused) {
+        video.play().catch(err => {
+          console.error('Error playing video:', err)
+        })
+        setIsVideoPlaying(true)
+      }
+    } else {
+      if (!video.paused) {
+        video.pause()
+        setIsVideoPlaying(false)
+      }
+    }
+  }, [isPlaying, showRestTimer, restTime, videoUrl])
+
+  // Monitor video time - chỉ pause video khi đến endTime, không tự động chuyển bài
+  useEffect(() => {
+    if (!videoRef.current || !isPlaying || showRestTimer || !selectedWorkout || !videoUrl) return
+    
+    const video = videoRef.current
+    
+    const checkTime = () => {
+      if (!video) return
+      
+      const currentTime = video.currentTime
+      
+      // Check if exercise segment ended - chỉ pause video, không tự động chuyển bài
+      if (videoEndTime > 0 && currentTime >= videoEndTime) {
+        // Exercise segment completed, chỉ pause video
+        video.pause()
+        setIsVideoPlaying(false)
+        // Không tự động chuyển bài, người dùng sẽ tự ấn next
+      }
+    }
+    
+    const interval = setInterval(checkTime, 100) // Check every 100ms
+    return () => clearInterval(interval)
+  }, [isPlaying, showRestTimer, videoStartTime, videoEndTime, selectedWorkout, videoUrl])
+
+  // Đã xóa logic tự động chuyển bài khi hết thời gian - chỉ để lại nút next và pause
+
+  // Đã xóa logic tự động chuyển bài sau rest timer - chỉ để lại nút next và pause
 
   return (
     <Box sx={{ 
@@ -464,25 +1321,129 @@ export function Workout() {
         >
           🏋️ Tập luyện
         </Typography>
-        <IconButton 
-          sx={{
-            color: '#00FFB2',
-            background: 'rgba(0, 255, 178, 0.1)',
-            backdropFilter: 'blur(10px)',
-            border: '1px solid rgba(0, 255, 178, 0.2)',
-            borderRadius: '12px',
-            '&:hover': {
-              background: 'rgba(0, 255, 178, 0.2)',
-              transform: 'scale(1.05)',
-              boxShadow: '0 0 20px rgba(0, 255, 178, 0.3)'
-            }
-          }}
-        >
-          <Add />
-        </IconButton>
+        <Stack direction="row" spacing={1}>
+          <IconButton 
+            onClick={() => setShowFavorites(true)}
+            sx={{
+              color: favoriteWorkoutIds.size > 0 ? '#FF6B6B' : '#00FFB2',
+              background: favoriteWorkoutIds.size > 0 ? 'rgba(255, 107, 107, 0.1)' : 'rgba(0, 255, 178, 0.1)',
+              backdropFilter: 'blur(10px)',
+              border: favoriteWorkoutIds.size > 0 ? '1px solid rgba(255, 107, 107, 0.2)' : '1px solid rgba(0, 255, 178, 0.2)',
+              borderRadius: '12px',
+              '&:hover': {
+                background: favoriteWorkoutIds.size > 0 ? 'rgba(255, 107, 107, 0.2)' : 'rgba(0, 255, 178, 0.2)',
+                transform: 'scale(1.05)',
+                boxShadow: favoriteWorkoutIds.size > 0 ? '0 0 20px rgba(255, 107, 107, 0.3)' : '0 0 20px rgba(0, 255, 178, 0.3)'
+              }
+            }}
+          >
+            <Favorite />
+          </IconButton>
+          <IconButton 
+            onClick={() => setShowHistory(true)}
+            sx={{
+              color: '#00FFB2',
+              background: 'rgba(0, 255, 178, 0.1)',
+              backdropFilter: 'blur(10px)',
+              border: '1px solid rgba(0, 255, 178, 0.2)',
+              borderRadius: '12px',
+              '&:hover': {
+                background: 'rgba(0, 255, 178, 0.2)',
+                transform: 'scale(1.05)',
+                boxShadow: '0 0 20px rgba(0, 255, 178, 0.3)'
+              }
+            }}
+          >
+            <History />
+          </IconButton>
+        </Stack>
       </Stack>
 
       <Container maxWidth={false} sx={{ px: 2, py: 3, position: 'relative', zIndex: 1 }}>
+        {/* AI Chat Bubble */}
+        <AnimatePresence>
+          {showAIChat && (
+            <motion.div
+              initial={{ opacity: 0, y: -20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              transition={{ duration: 0.3 }}
+            >
+              <Paper
+                elevation={0}
+                sx={{
+                  background: 'linear-gradient(135deg, rgba(0, 70, 60, 0.95) 0%, rgba(0, 50, 45, 0.95) 100%)',
+                  backdropFilter: 'blur(20px)',
+                  border: '1px solid rgba(0, 255, 178, 0.25)',
+                  borderRadius: '20px',
+                  p: 2,
+                  mb: 3,
+                  position: 'relative',
+                  overflow: 'hidden',
+                  boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)'
+                }}
+              >
+                <Stack direction="row" spacing={1.5} alignItems="flex-start">
+                  {/* Robot Avatar */}
+                  <Box
+                    sx={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: '14px',
+                      background: 'linear-gradient(135deg, #00FFB2, #00DFA2)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '28px',
+                      flexShrink: 0,
+                      boxShadow: '0 4px 12px rgba(0, 255, 178, 0.3)'
+                    }}
+                  >
+                    🤖
+                  </Box>
+
+                  {/* Chat Content */}
+                  <Stack spacing={0} sx={{ flex: 1, pt: 0.5 }}>
+                    <Typography
+                      variant="body1"
+                      sx={{
+                        color: '#FFFFFF',
+                        fontFamily: 'Inter, sans-serif',
+                        fontSize: '14px',
+                        lineHeight: 1.5,
+                        fontWeight: 500,
+                        pr: 4
+                      }}
+                    >
+                      {aiMessage || 'Tuyệt vời! Hãy bắt đầu hành trình khỏe mạnh của bạn ngay hôm nay và cùng nhau tạo nên những thói quen tốt nhé!'}
+                    </Typography>
+                  </Stack>
+
+                  {/* Close Button */}
+                  <IconButton
+                    size="small"
+                    onClick={() => setShowAIChat(false)}
+                    sx={{
+                      position: 'absolute',
+                      top: 12,
+                      right: 12,
+                      color: 'rgba(255, 255, 255, 0.5)',
+                      width: 24,
+                      height: 24,
+                      '&:hover': {
+                        color: '#fff',
+                        background: 'rgba(255, 255, 255, 0.1)'
+                      }
+                    }}
+                  >
+                    <Typography sx={{ fontSize: '18px' }}>✕</Typography>
+                  </IconButton>
+                </Stack>
+              </Paper>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Search and Filters */}
         <Stack spacing={3} sx={{ mb: 4 }}>
           {/* Search Bar */}
@@ -1259,33 +2220,37 @@ export function Workout() {
             <Box sx={{ p: 3, bgcolor: '#000000' }}>
               {/* Overview Card */}
               <Card sx={{ 
-                bgcolor: '#000000', 
-                border: '1px solid rgba(255,255,255,0.1)', 
-                borderRadius: 3, 
+                bgcolor: '#1a1a1a', 
+                border: 'none',
+                borderRadius: 2, 
                 mb: 3,
-                p: 3
+                p: 2.5,
+                boxShadow: 'none'
               }}>
-                <Stack spacing={2}>
-                  <Stack direction="row" alignItems="center" spacing={2} flexWrap="wrap" sx={{ gap: 1 }}>
+                <Stack spacing={1.5}>
+                  <Stack direction="row" alignItems="center" spacing={1} flexWrap="wrap" sx={{ gap: 1 }}>
                     {(selectedWorkout as any).isChallenge && (
                       <Chip 
                         label="Thử thách" 
                         sx={{ 
-                          background: 'linear-gradient(135deg, rgba(242,201,76,0.85), rgba(224,166,75,0.85))',
-                          color: '#111',
+                          bgcolor: '#D4AF37',
+                          color: '#000',
                           fontWeight: 700,
-                          boxShadow: '0 2px 6px rgba(242, 201, 76, 0.25)',
-                          border: '1px solid rgba(224, 166, 75, 0.35)'
+                          fontSize: '12px',
+                          height: 26,
+                          borderRadius: '6px'
                         }} 
                       />
                     )}
                     <Chip 
                       label={(selectedWorkout as any).difficulty} 
                       sx={{ 
-                        bgcolor: (selectedWorkout as any).difficulty === 'Cơ bản' ? '#2ECC71' : 
-                                (selectedWorkout as any).difficulty === 'Trung bình' ? '#f39c12' : '#e74c3c',
+                        bgcolor: '#E67E22',
                         color: 'white',
-                        fontWeight: 600
+                        fontWeight: 600,
+                        fontSize: '12px',
+                        height: 26,
+                        borderRadius: '6px'
                       }} 
                     />
                     <Chip 
@@ -1293,24 +2258,23 @@ export function Workout() {
                       sx={{ 
                         bgcolor: '#2ECC71', 
                         color: 'white',
-                        fontWeight: 600
+                        fontWeight: 600,
+                        fontSize: '12px',
+                        height: 26,
+                        borderRadius: '6px'
                       }} 
                     />
                   </Stack>
                   
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <Typography variant="body2" sx={{ color: '#9ca3af' }}>Dụng cụ:</Typography>
-                    <Typography variant="body2" sx={{ color: 'white' }}>Không cần dụng cụ</Typography>
+                  <Stack direction="row" alignItems="flex-start" spacing={1}>
+                    <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>Dụng cụ:</Typography>
+                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', flex: 1 }}>Không cần dụng cụ</Typography>
                   </Stack>
                   
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <Typography variant="body2" sx={{ color: '#9ca3af' }}>Mục tiêu:</Typography>
-                    <Typography variant="body2" sx={{ color: 'white' }}>Giảm mỡ toàn thân</Typography>
+                  <Stack direction="row" alignItems="flex-start" spacing={1}>
+                    <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>Mục tiêu:</Typography>
+                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', flex: 1 }}>Giảm mỡ toàn thân</Typography>
                   </Stack>
-                  
-                  <Typography variant="body2" sx={{ color: '#d1d5db', lineHeight: 1.6 }}>
-                    {(selectedWorkout as any).description}
-                  </Typography>
                 </Stack>
               </Card>
 
@@ -1319,7 +2283,7 @@ export function Workout() {
                 Danh sách bài tập
               </Typography>
               
-              <Stack spacing={2} sx={{ bgcolor: '#000000' }}>
+              <Stack spacing={1.5} sx={{ bgcolor: '#000000' }}>
                 {((selectedWorkout as any)?.exercises || []).map((exercise: any, index: number) => (
                   <motion.div
                     key={String(exercise.id ?? `${exercise.name || 'exercise'}-${index}`)}
@@ -1328,23 +2292,21 @@ export function Workout() {
                     transition={{ duration: 0.3, delay: index * 0.1 }}
                   >
                     <Card sx={{ 
-                      bgcolor: '#000000', 
-                      border: '1px solid rgba(255,255,255,0.1)', 
-                      borderRadius: 3,
-                      p: 3,
+                      bgcolor: '#1a1a1a', 
+                      border: 'none',
+                      borderRadius: 2,
+                      p: 2,
                       cursor: 'pointer',
                       '&:hover': { 
-                        bgcolor: '#000000',
-                        transform: 'translateY(-2px)',
-                        boxShadow: '0 8px 25px rgba(46, 204, 113, 0.1)'
+                        bgcolor: '#222'
                       },
-                      transition: 'all 0.3s ease'
+                      transition: 'all 0.2s ease'
                     }}>
-                      <Stack direction="row" alignItems="center" spacing={3}>
+                      <Stack direction="row" alignItems="center" spacing={2}>
                         <Box
                           sx={{
-                            width: 50,
-                            height: 50,
+                            width: 44,
+                            height: 44,
                             borderRadius: '50%',
                             bgcolor: '#2ECC71',
                             display: 'flex',
@@ -1353,40 +2315,27 @@ export function Workout() {
                             flexShrink: 0
                           }}
                         >
-                          <Typography variant="h6" fontWeight={800} sx={{ color: 'white' }}>
+                          <Typography variant="h6" fontWeight={700} sx={{ color: 'white', fontSize: '16px' }}>
                             {index + 1}
                           </Typography>
                         </Box>
                         
                         <Box sx={{ flex: 1 }}>
-                          <Typography variant="h6" fontWeight={600} sx={{ color: 'white', mb: 0.5 }}>
+                          <Typography variant="h6" fontWeight={700} sx={{ color: 'white', mb: 0.3, fontSize: '15px' }}>
                             {exercise.name}
                           </Typography>
-                          <Typography variant="body2" sx={{ color: '#9ca3af', mb: 1 }}>
+                          <Typography variant="body2" sx={{ color: '#9ca3af', mb: 0.3, fontSize: '13px' }}>
                             {exercise.sets} sets × {exercise.reps} reps
                           </Typography>
-                          <Stack direction="row" alignItems="center" spacing={1}>
-                            <AccessTime sx={{ fontSize: 16, color: '#2ECC71' }} />
-                            <Typography variant="caption" sx={{ color: '#9ca3af' }}>
+                          <Stack direction="row" alignItems="center" spacing={0.5}>
+                            <AccessTime sx={{ fontSize: 13, color: '#2ECC71' }} />
+                            <Typography variant="caption" sx={{ color: '#9ca3af', fontSize: '12px' }}>
                               Nghỉ {exercise.rest}s
                             </Typography>
                           </Stack>
                         </Box>
                         
-                        <Box
-                          sx={{
-                            width: 60,
-                            height: 60,
-                            borderRadius: 2,
-                            bgcolor: '#000000',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            flexShrink: 0
-                          }}
-                        >
-                          <FitnessCenter sx={{ color: '#2ECC71', fontSize: 24 }} />
-                        </Box>
+                        <FitnessCenter sx={{ color: '#2ECC71', fontSize: 24 }} />
                       </Stack>
                     </Card>
                   </motion.div>
@@ -1405,22 +2354,21 @@ export function Workout() {
                 variant="contained"
                 fullWidth
                 size="large"
-                startIcon={<PlayArrow />}
+                startIcon={<PlayArrow sx={{ fontSize: 22 }} />}
                 onClick={handleStartWorkout}
                 sx={{
                   bgcolor: '#2ECC71',
                   color: 'white',
-                  borderRadius: 3,
+                  borderRadius: 2,
                   py: 2,
-                  fontSize: '1.1rem',
+                  fontSize: '15px',
                   fontWeight: 700,
                   textTransform: 'none',
+                  boxShadow: 'none',
                   '&:hover': {
                     bgcolor: '#27ae60',
-                    transform: 'translateY(-2px)',
-                    boxShadow: '0 8px 25px rgba(46, 204, 113, 0.3)'
-                  },
-                  transition: 'all 0.3s ease'
+                    boxShadow: 'none'
+                  }
                 }}
               >
                 Bắt đầu tập luyện
@@ -1443,7 +2391,7 @@ export function Workout() {
           } 
         }}
       >
-        {getCurrentExercise() ? (
+        {getCurrentExercise() && (selectedWorkout as any)?.exercises && Array.isArray((selectedWorkout as any).exercises) && (selectedWorkout as any).exercises.length > 0 && currentExercise < (selectedWorkout as any).exercises.length ? (
           <Box sx={{ minHeight: '100vh', bgcolor: '#000000', display: 'flex', flexDirection: 'column', position: 'relative' }}>
             {/* Header */}
             <Stack 
@@ -1469,7 +2417,7 @@ export function Workout() {
               </IconButton>
               
               <Typography variant="h6" fontWeight={700} sx={{ color: 'white', textAlign: 'center', flex: 1 }}>
-                {getCurrentExercise().name}
+                {getCurrentExercise()?.name || 'Bài tập'}
               </Typography>
               
               <IconButton 
@@ -1490,69 +2438,232 @@ export function Workout() {
               overflow: 'hidden',
               bgcolor: '#000000'
             }}>
-              {/* Video Placeholder */}
-              <Box
-                sx={{
-                  width: '100%',
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  bgcolor: '#000000',
-                  backgroundImage: 'linear-gradient(45deg, #0F1115 25%, transparent 25%), linear-gradient(-45deg, #0F1115 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #0F1115 75%), linear-gradient(-45deg, transparent 75%, #0F1115 75%)',
-                  backgroundSize: '20px 20px',
-                  backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px'
-                }}
-              >
-                <Stack alignItems="center" spacing={2}>
-                  <FitnessCenter sx={{ fontSize: 80, color: '#2ECC71', opacity: 0.3 }} />
-                  <Typography variant="h6" sx={{ color: '#9ca3af' }}>
-                    Video hướng dẫn động tác
-                  </Typography>
-                </Stack>
-              </Box>
-
-              {/* Video Controls Overlay */}
-              <Box sx={{ 
-                position: 'absolute', 
-                bottom: 16, 
-                left: 16, 
-                right: 16,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between'
-              }}>
-                <IconButton 
-                  sx={{ 
-                    bgcolor: 'rgba(0,0,0,0.7)', 
-                    color: 'white',
-                    '&:hover': { bgcolor: 'rgba(0,0,0,0.9)' }
+              {/* Video Player or Placeholder */}
+              {videoUrl && videoUrl.trim() ? (
+                (() => {
+                  // Normalize URL first before checking
+                  let normalizedUrl = videoUrl.trim()
+                  if (normalizedUrl.includes('youtube.com') || normalizedUrl.includes('youtu.be')) {
+                    // Ensure it's www.youtube.com, not m.youtube.com
+                    normalizedUrl = normalizedUrl.replace(/https?:\/\/(m\.)?youtube\.com/g, 'https://www.youtube.com')
+                  }
+                  
+                  // Check if it's YouTube (including Shorts)
+                  const isYouTube = normalizedUrl.includes('youtube.com') || normalizedUrl.includes('youtu.be') || normalizedUrl.includes('youtube.com/shorts')
+                  // Truyền videoStartTime vào convertToEmbedUrl để thêm thời gian bắt đầu vào YouTube URL
+                  const embedUrl = isYouTube ? convertToEmbedUrl(normalizedUrl, videoStartTime) : normalizedUrl
+                  
+                  console.log('🎥 Rendering video:', { original: videoUrl, normalized: normalizedUrl, isYouTube, embedUrl })
+                  
+                  return isYouTube ? (
+                    <Box
+                      sx={{
+                        width: '100%',
+                        height: '100%',
+                        position: 'relative',
+                        overflow: 'hidden',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        bgcolor: '#000000'
+                      }}
+                    >
+                      <iframe
+                        ref={youtubeIframeRef}
+                        src={embedUrl}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          border: 'none',
+                          pointerEvents: 'none',
+                          position: 'absolute',
+                          top: 0,
+                          left: 0,
+                          objectFit: 'contain' // Tự động fit theo aspect ratio của video
+                        }}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen={false}
+                        frameBorder="0"
+                        scrolling="no"
+                        title="Exercise Video"
+                        onLoad={() => {
+                          // YouTube iframe đã load xong, video sẵn sàng
+                          console.log('✅ YouTube iframe loaded, video ready')
+                          // Clear timeout nếu có vì video đã load xong
+                          if (videoReadyTimeoutRef.current) {
+                            clearTimeout(videoReadyTimeoutRef.current)
+                            videoReadyTimeoutRef.current = null
+                          }
+                          setIsVideoReady(true)
+                        }}
+                      />
+                    </Box>
+                  ) : (
+                    <video
+                      ref={videoRef}
+                      src={embedUrl}
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain', // Tự động fit theo aspect ratio
+                        backgroundColor: '#000000',
+                        display: 'block'
+                      }}
+                      controls={false}
+                      playsInline
+                      muted={true}
+                      loop={true} // Tự động lặp lại video
+                      onPlay={() => setIsVideoPlaying(true)}
+                      onPause={() => setIsVideoPlaying(false)}
+                      onLoadedData={(e) => {
+                        // Video đã load xong, seek đến start time và đánh dấu sẵn sàng
+                        const video = e.currentTarget
+                        if (videoStartTime > 0) {
+                          video.currentTime = videoStartTime
+                        }
+                        console.log('✅ Direct video loaded, video ready')
+                        setIsVideoReady(true)
+                      }}
+                      onCanPlay={(e) => {
+                        // Fallback: nếu onLoadedData không fire, dùng onCanPlay
+                        if (!isVideoReady) {
+                          const video = e.currentTarget
+                          if (videoStartTime > 0 && video.readyState >= 2) {
+                            video.currentTime = videoStartTime
+                          }
+                          console.log('✅ Direct video can play, video ready')
+                          setIsVideoReady(true)
+                        }
+                      }}
+                      onError={(e) => {
+                        console.error('❌ Video error:', e)
+                        const video = e.currentTarget
+                        console.error('Video error details:', {
+                          error: video.error,
+                          networkState: video.networkState,
+                          readyState: video.readyState,
+                          src: video.src
+                        })
+                        // Vẫn đánh dấu ready để timer có thể chạy (tránh bị kẹt)
+                        setIsVideoReady(true)
+                      }}
+                      onTimeUpdate={(e) => {
+                        const video = e.currentTarget
+                        // Prevent video from playing beyond current exercise segment
+                        if (videoEndTime > 0 && video.currentTime >= videoEndTime) {
+                          // Reset to start time for loop
+                          video.currentTime = videoStartTime
+                        }
+                      }}
+                      onEnded={(e) => {
+                        // Tự động lặp lại video khi kết thúc
+                        const video = e.currentTarget
+                        if (videoStartTime > 0) {
+                          video.currentTime = videoStartTime
+                        }
+                        video.play().catch(err => {
+                          console.error('Error replaying video:', err)
+                        })
+                      }}
+                    />
+                  )
+                })()
+              ) : (
+                <Box
+                  sx={{
+                    width: '100%',
+                    height: '100%',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    bgcolor: '#000000',
+                    backgroundImage: 'linear-gradient(45deg, #0F1115 25%, transparent 25%), linear-gradient(-45deg, #0F1115 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #0F1115 75%), linear-gradient(-45deg, transparent 75%, #0F1115 75%)',
+                    backgroundSize: '20px 20px',
+                    backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px'
                   }}
                 >
-                  <PlayArrow />
-                </IconButton>
-                
-                <Stack direction="row" spacing={1}>
+                  <Stack alignItems="center" spacing={2}>
+                    <FitnessCenter sx={{ fontSize: 80, color: '#2ECC71', opacity: 0.3 }} />
+                    <Typography variant="h6" sx={{ color: '#9ca3af' }}>
+                      Video hướng dẫn động tác
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: '#666', fontSize: '12px' }}>
+                      Chưa có video được gán
+                    </Typography>
+                  </Stack>
+                </Box>
+              )}
+
+              {/* Video Controls Overlay - Only for direct video URLs, not YouTube */}
+              {videoUrl && !videoUrl.includes('youtube.com') && !videoUrl.includes('youtu.be') && (
+                <Box sx={{ 
+                  position: 'absolute', 
+                  bottom: 16, 
+                  left: 16, 
+                  right: 16,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  pointerEvents: 'none'
+                }}>
                   <IconButton 
+                    onClick={() => {
+                      if (videoRef.current) {
+                        if (videoRef.current.paused) {
+                          videoRef.current.play()
+                          setIsPlaying(true)
+                        } else {
+                          videoRef.current.pause()
+                          setIsPlaying(false)
+                        }
+                      }
+                    }}
                     sx={{ 
                       bgcolor: 'rgba(0,0,0,0.7)', 
                       color: 'white',
+                      pointerEvents: 'auto',
                       '&:hover': { bgcolor: 'rgba(0,0,0,0.9)' }
                     }}
                   >
-                    <Typography variant="caption">🔊</Typography>
+                    {isVideoPlaying ? <Pause /> : <PlayArrow />}
                   </IconButton>
-                  <IconButton 
-                    sx={{ 
-                      bgcolor: 'rgba(0,0,0,0.7)', 
-                      color: 'white',
-                      '&:hover': { bgcolor: 'rgba(0,0,0,0.9)' }
-                    }}
-                  >
-                    <Typography variant="caption">🔲</Typography>
-                  </IconButton>
-                </Stack>
-              </Box>
+                  
+                  <Stack direction="row" spacing={1}>
+                    <IconButton 
+                      onClick={() => {
+                        if (videoRef.current) {
+                          videoRef.current.muted = !videoRef.current.muted
+                        }
+                      }}
+                      sx={{ 
+                        bgcolor: 'rgba(0,0,0,0.7)', 
+                        color: 'white',
+                        pointerEvents: 'auto',
+                        '&:hover': { bgcolor: 'rgba(0,0,0,0.9)' }
+                      }}
+                    >
+                      <VolumeUp />
+                    </IconButton>
+                    <IconButton 
+                      onClick={() => {
+                        if (videoRef.current) {
+                          if (videoRef.current.requestFullscreen) {
+                            videoRef.current.requestFullscreen()
+                          }
+                        }
+                      }}
+                      sx={{ 
+                        bgcolor: 'rgba(0,0,0,0.7)', 
+                        color: 'white',
+                        pointerEvents: 'auto',
+                        '&:hover': { bgcolor: 'rgba(0,0,0,0.9)' }
+                      }}
+                    >
+                      <Typography variant="caption">🔲</Typography>
+                    </IconButton>
+                  </Stack>
+                </Box>
+              )}
             </Box>
 
             {/* Exercise Info Card */}
@@ -1560,88 +2671,138 @@ export function Workout() {
               mx: 2, 
               mt: -3, 
               mb: 2,
-              bgcolor: '#000000', 
-              border: '1px solid rgba(255,255,255,0.1)', 
-              borderRadius: 3,
-              p: 3,
+              bgcolor: '#1a1a1a', 
+              border: 'none',
+              borderRadius: 2,
+              p: 2.5,
               position: 'relative',
               zIndex: 1
             }}>
               <Stack spacing={2}>
                 <Stack direction="row" alignItems="center" justifyContent="space-between">
-                  <Typography variant="h5" fontWeight={700} sx={{ color: 'white' }}>
-                    {getCurrentExercise().name}
+                  <Typography variant="h6" fontWeight={700} sx={{ color: 'white', fontSize: '16px' }}>
+                    {getCurrentExercise()?.name || 'Bài tập'}
                   </Typography>
-                  <Typography variant="body2" sx={{ color: '#9ca3af' }}>
-                    {getCurrentExercise().sets} sets × {getCurrentExercise().reps} reps
-                  </Typography>
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    {getCurrentExercise()?.startTime !== undefined && getCurrentExercise()?.startTime !== null ? (
+                      <Typography variant="body2" sx={{ color: '#00FFB2', fontSize: '13px', fontWeight: 600 }}>
+                        Bắt đầu: {formatTime(getCurrentExercise()!.startTime!)}
+                      </Typography>
+                    ) : null}
+                    {getCurrentExercise()?.sets && getCurrentExercise()?.reps ? (
+                      <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
+                        {getCurrentExercise().sets} sets × {getCurrentExercise().reps} reps
+                      </Typography>
+                    ) : (() => {
+                      const exercise = getCurrentExercise()
+                      // Luôn ưu tiên dùng calculatedDurationSeconds (tính từ startTime thực tế)
+                      if (exercise?.calculatedDurationSeconds !== undefined) {
+                        const seconds = exercise.calculatedDurationSeconds
+                        if (seconds < 60) {
+                          return (
+                            <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
+                              {seconds} giây
+                            </Typography>
+                          )
+                        } else {
+                          const minutes = Math.floor(seconds / 60)
+                          const remainingSeconds = seconds % 60
+                          if (remainingSeconds > 0) {
+                            return (
+                              <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
+                                {minutes} phút {remainingSeconds} giây
+                              </Typography>
+                            )
+                          } else {
+                            return (
+                              <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
+                                {minutes} phút
+                              </Typography>
+                            )
+                          }
+                        }
+                      }
+                      // Không hiển thị duration nếu không có startTime để tính toán
+                      return null
+                    })()}
+                  </Stack>
                 </Stack>
                 
                 {/* Timer Display */}
-                <Box sx={{ textAlign: 'center', py: 2 }}>
-                  <Typography variant="h2" fontWeight={800} sx={{ color: '#2ECC71', mb: 1 }}>
-                    {formatTime(sessionTime)}
+                <Box sx={{ textAlign: 'center', py: 1.5 }}>
+                  {showRestTimer ? (
+                    <Typography 
+                    variant="h1" 
+                    fontWeight={600} 
+                    sx={{ 
+                      color: '#FF6B35', 
+                      fontSize: '56px',
+                      letterSpacing: '2px',
+                      fontFamily: 'monospace'
+                    }}
+                  >
+                    {formatTime(restTime)}
                   </Typography>
-                  
-                  {/* Progress Bar */}
-                  <Box sx={{ width: '100%', bgcolor: '#000000', borderRadius: 2, height: 8, overflow: 'hidden' }}>
-                    <Box 
+                  ) : (
+                    <Typography 
+                      variant="h1" 
+                      fontWeight={600} 
                       sx={{ 
-                        height: '100%', 
-                        bgcolor: '#2ECC71',
-                        borderRadius: 2,
-                        width: `${(sessionTime / 60) * 100}%`, // Assuming 60 seconds per exercise
-                        transition: 'width 0.3s ease'
+                        color: '#2ECC71', 
+                        fontSize: '56px',
+                        letterSpacing: '2px',
+                        fontFamily: 'monospace'
                       }}
-                    />
-                  </Box>
+                    >
+                      {formatTime(Math.floor(exerciseStartTime))}
+                    </Typography>
+                  )}
                 </Box>
               </Stack>
             </Card>
 
             {/* Workout Controls */}
-            <Box sx={{ px: 2, mb: 2 }}>
-              <Stack direction="row" alignItems="center" justifyContent="center" spacing={3}>
+            <Box sx={{ px: 2, mb: 3 }}>
+              <Stack direction="row" alignItems="center" justifyContent="center" spacing={2}>
                 <IconButton 
                   onClick={handlePrevExercise} 
                   disabled={currentExercise === 0}
                   sx={{ 
-                    width: 60, 
-                    height: 60, 
-                    bgcolor: currentExercise === 0 ? '#000000' : '#2ECC71',
-                    color: 'white',
+                    width: 56, 
+                    height: 56, 
+                    bgcolor: 'transparent',
+                    color: currentExercise === 0 ? '#666' : 'white',
                     '&:hover': { 
-                      bgcolor: currentExercise === 0 ? '#000000' : '#27ae60',
-                      transform: 'scale(1.05)'
+                      bgcolor: 'rgba(255,255,255,0.1)',
                     },
-                    '&:disabled': { bgcolor: '#000000', color: '#666' }
+                    '&:disabled': { color: '#444' }
                   }}
                 >
-                  <SkipPrevious />
+                  <SkipPrevious sx={{ fontSize: 32 }} />
                 </IconButton>
                 
                 <IconButton 
                   onClick={handlePlayPause}
                   sx={{ 
-                    width: 80, 
-                    height: 80, 
+                    width: 72, 
+                    height: 72, 
                     bgcolor: '#2ECC71',
                     color: 'white',
                     '&:hover': { 
                       bgcolor: '#27ae60',
-                      transform: 'scale(1.1)'
+                      transform: 'scale(1.05)'
                     },
-                    boxShadow: '0 8px 25px rgba(46, 204, 113, 0.3)'
+                    boxShadow: '0 4px 16px rgba(46, 204, 113, 0.4)'
                   }}
                 >
-                  {isPlaying ? <Pause sx={{ fontSize: 32 }} /> : <PlayArrow sx={{ fontSize: 32 }} />}
+                  {isPlaying ? <Pause sx={{ fontSize: 36 }} /> : <PlayArrow sx={{ fontSize: 36 }} />}
                 </IconButton>
                 
                 <IconButton 
                   onClick={handleNextExercise}
                   sx={{ 
-                    width: 60, 
-                    height: 60, 
+                    width: 56, 
+                    height: 56, 
                     bgcolor: '#2ECC71',
                     color: 'white',
                     '&:hover': { 
@@ -1650,7 +2811,7 @@ export function Workout() {
                     }
                   }}
                 >
-                  <SkipNext />
+                  <SkipNext sx={{ fontSize: 32 }} />
                 </IconButton>
               </Stack>
             </Box>
@@ -1658,18 +2819,17 @@ export function Workout() {
             {/* Session Summary */}
             <Box sx={{ 
               px: 2, 
-              pb: 2,
-              bgcolor: '#000000',
-              borderTop: '1px solid rgba(255,255,255,0.1)'
+              pb: 3,
+              bgcolor: '#000000'
             }}>
               <Stack spacing={2}>
                 {/* Overall Progress */}
                 <Box>
                   <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
-                    <Typography variant="body2" sx={{ color: '#9ca3af' }}>
-                      Bài {currentExercise + 1}/{(selectedWorkout as any)?.exercises?.length || 0}
+                    <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
+                      Bài {Math.min(currentExercise + 1, (selectedWorkout as any)?.exercises?.length || 1)}/{(selectedWorkout as any)?.exercises?.length || 0}
                     </Typography>
-                    <Typography variant="body2" sx={{ color: '#2ECC71', fontWeight: 600 }}>
+                    <Typography variant="body2" sx={{ color: '#2ECC71', fontWeight: 700, fontSize: '13px' }}>
                       {Math.round(getProgress())}%
                     </Typography>
                   </Stack>
@@ -1678,37 +2838,36 @@ export function Workout() {
                     value={getProgress()} 
                     sx={{ 
                       height: 6, 
-                      borderRadius: 3,
-                      bgcolor: '#000000',
+                      borderRadius: 1,
+                      bgcolor: '#1a1a1a',
                       '& .MuiLinearProgress-bar': {
                         bgcolor: '#2ECC71',
-                        borderRadius: 3
+                        borderRadius: 1
                       }
                     }} 
                   />
                 </Box>
 
                 {/* Action Buttons */}
-                <Stack direction="row" spacing={2}>
+                <Stack direction="row" spacing={1.5}>
                   <Button
                     variant="contained"
                     fullWidth
-                    startIcon={<CheckCircle />}
+                    startIcon={<CheckCircle sx={{ fontSize: 18 }} />}
                     onClick={handleCompleteExercise}
                     sx={{
                       bgcolor: '#2ECC71',
                       color: 'white',
-                      borderRadius: 3,
+                      borderRadius: 2,
                       py: 1.5,
-                      fontSize: '1rem',
-                      fontWeight: 600,
+                      fontSize: '14px',
+                      fontWeight: 700,
                       textTransform: 'none',
+                      boxShadow: 'none',
                       '&:hover': {
                         bgcolor: '#27ae60',
-                        transform: 'translateY(-2px)',
-                        boxShadow: '0 8px 25px rgba(46, 204, 113, 0.3)'
-                      },
-                      transition: 'all 0.3s ease'
+                        boxShadow: 'none'
+                      }
                     }}
                   >
                     Hoàn thành
@@ -1719,17 +2878,19 @@ export function Workout() {
                     onClick={() => setShowSession(false)}
                     sx={{
                       borderColor: '#e74c3c',
+                      borderWidth: 1.5,
                       color: '#e74c3c',
-                      borderRadius: 3,
+                      borderRadius: 2,
                       py: 1.5,
-                      fontSize: '1rem',
-                      fontWeight: 600,
+                      px: 2.5,
+                      fontSize: '14px',
+                      fontWeight: 700,
                       textTransform: 'none',
-                      minWidth: 120,
+                      minWidth: 110,
                       '&:hover': {
-                        borderColor: '#c0392b',
-                        color: '#c0392b',
-                        bgcolor: 'rgba(231, 76, 60, 0.1)'
+                        borderColor: '#e74c3c',
+                        borderWidth: 1.5,
+                        bgcolor: 'rgba(231, 76, 60, 0.08)'
                       }
                     }}
                   >
@@ -1797,46 +2958,264 @@ export function Workout() {
         onClose={() => setShowSummary(false)}
         maxWidth="sm"
         fullWidth
-        PaperProps={{ sx: { borderRadius: 3 } }}
+        PaperProps={{ 
+          sx: { 
+            borderRadius: 3,
+            background: 'linear-gradient(135deg, #0A0A0A 0%, #1B1B1B 100%)',
+            color: '#F9F9F9'
+          } 
+        }}
       >
-        <DialogTitle>Hoàn thành bài tập</DialogTitle>
+        <DialogTitle sx={{ 
+          textAlign: 'center', 
+          pb: 1,
+          color: '#F9F9F9',
+          fontFamily: 'Poppins, Inter, sans-serif',
+          fontWeight: 700
+        }}>
+          Hoàn thành bài tập
+        </DialogTitle>
         
         <DialogContent>
+          <Stack spacing={3}>
+            {/* Congratulation Message with Animation */}
+            {congratulationMessage && (
+              <motion.div
+                initial={{ opacity: 0, scale: 0.8, y: -20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ 
+                  duration: 0.5,
+                  type: "spring",
+                  stiffness: 200,
+                  damping: 15
+                }}
+              >
+                <Box
+                  sx={{
+                    background: 'linear-gradient(135deg, rgba(0, 255, 178, 0.15) 0%, rgba(0, 223, 162, 0.15) 100%)',
+                    backdropFilter: 'blur(20px)',
+                    border: '2px solid rgba(0, 255, 178, 0.3)',
+                    borderRadius: '20px',
+                    p: 3,
+                    textAlign: 'center',
+                    position: 'relative',
+                    overflow: 'hidden',
+                    boxShadow: '0 8px 32px rgba(0, 255, 178, 0.2)',
+                    '&::before': {
+                      content: '""',
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      background: 'radial-gradient(circle at 50% 0%, rgba(0, 255, 178, 0.1) 0%, transparent 70%)',
+                      pointerEvents: 'none'
+                    }
+                  }}
+                >
+                  {/* Speaker button to replay speech */}
+                  <IconButton
+                    onClick={() => speakCongratulation(congratulationMessage)}
+                    sx={{
+                      position: 'absolute',
+                      top: 12,
+                      right: 12,
+                      background: 'rgba(0, 255, 178, 0.2)',
+                      color: '#00FFB2',
+                      width: 40,
+                      height: 40,
+                      '&:hover': {
+                        background: 'rgba(0, 255, 178, 0.3)',
+                        transform: 'scale(1.1)',
+                        boxShadow: '0 0 15px rgba(0, 255, 178, 0.5)'
+                      },
+                      '&:active': {
+                        transform: 'scale(0.95)'
+                      },
+                      transition: 'all 0.2s ease'
+                    }}
+                  >
+                    <VolumeUp sx={{ fontSize: 20 }} />
+                  </IconButton>
+
+                  <motion.div
+                    animate={{ 
+                      scale: [1, 1.1, 1],
+                    }}
+                    transition={{
+                      duration: 2,
+                      repeat: Infinity,
+                      ease: "easeInOut"
+                    }}
+                  >
+                    <Typography
+                      variant="h4"
+                      sx={{
+                        fontSize: '32px',
+                        mb: 1,
+                        filter: 'drop-shadow(0 0 8px rgba(0, 255, 178, 0.5))'
+                      }}
+                    >
+                      🎉
+                    </Typography>
+                  </motion.div>
+                  
+                  <Typography
+                    variant="h6"
+                    sx={{
+                      color: '#00FFB2',
+                      fontFamily: 'Poppins, Inter, sans-serif',
+                      fontWeight: 700,
+                      fontSize: '18px',
+                      textShadow: '0 0 10px rgba(0, 255, 178, 0.3)',
+                      lineHeight: 1.4,
+                      pr: 2 // Add padding to avoid overlapping with speaker button
+                    }}
+                  >
+                    {congratulationMessage}
+                  </Typography>
+                </Box>
+              </motion.div>
+            )}
+            {/* Summary Stats */}
+            <Paper 
+              variant="outlined" 
+              sx={{ 
+                p: 3, 
+                borderRadius: 3,
+                background: 'rgba(255, 255, 255, 0.05)',
+                backdropFilter: 'blur(10px)',
+                border: '1px solid rgba(0, 255, 178, 0.2)'
+              }}
+            >
+              <Typography 
+                variant="subtitle2" 
+                sx={{ 
+                  mb: 2, 
+                  color: '#00FFB2',
+                  fontWeight: 700,
+                  fontFamily: 'Poppins, Inter, sans-serif'
+                }}
+              >
+                📊 Tóm tắt
+              </Typography>
+              
           <Stack spacing={2}>
-            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
-              <Typography variant="subtitle2" sx={{ mb: 1 }}>Tóm tắt</Typography>
-                <Stack direction="row" justifyContent="space-between">
-                  <Typography variant="body2">Thời gian:</Typography>
-                  <Typography variant="body2" fontWeight={600}>{formatTime(sessionTime)}</Typography>
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <AccessTime sx={{ fontSize: 20, color: '#00FFB2' }} />
+                    <Typography variant="body2" sx={{ color: '#F9F9F9' }}>Thời gian:</Typography>
                 </Stack>
-                <Stack direction="row" justifyContent="space-between">
-                  <Typography variant="body2">Bài hoàn thành:</Typography>
-                  <Typography variant="body2" fontWeight={600}>{completedExercises.length}/{(selectedWorkout as any)?.exercises?.length || 0}</Typography>
+                  <Typography variant="body2" fontWeight={700} sx={{ color: '#00FFB2', fontSize: '16px' }}>
+                    {formatTime(sessionTime)}
+                  </Typography>
                 </Stack>
-                <Stack direction="row" justifyContent="space-between">
-                  <Typography variant="body2">Calo ước tính:</Typography>
-                  <Typography variant="body2" fontWeight={600}>{(selectedWorkout as any)?.calories}</Typography>
+                
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <CheckCircle sx={{ fontSize: 20, color: '#00FFB2' }} />
+                    <Typography variant="body2" sx={{ color: '#F9F9F9' }}>Bài hoàn thành:</Typography>
+                  </Stack>
+                  <Typography variant="body2" fontWeight={700} sx={{ color: '#00FFB2', fontSize: '16px' }}>
+                    {completedExercises.length}/{(selectedWorkout as any)?.exercises?.length || 0}
+                  </Typography>
+                </Stack>
+                
+                <Stack direction="row" justifyContent="space-between" alignItems="center">
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <LocalFireDepartment sx={{ fontSize: 20, color: '#FF6B3E' }} />
+                    <Typography variant="body2" sx={{ color: '#F9F9F9' }}>Calo đốt cháy:</Typography>
+                  </Stack>
+                  <Typography variant="body2" fontWeight={700} sx={{ color: '#FF6B3E', fontSize: '16px' }}>
+                    {(selectedWorkout as any)?.calories} cal
+                  </Typography>
+                </Stack>
                 </Stack>
             </Paper>
             
+            {/* Notes Input */}
             <TextField
               label="Ghi chú"
+              placeholder="Thêm ghi chú về buổi tập của bạn..."
               multiline
               rows={3}
               value={sessionNotes}
               onChange={(e) => setSessionNotes(e.target.value)}
               fullWidth
+              sx={{
+                '& .MuiOutlinedInput-root': {
+                  background: 'rgba(255, 255, 255, 0.05)',
+                  borderRadius: 2,
+                  '& fieldset': {
+                    borderColor: 'rgba(0, 255, 178, 0.2)'
+                  },
+                  '&:hover fieldset': {
+                    borderColor: 'rgba(0, 255, 178, 0.4)'
+                  },
+                  '&.Mui-focused fieldset': {
+                    borderColor: '#00FFB2'
+                  }
+                },
+                '& .MuiInputBase-input': {
+                  color: '#F9F9F9',
+                  fontFamily: 'Inter, sans-serif'
+                },
+                '& .MuiInputLabel-root': {
+                  color: '#7EA8A0'
+                },
+                '& .MuiInputLabel-root.Mui-focused': {
+                  color: '#00FFB2'
+                }
+              }}
             />
           </Stack>
         </DialogContent>
         
-        <DialogActions>
-          <Button onClick={() => setShowSummary(false)}>Đóng</Button>
-          <Button variant="outlined" startIcon={<Share />}>Chia sẻ</Button>
+        <DialogActions sx={{ p: 3, gap: 1.5 }}>
+          <Button 
+            onClick={() => setShowSummary(false)}
+            sx={{
+              color: '#7EA8A0',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 600,
+              '&:hover': {
+                background: 'rgba(255, 255, 255, 0.05)'
+              }
+            }}
+          >
+            Đóng
+          </Button>
+          <Button 
+            variant="outlined" 
+            startIcon={<Share />}
+            sx={{
+              borderColor: 'rgba(0, 255, 178, 0.3)',
+              color: '#00FFB2',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 600,
+              '&:hover': {
+                borderColor: '#00FFB2',
+                background: 'rgba(0, 255, 178, 0.1)'
+              }
+            }}
+          >
+            Chia sẻ
+          </Button>
           <Button
             variant="contained"
-            color="success"
             startIcon={<CheckCircle />}
+            sx={{
+              background: 'linear-gradient(135deg, #00FFB2, #00DFA2)',
+              color: 'white',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 700,
+              px: 3,
+              boxShadow: '0 4px 20px rgba(0, 255, 178, 0.3)',
+              '&:hover': {
+                background: 'linear-gradient(135deg, #00E66B, #00C88A)',
+                boxShadow: '0 6px 25px rgba(0, 255, 178, 0.4)'
+              }
+            }}
             onClick={async () => {
               try {
                 if (!selectedWorkout) return
@@ -2026,7 +3405,305 @@ export function Workout() {
               }
             }}
           >
-            Lưu vào lịch sử
+            Lưu
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* History Dialog */}
+      <Dialog 
+        open={showHistory} 
+        onClose={() => setShowHistory(false)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{ 
+          sx: { 
+            borderRadius: '28px',
+            background: 'rgba(10, 14, 19, 0.95)',
+            backdropFilter: 'blur(30px)',
+            border: '1px solid rgba(0, 255, 178, 0.2)',
+            color: '#F0F5F5',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)'
+          } 
+        }}
+      >
+        <DialogTitle sx={{ 
+          fontFamily: 'Poppins, Inter, sans-serif',
+          fontWeight: 700,
+          color: '#F0F5F5',
+          background: 'linear-gradient(135deg, #F0F5F5, #00FFB2)',
+          backgroundClip: 'text',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent'
+        }}>
+          📜 Lịch sử tập luyện
+        </DialogTitle>
+        
+        <DialogContent>
+          {userWorkoutItems.length === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <History sx={{ fontSize: 64, color: '#7DAAA0', mb: 2, opacity: 0.5 }} />
+              <Typography sx={{ color: '#7DAAA0' }}>Chưa có lịch sử tập luyện</Typography>
+              <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'block', mt: 1 }}>
+                Hoàn thành các bài tập để xem lịch sử tại đây
+              </Typography>
+            </Box>
+          ) : (
+            <Stack spacing={2} sx={{ mt: 1 }}>
+              {userWorkoutItems
+                .sort((a: any, b: any) => {
+                  const dateA = a.date?.toDate ? a.date.toDate() : (a.date ? new Date(a.date) : new Date(0))
+                  const dateB = b.date?.toDate ? b.date.toDate() : (b.date ? new Date(b.date) : new Date(0))
+                  return dateB.getTime() - dateA.getTime()
+                })
+                .map((session: any, index: number) => {
+                  const date = session.date?.toDate ? session.date.toDate() : (session.date ? new Date(session.date) : new Date())
+                  const durationMinutes = session.durationSec ? Math.floor(session.durationSec / 60) : 0
+                  const calories = session.calories || 0
+                  
+                  return (
+                    <Paper
+                      key={session.id || index}
+                      sx={{
+                        p: 2,
+                        background: 'rgba(42, 42, 42, 0.4)',
+                        backdropFilter: 'blur(30px)',
+                        border: '1px solid rgba(0, 255, 178, 0.2)',
+                        borderRadius: '16px',
+                        cursor: 'pointer',
+                        transition: 'all 0.3s ease',
+                        '&:hover': {
+                          border: '1px solid rgba(0, 255, 178, 0.4)',
+                          transform: 'translateY(-2px)',
+                          boxShadow: '0 8px 25px rgba(0, 255, 178, 0.2)'
+                        }
+                      }}
+                      onClick={() => {
+                        // Find the workout in workouts list and show detail
+                        const workout = workouts.find((w: any) => w.id === session.workoutId || w.title === session.title)
+                        if (workout) {
+                          setSelectedWorkout(workout)
+                          setShowDetail(true)
+                          setShowHistory(false)
+                        }
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" alignItems="center">
+                        <Box sx={{ flex: 1 }}>
+                          <Typography sx={{ color: '#F0F5F5', fontWeight: 600, mb: 0.5 }}>
+                            {session.title || 'Bài tập'}
+                          </Typography>
+                          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
+                            {durationMinutes > 0 && (
+                              <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'flex', alignItems: 'center' }}>
+                                <Timer sx={{ fontSize: 14, mr: 0.5 }} />
+                                {durationMinutes} phút
+                              </Typography>
+                            )}
+                            {calories > 0 && (
+                              <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'flex', alignItems: 'center' }}>
+                                <LocalFireDepartment sx={{ fontSize: 14, mr: 0.5 }} />
+                                {calories} cal
+                              </Typography>
+                            )}
+                            <Typography variant="caption" sx={{ color: '#7DAAA0' }}>
+                              {date.toLocaleDateString('vi-VN', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </Typography>
+                          </Stack>
+                        </Box>
+                        <CheckCircle sx={{ color: '#00FFB2', fontSize: 24 }} />
+                      </Stack>
+                    </Paper>
+                  )
+                })}
+            </Stack>
+          )}
+        </DialogContent>
+        
+        <DialogActions sx={{ p: 3 }}>
+          <Button 
+            onClick={() => setShowHistory(false)}
+            sx={{ 
+              color: '#7DAAA0',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 600,
+              textTransform: 'none',
+              borderRadius: '20px',
+              px: 3,
+              py: 1.5,
+              '&:hover': {
+                background: 'rgba(125, 170, 160, 0.1)',
+                color: '#F0F5F5'
+              }
+            }}
+          >
+            Đóng
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Favorites Dialog */}
+      <Dialog 
+        open={showFavorites} 
+        onClose={() => setShowFavorites(false)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{ 
+          sx: { 
+            borderRadius: '28px',
+            background: 'rgba(10, 14, 19, 0.95)',
+            backdropFilter: 'blur(30px)',
+            border: '1px solid rgba(0, 255, 178, 0.2)',
+            color: '#F0F5F5',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.5)'
+          } 
+        }}
+      >
+        <DialogTitle sx={{ 
+          fontFamily: 'Poppins, Inter, sans-serif',
+          fontWeight: 700,
+          color: '#F0F5F5',
+          background: 'linear-gradient(135deg, #F0F5F5, #00FFB2)',
+          backgroundClip: 'text',
+          WebkitBackgroundClip: 'text',
+          WebkitTextFillColor: 'transparent'
+        }}>
+          ❤️ Bài tập yêu thích
+        </DialogTitle>
+        
+        <DialogContent>
+          {favoriteWorkoutIds.size === 0 ? (
+            <Box sx={{ p: 4, textAlign: 'center' }}>
+              <FavoriteBorder sx={{ fontSize: 64, color: '#7DAAA0', mb: 2, opacity: 0.5 }} />
+              <Typography sx={{ color: '#7DAAA0' }}>Chưa có bài tập yêu thích nào</Typography>
+              <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'block', mt: 1 }}>
+                Nhấn vào icon ❤️ trên các bài tập để thêm vào yêu thích
+              </Typography>
+            </Box>
+          ) : (
+            <Stack spacing={2} sx={{ mt: 1 }}>
+              {workouts
+                .filter((workout: any) => {
+                  const workoutId = workout?.id
+                  return workoutId !== undefined && workoutId !== null 
+                    && favoriteWorkoutIds.has(String(workoutId))
+                })
+                .map((workout: any, index: number) => {
+                  const thumbnail = workout.thumbnail || workout.imageUrl || ''
+                  const duration = workout.duration || 'N/A'
+                  const difficulty = workout.difficulty || 'N/A'
+                  
+                  return (
+                    <Paper
+                      key={workout.id || index}
+                      onClick={() => {
+                        setShowFavorites(false)
+                        setSelectedWorkout(workout)
+                        setShowDetail(true)
+                      }}
+                      sx={{
+                        p: 2,
+                        background: 'rgba(42, 42, 42, 0.4)',
+                        backdropFilter: 'blur(30px)',
+                        border: '1px solid rgba(255, 107, 107, 0.2)',
+                        borderRadius: '16px',
+                        cursor: 'pointer',
+                        transition: 'all 0.3s ease',
+                        '&:hover': {
+                          border: '1px solid rgba(255, 107, 107, 0.4)',
+                          transform: 'translateY(-2px)',
+                          boxShadow: '0 8px 25px rgba(255, 107, 107, 0.2)'
+                        }
+                      }}
+                    >
+                      <Stack direction="row" spacing={2} alignItems="center">
+                        {thumbnail && (
+                          <Box
+                            component="img"
+                            src={thumbnail}
+                            alt={workout.title}
+                            sx={{
+                              width: 80,
+                              height: 80,
+                              borderRadius: '12px',
+                              objectFit: 'cover'
+                            }}
+                          />
+                        )}
+                        <Box sx={{ flex: 1 }}>
+                          <Typography sx={{ color: '#F0F5F5', fontWeight: 600, mb: 0.5 }}>
+                            {workout.title || 'Bài tập'}
+                          </Typography>
+                          <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
+                            {duration !== 'N/A' && (
+                              <Typography variant="caption" sx={{ color: '#7DAAA0', display: 'flex', alignItems: 'center' }}>
+                                <Timer sx={{ fontSize: 14, mr: 0.5 }} />
+                                {duration}
+                              </Typography>
+                            )}
+                            {difficulty !== 'N/A' && (
+                              <Chip 
+                                label={difficulty} 
+                                size="small" 
+                                sx={{ 
+                                  height: 20,
+                                  fontSize: '0.7rem',
+                                  background: 'rgba(0, 255, 178, 0.2)',
+                                  color: '#00FFB2',
+                                  border: '1px solid rgba(0, 255, 178, 0.3)'
+                                }} 
+                              />
+                            )}
+                            <IconButton
+                              size="small"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                handleToggleFavorite(workout.id)
+                              }}
+                              sx={{
+                                color: '#FF6B6B',
+                                padding: 0.5,
+                                '&:hover': {
+                                  background: 'rgba(255, 107, 107, 0.1)'
+                                }
+                              }}
+                            >
+                              <Favorite fontSize="small" />
+                            </IconButton>
+                          </Stack>
+                        </Box>
+                      </Stack>
+                    </Paper>
+                  )
+                })}
+            </Stack>
+          )}
+        </DialogContent>
+        
+        <DialogActions sx={{ p: 3 }}>
+          <Button 
+            onClick={() => setShowFavorites(false)}
+            sx={{ 
+              color: '#7DAAA0',
+              fontFamily: 'Inter, sans-serif',
+              fontWeight: 600,
+              textTransform: 'none',
+              borderRadius: '20px',
+              px: 3,
+              py: 1.5,
+              '&:hover': {
+                background: 'rgba(125, 170, 160, 0.1)',
+                color: '#F0F5F5'
+              }
+            }}
+          >
+            Đóng
           </Button>
         </DialogActions>
       </Dialog>
