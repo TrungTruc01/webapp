@@ -16,7 +16,7 @@ import { useUserData } from '../../services/userData'
 export function SecurityDemo() {
   const { uid, username, data } = useUserData()
   const biometric = useBiometric(uid)
-  const twoFactor = useTwoFactor(uid, username)
+  const twoFactor = useTwoFactor(uid ?? null, username ?? null)
 
   const [phoneNumber, setPhoneNumber] = useState('')
   const [email, setEmail] = useState('')

@@ -40,7 +40,7 @@ export function Settings() {
   const { data, save, uid, username } = useUserData()
 
   // Hooks cho xác thực
-  const twoFactor = useTwoFactor(uid, username)
+  const twoFactor = useTwoFactor(uid ?? null, username ?? null)
   const devices = useDevices(uid)
   const reminders = useReminders(uid)
 
