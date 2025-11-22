@@ -11,12 +11,14 @@ import {
   Menu,
   MenuItem
 } from '@mui/material'
-import { Remove, Add, KeyboardArrowDown, DirectionsRun, PlaceOutlined, QueueMusic, Close, Layers, MyLocation, ArrowBack, MoreVert } from '@mui/icons-material'
+import { Remove, Add, KeyboardArrowDown, DirectionsRun, PlaceOutlined, QueueMusic, Close, Layers, MyLocation, ArrowBack, History } from '@mui/icons-material'
 // icons removed in simplified UI
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, type ChangeEvent } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { MapView } from './MapView'
 import { RunDashboard } from './RunDashboard'
 import { runningService } from '../../services/runningService'
+import firebaseService from '../../services/firebaseService'
 import { LatLngTuple } from 'leaflet'
 // No inline map preview here; MapView handles the map
 import { flushSync } from 'react-dom'
@@ -30,6 +32,7 @@ import { playCelebrationSound, getRandomCongratulation, speakCongratulation, loa
 
 export function RunActivity() {
   const { username } = useUserData() // Lấy username để lưu XP đúng document
+  const navigate = useNavigate()
   
   // State management
   const [isRunning, setIsRunning] = useState(false)
@@ -44,6 +47,8 @@ export function RunActivity() {
   const [activityAnchorEl, setActivityAnchorEl] = useState<null | HTMLElement>(null)
   const [musicAnchorEl, setMusicAnchorEl] = useState<null | HTMLElement>(null)
   const [selectedMusic, setSelectedMusic] = useState<string>('Chọn nhạc')
+  const localMusicInputRef = useRef<HTMLInputElement>(null)
+
   const [mapExpanded, setMapExpanded] = useState(false)
   const [canCloseMap, setCanCloseMap] = useState(false)
   const [centerKey, setCenterKey] = useState(0)
@@ -68,6 +73,30 @@ export function RunActivity() {
   const lastAltitudeRef = useRef<number | null>(null)
   const lastSyncRef = useRef<number>(0)
   const accumulatedSecRef = useRef<number>(0)
+
+  const handleOpenMusicApp = (app: 'spotify' | 'ytmusic' | 'apple' | 'zing') => {
+    const mapping: Record<typeof app, { label: string; url: string }> = {
+      spotify: { label: 'Spotify', url: 'https://open.spotify.com/' },
+      ytmusic: { label: 'YouTube Music', url: 'https://music.youtube.com/' },
+      apple: { label: 'Apple Music', url: 'https://music.apple.com/' },
+      zing: { label: 'Zing MP3', url: 'https://zingmp3.vn/' }
+    }
+    const entry = mapping[app]
+    setSelectedMusic(entry.label)
+    window.open(entry.url, '_blank', 'noopener,noreferrer')
+    setMusicAnchorEl(null)
+  }
+
+  const handleLocalMusicSelect = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (file) {
+      setSelectedMusic(file.name)
+    }
+    setMusicAnchorEl(null)
+    if (event.target) {
+      event.target.value = ''
+    }
+  }
 
   // Handle start/stop/pause
   const handleStart = async () => {
@@ -254,6 +283,16 @@ export function RunActivity() {
           await updateAllUserPlansProgress(currentUser.uid)
         } catch (planError) {
           console.error('Error updating plan progress:', planError)
+        }
+
+        try {
+          await firebaseService.applyChallengeActivityProgress({
+            userId: currentUser.uid,
+            activity: 'running',
+            amount: distanceKm
+          })
+        } catch (challengeErr) {
+          console.error('Error syncing running challenge progress:', challengeErr)
         }
       }
       setIsRunning(false)
@@ -450,17 +489,25 @@ export function RunActivity() {
         
         <Stack direction="row" alignItems="center" spacing={1}>
           <DirectionsRun sx={{ color: '#fff', fontSize: 22 }} />
-          <Typography sx={{ 
-            color: '#fff', 
-            fontSize: 17, 
-            fontWeight: 600,
-            letterSpacing: 0.2
-          }}>
+          <Typography 
+          variant="h5" 
+          fontWeight={700} 
+          sx={{ 
+            flex: 1,
+            color: '#F9F9F9',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            background: 'linear-gradient(135deg, #F9F9F9, #00FFB2)',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent'
+          }}
+        >
             Chạy bộ
           </Typography>
         </Stack>
 
         <IconButton 
+          onClick={() => navigate('/runhistory')}
           sx={{ 
             color: '#00ff88',
             width: 40,
@@ -468,7 +515,7 @@ export function RunActivity() {
             '&:hover': { background: 'rgba(0, 255, 136, 0.1)' }
           }}
         >
-          <MoreVert />
+          <History />
         </IconButton>
       </Box>
       )}
@@ -619,21 +666,24 @@ export function RunActivity() {
             borderRadius: '20px',
             mb: 1,
             background: 'transparent',
-            border: 'none'
+            border: 'none',
+            textAlign: 'center'
           }}
         >
-          <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <Stack direction="row" alignItems="center" spacing={1.2}>
-              <DirectionsRun sx={{ color: '#F0F0F0' }} />
-              <Typography sx={{ color: '#F0F0F0', fontWeight: 900, fontSize: 20 }}>{activityType === 'run' ? 'Chạy bộ' : 'Đi bộ'}</Typography>
-            </Stack>
-            <Button
-              size="small"
+          <Stack spacing={1.5} alignItems="center">
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.6}
               onClick={(e) => setActivityAnchorEl(e.currentTarget)}
-              sx={{ textTransform: 'none', borderRadius: '10px', color: '#F0F0F0' }}
+              sx={{ cursor: 'pointer', px: 1.5, py: 0.5, borderRadius: '999px', '&:hover': { background: 'rgba(255,255,255,0.05)' } }}
             >
-              <KeyboardArrowDown />
-            </Button>
+              <DirectionsRun sx={{ color: '#F0F0F0' }} />
+              <Typography sx={{ color: '#F0F0F0', fontWeight: 900, fontSize: 20 }}>
+                {activityType === 'run' ? 'Chạy bộ' : 'Đi bộ'}
+              </Typography>
+              <KeyboardArrowDown sx={{ color: '#F0F0F0' }} />
+            </Stack>
           </Stack>
         </Paper>
         )}
@@ -643,7 +693,7 @@ export function RunActivity() {
           <MenuItem selected={activityType==='walk'} onClick={() => { setActivityType('walk'); setActivityAnchorEl(null) }}>Đi bộ</MenuItem>
         </Menu>
 
-        {/* Music row separate */}
+        {/* Music row */}
         {!isRunning && (
         <Paper
           elevation={0}
@@ -652,24 +702,43 @@ export function RunActivity() {
             borderRadius: '20px',
             mb: 1,
             background: 'transparent',
-            border: 'none'
+            border: 'none',
+            textAlign: 'center'
           }}
         >
-          <Stack direction="row" alignItems="center" justifyContent="space-between">
-            <Stack direction="row" alignItems="center" spacing={1.2}>
+          <Stack spacing={1.5} alignItems="center">
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={0.6}
+              onClick={(e)=>setMusicAnchorEl(e.currentTarget)}
+              sx={{ cursor: 'pointer', px: 1.5, py: 0.5, borderRadius: '999px', '&:hover': { background: 'rgba(255,255,255,0.05)' } }}
+            >
               <QueueMusic sx={{ color: '#F0F0F0' }} />
-              <Typography sx={{ color: 'rgba(240,240,240,0.95)', fontWeight: 900, fontSize: 16 }}>{selectedMusic}</Typography>
+              <Typography sx={{ color: 'rgba(240,240,240,0.95)', fontWeight: 900, fontSize: 16 }}>
+                {selectedMusic}
+              </Typography>
+              <KeyboardArrowDown sx={{ color: '#F0F0F0' }} />
             </Stack>
-            <Button size="small" onClick={(e)=>setMusicAnchorEl(e.currentTarget)} sx={{ textTransform: 'none', borderRadius: '10px', color: '#F0F0F0' }}><KeyboardArrowDown /></Button>
           </Stack>
         </Paper>
         )}
 
         <Menu anchorEl={musicAnchorEl} open={Boolean(musicAnchorEl)} onClose={()=>setMusicAnchorEl(null)}>
           <MenuItem onClick={()=>{ setSelectedMusic('Không dùng nhạc'); setMusicAnchorEl(null) }}>Không dùng nhạc</MenuItem>
-          <MenuItem onClick={()=>{ setSelectedMusic('EDM Workout'); setMusicAnchorEl(null) }}>EDM Workout</MenuItem>
-          <MenuItem onClick={()=>{ setSelectedMusic('Lofi Chill'); setMusicAnchorEl(null) }}>Lofi Chill</MenuItem>
+          <MenuItem onClick={()=>handleOpenMusicApp('spotify')}>Mở Spotify</MenuItem>
+          <MenuItem onClick={()=>handleOpenMusicApp('ytmusic')}>YouTube Music</MenuItem>
+          <MenuItem onClick={()=>handleOpenMusicApp('apple')}>Apple Music</MenuItem>
+          <MenuItem onClick={()=>handleOpenMusicApp('zing')}>Zing MP3</MenuItem>
+          <MenuItem onClick={() => { localMusicInputRef.current?.click() }}>Chọn nhạc trong máy…</MenuItem>
         </Menu>
+        <input
+          type="file"
+          accept="audio/*"
+          ref={localMusicInputRef}
+          hidden
+          onChange={handleLocalMusicSelect}
+        />
 
         {/* Removed center control; bottom bar is main action */}
 

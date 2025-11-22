@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { 
   Box, 
   IconButton, 
@@ -15,14 +15,17 @@ import {
   Search as SearchIcon, 
   Close as CloseIcon, 
   Delete as DeleteIcon,
-  Favorite as FavoriteIcon,
-  FavoriteBorder as FavoriteBorderIcon,
   Add as AddIcon,
   EmojiEvents as TrophyIcon
 } from '@mui/icons-material'
 import { motion, AnimatePresence } from 'framer-motion'
+import { useChallenges, useMeditations } from '../../hooks/useFirebase'
+import { useExercises } from '../../hooks/useFirebase'
+import { collection, getDocs } from 'firebase/firestore'
+import { getFirebase } from '../../lib/firebase'
+import { useNavigate } from 'react-router-dom'
 
-// Mock data cho tìm kiếm
+// Popular searches suggestions
 const POPULAR_SEARCHES = [
   'Workout giảm mỡ bụng',
   'Smoothie tăng cơ', 
@@ -31,90 +34,90 @@ const POPULAR_SEARCHES = [
   'Chạy bộ 30 phút'
 ]
 
-const RECENT_SEARCHES = [
-  'Cardio HIIT',
-  'Protein shake',
-  'Thử thách 5Km',
-  'Yoga thư giãn'
-]
-
-const MOCK_WORKOUTS = [
-  {
-    id: 'w1',
-    title: 'Cardio HIIT 20 phút',
-    level: 'Trung bình',
-    duration: '20 phút',
-    calories: '250 cal',
-    thumbnail: '🏃‍♂️',
-    saved: false
-  },
-  {
-    id: 'w2', 
-    title: 'Yoga giãn cơ buổi sáng',
-    level: 'Dễ',
-    duration: '15 phút',
-    calories: '80 cal',
-    thumbnail: '🧘‍♀️',
-    saved: true
-  },
-  {
-    id: 'w3',
-    title: 'HIIT đốt mỡ toàn thân',
-    level: 'Khó',
-    duration: '25 phút', 
-    calories: '350 cal',
-    thumbnail: '💪',
-    saved: false
-  }
-]
-
-const MOCK_FOODS = [
-  {
-    id: 'f1',
-    title: 'Smoothie protein chuối',
-    calories: '320 cal',
-    protein: '25g',
-    carbs: '35g',
-    fat: '8g',
-    thumbnail: '🥤'
-  },
-  {
-    id: 'f2',
-    title: 'Salad gà nướng',
-    calories: '280 cal',
-    protein: '30g', 
-    carbs: '15g',
-    fat: '12g',
-    thumbnail: '🥗'
-  }
-]
-
-const MOCK_CHALLENGES = [
-  {
-    id: 'c1',
-    title: 'Thử thách 5Km tháng 10',
-    progress: 75,
-    daysLeft: 5,
-    thumbnail: '🏅'
-  },
-  {
-    id: 'c2',
-    title: 'Thử thách 30 ngày yoga',
-    progress: 60,
-    daysLeft: 12,
-    thumbnail: '🧘‍♀️'
-  }
-]
-
 interface SearchOverlayProps {
   isOpen: boolean
   onClose: () => void
 }
 
 export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
+  const navigate = useNavigate()
   const [query, setQuery] = useState('')
-  const [recentSearches, setRecentSearches] = useState(RECENT_SEARCHES)
+  const [recentSearches, setRecentSearches] = useState<string[]>([])
+  const [workouts, setWorkouts] = useState<any[]>([])
+  const [foods, setFoods] = useState<any[]>([])
+  const [loading, setLoading] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  
+  // Load recent searches from localStorage
+  useEffect(() => {
+    const saved = localStorage.getItem('recentSearches')
+    if (saved) {
+      try {
+        setRecentSearches(JSON.parse(saved))
+      } catch (e) {
+        console.warn('Failed to load recent searches:', e)
+      }
+    }
+  }, [])
+  
+  // Save recent searches to localStorage
+  const saveRecentSearches = (searches: string[]) => {
+    try {
+      localStorage.setItem('recentSearches', JSON.stringify(searches))
+    } catch (e) {
+      console.warn('Failed to save recent searches:', e)
+    }
+  }
+  
+  // Load data from Firestore
+  const { challenges, loading: challengesLoading } = useChallenges()
+  const { items: exercises, loading: exercisesLoading } = useExercises()
+  const { items: meditations, loading: meditationsLoading } = useMeditations()
+  
+  // Load workouts and foods from Firestore
+  useEffect(() => {
+    const loadData = async () => {
+      try {
+        setLoading(true)
+        const { db } = getFirebase()
+        
+        // Load workouts
+        const workoutsSnap = await getDocs(collection(db, 'workouts'))
+        const workoutsData = workoutsSnap.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }))
+        setWorkouts(workoutsData)
+        
+        // Load foods from nutrition_entries (sample foods)
+        const foodsSnap = await getDocs(collection(db, 'nutrition_entries'))
+        const foodsData = foodsSnap.docs
+          .map(doc => {
+            const data = doc.data()
+            return {
+              id: doc.id,
+              title: data.name || data.foodName || 'Món ăn',
+              calories: data.calories || 0,
+              protein: data.protein || 0,
+              carbs: data.carbs || data.carbohydrates || 0,
+              fat: data.fat || 0,
+              thumbnail: '🥗'
+            }
+          })
+          .filter((food: any) => food.title !== 'Món ăn' || food.calories > 0)
+          .slice(0, 100) // Limit to 100 most recent
+        setFoods(foodsData)
+      } catch (error) {
+        console.error('Error loading search data:', error)
+      } finally {
+        setLoading(false)
+      }
+    }
+    
+    if (isOpen) {
+      loadData()
+    }
+  }, [isOpen])
 
   // Focus input khi mở overlay
   useEffect(() => {
@@ -129,33 +132,75 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
       setQuery(searchTerm)
       // Thêm vào lịch sử tìm kiếm
       if (!recentSearches.includes(searchTerm)) {
-        setRecentSearches(prev => [searchTerm, ...prev.slice(0, 3)])
+        const updated = [searchTerm, ...recentSearches.slice(0, 9)] // Keep last 10
+        setRecentSearches(updated)
+        saveRecentSearches(updated)
       }
     }
   }
 
   // Xóa từ khóa tìm kiếm
   const removeRecentSearch = (searchTerm: string) => {
-    setRecentSearches(prev => prev.filter(item => item !== searchTerm))
+    const updated = recentSearches.filter(item => item !== searchTerm)
+    setRecentSearches(updated)
+    saveRecentSearches(updated)
   }
 
   // Xóa tất cả lịch sử
   const clearAllRecent = () => {
     setRecentSearches([])
+    saveRecentSearches([])
   }
 
-  // Lọc kết quả tìm kiếm
-  const filteredWorkouts = MOCK_WORKOUTS.filter(workout => 
-    workout.title.toLowerCase().includes(query.toLowerCase())
-  )
-  const filteredFoods = MOCK_FOODS.filter(food => 
-    food.title.toLowerCase().includes(query.toLowerCase())
-  )
-  const filteredChallenges = MOCK_CHALLENGES.filter(challenge => 
-    challenge.title.toLowerCase().includes(query.toLowerCase())
-  )
+  // Lọc kết quả tìm kiếm từ dữ liệu thực
+  const filteredExercises = useMemo(() => {
+    if (!query.trim()) return []
+    const q = query.toLowerCase()
+    return exercises.filter(ex => 
+      (ex.title || '').toLowerCase().includes(q) ||
+      (ex.description || '').toLowerCase().includes(q) ||
+      (ex.category || '').toLowerCase().includes(q)
+    ).slice(0, 10)
+  }, [exercises, query])
+  
+  const filteredWorkouts = useMemo(() => {
+    if (!query.trim()) return []
+    const q = query.toLowerCase()
+    return workouts.filter((workout: any) => 
+      (workout.title || workout.name || '').toLowerCase().includes(q) ||
+      (workout.description || '').toLowerCase().includes(q)
+    ).slice(0, 10)
+  }, [workouts, query])
+  
+  const filteredFoods = useMemo(() => {
+    if (!query.trim()) return []
+    const q = query.toLowerCase()
+    return foods.filter((food: any) => 
+      (food.title || '').toLowerCase().includes(q)
+    ).slice(0, 10)
+  }, [foods, query])
+  
+  const filteredChallenges = useMemo(() => {
+    if (!query.trim()) return []
+    const q = query.toLowerCase()
+    return challenges.filter((challenge: any) => 
+      (challenge.title || '').toLowerCase().includes(q) ||
+      (challenge.description || '').toLowerCase().includes(q)
+    ).slice(0, 10)
+  }, [challenges, query])
+  
+  const filteredMeditations = useMemo(() => {
+    if (!query.trim()) return []
+    const q = query.toLowerCase()
+    return meditations.filter((meditation: any) => 
+      (meditation.title || meditation.name || '').toLowerCase().includes(q) ||
+      (meditation.description || '').toLowerCase().includes(q) ||
+      (meditation.category || '').toLowerCase().includes(q)
+    ).slice(0, 10)
+  }, [meditations, query])
 
-  const hasResults = filteredWorkouts.length > 0 || filteredFoods.length > 0 || filteredChallenges.length > 0
+  const hasResults = filteredExercises.length > 0 || filteredWorkouts.length > 0 || filteredFoods.length > 0 || filteredChallenges.length > 0 || filteredMeditations.length > 0
+  const isLoading = loading || challengesLoading || exercisesLoading || meditationsLoading
 
   return (
     <AnimatePresence>
@@ -187,6 +232,11 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                     placeholder="Tìm bài tập, món ăn, hoặc thử thách..."
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && query.trim()) {
+                        handleSearch(query.trim())
+                      }
+                    }}
                     sx={{
                       color: 'white',
                       fontSize: '16px',
@@ -201,7 +251,7 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                       }
                     }}
                   />
-                  {query && (
+                  {query ? (
                     <IconButton 
                       size="small" 
                       onClick={() => setQuery('')}
@@ -209,14 +259,15 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                     >
                       <CloseIcon fontSize="small" />
                     </IconButton>
+                  ) : (
+                    <IconButton 
+                      size="small" 
+                      onClick={onClose}
+                      sx={{ color: '#aaa' }}
+                    >
+                      <CloseIcon fontSize="small" />
+                    </IconButton>
                   )}
-                  <IconButton 
-                    size="small" 
-                    onClick={onClose}
-                    sx={{ color: '#aaa' }}
-                  >
-                    <CloseIcon fontSize="small" />
-                  </IconButton>
                 </Stack>
               </Box>
 
@@ -304,18 +355,28 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                 ) : (
                   // Kết quả tìm kiếm
                   <Stack spacing={3}>
-                    {hasResults ? (
+                    {isLoading ? (
+                      <Box sx={{ textAlign: 'center', py: 8 }}>
+                        <Typography variant="body2" color="#aaa">
+                          Đang tải...
+                        </Typography>
+                      </Box>
+                    ) : hasResults ? (
                       <>
-                        {/* Bài tập */}
-                        {filteredWorkouts.length > 0 && (
+                        {/* Bài tập (Exercises) */}
+                        {filteredExercises.length > 0 && (
                           <Box>
                             <Typography variant="subtitle2" color="#aaa" sx={{ mb: 1.5 }}>
-                              Bài tập ({filteredWorkouts.length})
+                              Bài tập ({filteredExercises.length})
                             </Typography>
                             <Stack spacing={1.5}>
-                              {filteredWorkouts.map((workout) => (
+                              {filteredExercises.map((exercise) => (
                                 <Card 
-                                  key={workout.id}
+                                  key={exercise.id}
+                                  onClick={() => {
+                                    navigate('/explore')
+                                    onClose()
+                                  }}
                                   sx={{ 
                                     backgroundColor: '#1a1a1a', 
                                     border: '1px solid #2d2d2d',
@@ -326,33 +387,96 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                                   <CardContent sx={{ p: 2 }}>
                                     <Stack direction="row" spacing={2} alignItems="center">
                                       <Avatar sx={{ backgroundColor: '#22c55e', width: 40, height: 40 }}>
-                                        {workout.thumbnail}
+                                        {exercise.thumbnail || '💪'}
                                       </Avatar>
                                       <Box sx={{ flex: 1 }}>
                                         <Typography variant="subtitle2" color="white" sx={{ mb: 0.5 }}>
-                                          {workout.title}
+                                          {exercise.title}
                                         </Typography>
                                         <Stack direction="row" spacing={1}>
                                           <Typography variant="caption" color="#aaa">
-                                            {workout.level}
+                                            {exercise.difficulty || 'Cơ bản'}
                                           </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            •
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            {workout.duration}
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            •
-                                          </Typography>
-                                          <Typography variant="caption" color="#22c55e">
-                                            {workout.calories}
-                                          </Typography>
+                                          {exercise.duration > 0 && (
+                                            <>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                              <Typography variant="caption" color="#aaa">
+                                                {exercise.duration} phút
+                                              </Typography>
+                                            </>
+                                          )}
+                                          {exercise.calories && (
+                                            <>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                              <Typography variant="caption" color="#22c55e">
+                                                {exercise.calories} cal
+                                              </Typography>
+                                            </>
+                                          )}
                                         </Stack>
                                       </Box>
-                                      <IconButton size="small" sx={{ color: workout.saved ? '#22c55e' : '#aaa' }}>
-                                        {workout.saved ? <FavoriteIcon fontSize="small" /> : <FavoriteBorderIcon fontSize="small" />}
-                                      </IconButton>
+                                    </Stack>
+                                  </CardContent>
+                                </Card>
+                              ))}
+                            </Stack>
+                          </Box>
+                        )}
+
+                        {/* Lịch tập (Workouts) */}
+                        {filteredWorkouts.length > 0 && (
+                          <Box>
+                            <Typography variant="subtitle2" color="#aaa" sx={{ mb: 1.5 }}>
+                              Lịch tập ({filteredWorkouts.length})
+                            </Typography>
+                            <Stack spacing={1.5}>
+                              {filteredWorkouts.map((workout: any) => (
+                                <Card 
+                                  key={workout.id}
+                                  onClick={() => {
+                                    navigate('/explore')
+                                    onClose()
+                                  }}
+                                  sx={{ 
+                                    backgroundColor: '#1a1a1a', 
+                                    border: '1px solid #2d2d2d',
+                                    cursor: 'pointer',
+                                    '&:hover': { backgroundColor: '#2d2d2d' }
+                                  }}
+                                >
+                                  <CardContent sx={{ p: 2 }}>
+                                    <Stack direction="row" spacing={2} alignItems="center">
+                                      <Avatar sx={{ backgroundColor: '#22c55e', width: 40, height: 40 }}>
+                                        {workout.thumbnail || workout.icon || '🏋️'}
+                                      </Avatar>
+                                      <Box sx={{ flex: 1 }}>
+                                        <Typography variant="subtitle2" color="white" sx={{ mb: 0.5 }}>
+                                          {workout.title || workout.name || 'Lịch tập'}
+                                        </Typography>
+                                        <Stack direction="row" spacing={1}>
+                                          {workout.difficulty && (
+                                            <>
+                                              <Typography variant="caption" color="#aaa">
+                                                {workout.difficulty}
+                                              </Typography>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                            </>
+                                          )}
+                                          {workout.duration && (
+                                            <>
+                                              <Typography variant="caption" color="#aaa">
+                                                {workout.duration} phút
+                                              </Typography>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                            </>
+                                          )}
+                                          {workout.calories && (
+                                            <Typography variant="caption" color="#22c55e">
+                                              {workout.calories} cal
+                                            </Typography>
+                                          )}
+                                        </Stack>
+                                      </Box>
                                     </Stack>
                                   </CardContent>
                                 </Card>
@@ -368,9 +492,13 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                               Món ăn ({filteredFoods.length})
                             </Typography>
                             <Stack spacing={1.5}>
-                              {filteredFoods.map((food) => (
+                              {filteredFoods.map((food: any) => (
                                 <Card 
                                   key={food.id}
+                                  onClick={() => {
+                                    navigate('/nutrition')
+                                    onClose()
+                                  }}
                                   sx={{ 
                                     backgroundColor: '#1a1a1a', 
                                     border: '1px solid #2d2d2d',
@@ -381,7 +509,7 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                                   <CardContent sx={{ p: 2 }}>
                                     <Stack direction="row" spacing={2} alignItems="center">
                                       <Avatar sx={{ backgroundColor: '#22c55e', width: 40, height: 40 }}>
-                                        {food.thumbnail}
+                                        {food.thumbnail || '🥗'}
                                       </Avatar>
                                       <Box sx={{ flex: 1 }}>
                                         <Typography variant="subtitle2" color="white" sx={{ mb: 0.5 }}>
@@ -389,31 +517,91 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                                         </Typography>
                                         <Stack direction="row" spacing={1}>
                                           <Typography variant="caption" color="#22c55e">
-                                            {food.calories}
+                                            {food.calories} cal
                                           </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            •
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            P: {food.protein}
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            •
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            C: {food.carbs}
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            •
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            F: {food.fat}
-                                          </Typography>
+                                          {food.protein > 0 && (
+                                            <>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                              <Typography variant="caption" color="#aaa">
+                                                P: {food.protein}g
+                                              </Typography>
+                                            </>
+                                          )}
+                                          {food.carbs > 0 && (
+                                            <>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                              <Typography variant="caption" color="#aaa">
+                                                C: {food.carbs}g
+                                              </Typography>
+                                            </>
+                                          )}
+                                          {food.fat > 0 && (
+                                            <>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                              <Typography variant="caption" color="#aaa">
+                                                F: {food.fat}g
+                                              </Typography>
+                                            </>
+                                          )}
                                         </Stack>
                                       </Box>
                                       <IconButton size="small" sx={{ color: '#22c55e' }}>
                                         <AddIcon fontSize="small" />
                                       </IconButton>
+                                    </Stack>
+                                  </CardContent>
+                                </Card>
+                              ))}
+                            </Stack>
+                          </Box>
+                        )}
+
+                        {/* Thiền */}
+                        {filteredMeditations.length > 0 && (
+                          <Box>
+                            <Typography variant="subtitle2" color="#aaa" sx={{ mb: 1.5 }}>
+                              Thiền ({filteredMeditations.length})
+                            </Typography>
+                            <Stack spacing={1.5}>
+                              {filteredMeditations.map((meditation: any) => (
+                                <Card 
+                                  key={meditation.id}
+                                  onClick={() => {
+                                    navigate('/meditation')
+                                    onClose()
+                                  }}
+                                  sx={{ 
+                                    backgroundColor: '#1a1a1a', 
+                                    border: '1px solid #2d2d2d',
+                                    cursor: 'pointer',
+                                    '&:hover': { backgroundColor: '#2d2d2d' }
+                                  }}
+                                >
+                                  <CardContent sx={{ p: 2 }}>
+                                    <Stack direction="row" spacing={2} alignItems="center">
+                                      <Avatar sx={{ backgroundColor: '#f59e0b', width: 40, height: 40 }}>
+                                        🧘
+                                      </Avatar>
+                                      <Box sx={{ flex: 1 }}>
+                                        <Typography variant="subtitle2" color="white" sx={{ mb: 0.5 }}>
+                                          {meditation.title || meditation.name || 'Thiền định'}
+                                        </Typography>
+                                        <Stack direction="row" spacing={1}>
+                                          {meditation.duration && (
+                                            <>
+                                              <Typography variant="caption" color="#f59e0b">
+                                                {meditation.duration} phút
+                                              </Typography>
+                                              <Typography variant="caption" color="#aaa">•</Typography>
+                                            </>
+                                          )}
+                                          {meditation.category && (
+                                            <Typography variant="caption" color="#aaa">
+                                              {meditation.category}
+                                            </Typography>
+                                          )}
+                                        </Stack>
+                                      </Box>
                                     </Stack>
                                   </CardContent>
                                 </Card>
@@ -429,44 +617,72 @@ export function SearchOverlay({ isOpen, onClose }: SearchOverlayProps) {
                               Thử thách ({filteredChallenges.length})
                             </Typography>
                             <Stack spacing={1.5}>
-                              {filteredChallenges.map((challenge) => (
-                                <Card 
-                                  key={challenge.id}
-                                  sx={{ 
-                                    backgroundColor: '#1a1a1a', 
-                                    border: '1px solid #2d2d2d',
-                                    cursor: 'pointer',
-                                    '&:hover': { backgroundColor: '#2d2d2d' }
-                                  }}
-                                >
-                                  <CardContent sx={{ p: 2 }}>
-                                    <Stack direction="row" spacing={2} alignItems="center">
-                                      <Avatar sx={{ backgroundColor: '#22c55e', width: 40, height: 40 }}>
-                                        {challenge.thumbnail}
-                                      </Avatar>
-                                      <Box sx={{ flex: 1 }}>
-                                        <Typography variant="subtitle2" color="white" sx={{ mb: 0.5 }}>
-                                          {challenge.title}
-                                        </Typography>
-                                        <Stack direction="row" spacing={1} alignItems="center">
-                                          <Typography variant="caption" color="#22c55e">
-                                            {challenge.progress}% hoàn thành
+                              {filteredChallenges.map((challenge: any) => {
+                                // Get icon based on challenge type
+                                const getChallengeIcon = (type?: string) => {
+                                  switch (type?.toLowerCase()) {
+                                    case 'running':
+                                    case 'cardio':
+                                      return '🏃'
+                                    case 'meditation':
+                                      return '🧘'
+                                    case 'workout':
+                                    case 'strength':
+                                      return '💪'
+                                    case 'nutrition':
+                                      return '🥗'
+                                    default:
+                                      return '🏆'
+                                  }
+                                }
+                                
+                                return (
+                                  <Card 
+                                    key={challenge.id}
+                                    onClick={() => {
+                                      navigate('/challenges')
+                                      onClose()
+                                    }}
+                                    sx={{ 
+                                      backgroundColor: '#1a1a1a', 
+                                      border: '1px solid #2d2d2d',
+                                      cursor: 'pointer',
+                                      '&:hover': { backgroundColor: '#2d2d2d' }
+                                    }}
+                                  >
+                                    <CardContent sx={{ p: 2 }}>
+                                      <Stack direction="row" spacing={2} alignItems="center">
+                                        <Avatar sx={{ backgroundColor: '#22c55e', width: 40, height: 40 }}>
+                                          {getChallengeIcon(challenge.type)}
+                                        </Avatar>
+                                        <Box sx={{ flex: 1 }}>
+                                          <Typography variant="subtitle2" color="white" sx={{ mb: 0.5 }}>
+                                            {challenge.title}
                                           </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            •
-                                          </Typography>
-                                          <Typography variant="caption" color="#aaa">
-                                            {challenge.daysLeft} ngày còn lại
-                                          </Typography>
-                                        </Stack>
-                                      </Box>
-                                      <IconButton size="small" sx={{ color: '#22c55e' }}>
-                                        <TrophyIcon fontSize="small" />
-                                      </IconButton>
-                                    </Stack>
-                                  </CardContent>
-                                </Card>
-                              ))}
+                                          <Stack direction="row" spacing={1} alignItems="center">
+                                            {challenge.targetValue && challenge.targetUnit && (
+                                              <>
+                                                <Typography variant="caption" color="#22c55e">
+                                                  {challenge.targetValue} {challenge.targetUnit}
+                                                </Typography>
+                                                <Typography variant="caption" color="#aaa">•</Typography>
+                                              </>
+                                            )}
+                                            {challenge.duration && (
+                                              <Typography variant="caption" color="#aaa">
+                                                {challenge.duration} ngày
+                                              </Typography>
+                                            )}
+                                          </Stack>
+                                        </Box>
+                                        <IconButton size="small" sx={{ color: '#22c55e' }}>
+                                          <TrophyIcon fontSize="small" />
+                                        </IconButton>
+                                      </Stack>
+                                    </CardContent>
+                                  </Card>
+                                )
+                              })}
                             </Stack>
                           </Box>
                         )}

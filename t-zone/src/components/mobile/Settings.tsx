@@ -460,7 +460,7 @@ export function Settings() {
               height: 44,
               transition: 'all 0.3s ease',
               '&:hover': {
-                bgcolor: 'rgba(0, 255, 198, 0.1)',
+                
                 border: '1px solid rgba(0, 255, 198, 0.3)',
                 boxShadow: '0 0 20px rgba(0, 255, 198, 0.2)'
               }
@@ -468,18 +468,19 @@ export function Settings() {
           >
             <ArrowBackIosNewIcon sx={{ fontSize: 18, color: '#EAEAEA' }} />
         </IconButton>
-          <Typography 
-            variant="h5" 
-            sx={{ 
-              fontWeight: 900, 
-              fontSize: '28px',
-              fontFamily: 'Poppins, Inter, sans-serif',
-              background: 'linear-gradient(135deg, #FFFFFF, rgba(255,255,255,0.7))',
-              backgroundClip: 'text',
-              WebkitBackgroundClip: 'text',
-              WebkitTextFillColor: 'transparent'
-            }}
-          >
+        <Typography 
+          variant="h5" 
+          fontWeight={700} 
+          sx={{ 
+            flex: 1,
+            color: '#F9F9F9',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            background: 'linear-gradient(135deg, #F9F9F9, #00FFB2)',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent'
+          }}
+        >
             ⚙️ Cài đặt
           </Typography>
           </Stack>

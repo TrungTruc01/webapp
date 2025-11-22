@@ -10,9 +10,18 @@ import { onAuthStateChanged, signInAnonymously } from 'firebase/auth'
 
 type AIChatProps = {
   onAIReply?: (text: string) => void
+  activeContext?: string
 }
 
-export default function AIChat({ onAIReply }: AIChatProps) {
+const CONTEXT_HINTS: Record<string, string> = {
+  'Trang chủ - tổng quan cá nhân': 'Trang chủ: ưu tiên dữ liệu tổng quan trong ngày, lời nhắc và mục tiêu.',
+  'Luyện tập - bài tập hiện tại': 'Luyện tập: tập trung vào lịch tập, bài tập đang mở và hiệu suất vận động.',
+  'Thử thách - nhiệm vụ và sự kiện': 'Thử thách: chú trọng sự kiện, nhiệm vụ, phần thưởng và xếp hạng.',
+  'Báo cáo - số liệu thống kê': 'Báo cáo: ưu tiên số liệu thống kê, xu hướng tập luyện và phân tích tiến độ.',
+  'Cá nhân - hồ sơ người dùng': 'Cá nhân: bám sát hồ sơ, thông tin sức khỏe và sở thích người dùng.'
+}
+
+export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
   const { auth, db } = getFirebase()
   const { data: userData, username } = useUserData()
   const [messages, setMessages] = useState<AIMessage[]>([])
@@ -160,6 +169,8 @@ export default function AIChat({ onAIReply }: AIChatProps) {
     return () => el.removeEventListener('scroll', onScroll)
   }, [])
 
+  const contextHint = activeContext ? (CONTEXT_HINTS[activeContext] || activeContext) : undefined
+
   // Smart auto-scroll on new messages only if already near bottom
   useEffect(() => {
     if (!listRef.current) return
@@ -200,7 +211,7 @@ export default function AIChat({ onAIReply }: AIChatProps) {
         }
       }
 
-      const res = await sendAIMessage(value)
+      const res = await sendAIMessage(value, contextHint)
       const delta = res.messages && res.messages.length > 0 ? res.messages : (res.message ? [res.message] : [])
       setMessages((prev) => [...prev, ...delta])
 

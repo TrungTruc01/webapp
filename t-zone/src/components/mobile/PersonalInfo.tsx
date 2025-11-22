@@ -22,7 +22,7 @@ const LEVELS = [
 
 export function PersonalInfo() {
   const navigate = useNavigate()
-  const { data, save, loading } = useUserData()
+  const { data, save, loading, username } = useUserData()
   const { db, auth } = getFirebase()
 
   // Avatar & cover state
@@ -39,7 +39,7 @@ export function PersonalInfo() {
   }, [])
 
   // Profile fields
-  const [editMode, setEditMode] = useState(true)
+  const [editMode, setEditMode] = useState(false)
   const [fullName, setFullName] = useState<string>('')
   const [email, setEmail] = useState<string>('')
   const [phone, setPhone] = useState<string>('')
@@ -50,6 +50,139 @@ export function PersonalInfo() {
   const [activityLevel, setActivityLevel] = useState<string>('')
   const [dietType, setDietType] = useState<string>('')
 
+  // Bản đồ giá trị -> hiển thị tiếng Việt cho các select
+  const activityMap: Record<string, string> = {
+    sedentary: 'Ít vận động',
+    light: 'Vận động nhẹ',
+    moderate: 'Vận động vừa',
+    active: 'Vận động nhiều',
+    very_active: 'Vận động rất nhiều',
+    'Ít vận động': 'Ít vận động',
+    'Vận động nhẹ': 'Vận động nhẹ',
+    'Vận động vừa': 'Vận động vừa',
+    'Vận động nhiều': 'Vận động nhiều',
+    'Vận động rất nhiều': 'Vận động rất nhiều'
+  }
+  const dietMap: Record<string, string> = {
+    standard: 'Ăn bình thường',
+    normal: 'Ăn bình thường',
+    vegetarian: 'Ăn chay',
+    vegan: 'Thuần chay',
+    keto: 'Keto',
+    low_carb: 'Ít tinh bột',
+    'Low-carb': 'Ít tinh bột',
+    'Ăn bình thường': 'Ăn bình thường',
+    'Ăn chay': 'Ăn chay',
+    'Thuần chay': 'Thuần chay',
+    'Keto': 'Keto',
+    'Ít tinh bột': 'Ít tinh bột'
+  }
+
+  const workoutDayMap: Record<string, string> = {
+    monday: 'Thứ 2',
+    tuesday: 'Thứ 3',
+    wednesday: 'Thứ 4',
+    thursday: 'Thứ 5',
+    friday: 'Thứ 6',
+    saturday: 'Thứ 7',
+    sunday: 'Chủ nhật',
+    '0': 'Chủ nhật',
+    '1': 'Thứ 2',
+    '2': 'Thứ 3',
+    '3': 'Thứ 4',
+    '4': 'Thứ 5',
+    '5': 'Thứ 6',
+    '6': 'Thứ 7',
+    '7': 'Chủ nhật'
+  }
+
+  const workoutTimeMap: Record<string, string> = {
+    morning: 'Buổi sáng',
+    afternoon: 'Buổi chiều',
+    evening: 'Buổi tối',
+    night: 'Ban đêm',
+    anytime: 'Bất kỳ lúc nào',
+    dawn: 'Sáng sớm',
+    midday: 'Buổi trưa'
+  }
+
+  const eatingHabitMap: Record<string, string> = {
+    cook_at_home: 'Nấu ăn tại nhà',
+    eat_out: 'Ăn ngoài',
+    balanced: 'Ăn cân bằng',
+    meal_prep: 'Chuẩn bị bữa sẵn',
+    snack_a_lot: 'Ăn vặt nhiều',
+    skip_breakfast: 'Thường bỏ bữa sáng',
+    high_protein: 'Ưu tiên giàu đạm',
+    low_carb: 'Ít tinh bột'
+  }
+
+  const goalMap: Record<string, string> = {
+    weight_loss: 'Giảm cân',
+    muscle_gain: 'Tăng cơ',
+    keep_fit: 'Giữ dáng',
+    healthy_lifestyle: 'Sống khỏe',
+    stress_relief: 'Giảm stress',
+    improve_sleep: 'Cải thiện giấc ngủ',
+    flexibility: 'Tăng độ dẻo dai'
+  }
+
+  const foodAllergyMap: Record<string, string> = {
+    peanuts: 'Đậu phộng',
+    gluten: 'Gluten',
+    dairy: 'Sữa',
+    seafood: 'Hải sản',
+    soy: 'Đậu nành',
+    egg: 'Trứng',
+    none: 'Không có'
+  }
+
+  const normalizeGenderValue = (value?: string | null): 'male' | 'female' | 'other' => {
+    if (!value) return 'other'
+    const normalized = String(value).trim().toLowerCase()
+    if (['male', 'nam', '♂️ nam', 'anh'].includes(normalized)) return 'male'
+    if (['female', 'nữ', '♀️ nữ', 'chi'].includes(normalized)) return 'female'
+    return 'other'
+  }
+
+  const toTitleCase = (value: string) => {
+    if (!value) return ''
+    return value
+      .split(/[_\s]+/)
+      .filter(Boolean)
+      .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(' ')
+  }
+
+  const translateValue = (map: Record<string, string>, value?: string | number | null) => {
+    if (value === null || value === undefined) return ''
+    const raw = String(value).trim()
+    if (!raw) return ''
+    const lower = raw.toLowerCase()
+    return map[raw] || map[lower] || toTitleCase(raw)
+  }
+
+  const toGenderLabel = (value?: string | null) => {
+    if (!value) return ''
+    const normalized = normalizeGenderValue(value)
+    if (normalized === 'male') return 'Nam'
+    if (normalized === 'female') return 'Nữ'
+    return 'Khác'
+  }
+
+  const translateList = (map: Record<string, string>, value?: any) => {
+    if (!value && value !== 0) return '-'
+    const list = Array.isArray(value)
+      ? value
+      : typeof value === 'string'
+        ? value.split(/[,;]/)
+        : [value]
+    const translated = list
+      .map(item => translateValue(map, item))
+      .filter(label => Boolean(label))
+    return translated.length ? translated.join(', ') : '-'
+  }
+
   // Survey data state
   const [survey, setSurvey] = useState<any | null>(null)
 
@@ -57,7 +190,6 @@ export function PersonalInfo() {
   const [xp, setXp] = useState(0)
   const [streak, setStreak] = useState(0)
   const [totalMinutes, setTotalMinutes] = useState(0)
-  const { username } = useUserData()
 
   useEffect(() => {
     if (!loading && data) {
@@ -67,7 +199,7 @@ export function PersonalInfo() {
       setStreak(data?.streak || 0)
       setTotalMinutes(data?.totalMinutes || 0)
       setPhone(data?.phone || '')
-      setGender((data?.gender as any) || 'other')
+      setGender(normalizeGenderValue(data?.gender))
       setAge(data?.age || 25)
       
       // Load avatar and cover URLs (only if not currently uploading and URL is different)
@@ -291,35 +423,65 @@ export function PersonalInfo() {
     const loadSurvey = async () => {
       try {
         const uid = auth.currentUser?.uid
-        if (!uid) { return }
-        const ref = doc(db, 'survey_data', uid)
-        const snap = await getDoc(ref)
+        const surveyDocId = username ? `su_${username}` : uid
+        if (!surveyDocId) { return }
+
+        const docIdsToTry = Array.from(new Set([surveyDocId, uid].filter(Boolean) as string[]))
+        let foundSnap: any = null
+        const permissionErrors: string[] = []
+
+        for (const docId of docIdsToTry) {
+          try {
+            const ref = doc(db, 'survey_data', docId)
+            const snap = await getDoc(ref)
+            if (snap.exists()) {
+              foundSnap = snap
+              // 🔒 Không cố gắng copy sang doc su_username nữa để tránh lỗi permission
+              // Firestore rule chỉ cho phép user ghi vào survey_data/{uid}
+              // Nên nếu tìm thấy doc bằng uid thì dùng luôn dữ liệu đó
+              break
+            }
+          } catch (err: any) {
+            const code = err?.code || err?.message || ''
+            permissionErrors.push(String(code))
+            if (code !== 'permission-denied') {
+              console.warn(`Failed to read survey_data/${docId}:`, err)
+            }
+            continue
+          }
+        }
+
         if (!isMounted) return
-        if (snap.exists()) {
-          const d = snap.data() as any
+        if (foundSnap?.exists()) {
+          const d = foundSnap.data() as any
           setSurvey(d)
-          // Initialize editable states from survey
           if (typeof d.age === 'number') setAge(d.age)
           if (typeof d.height_cm === 'number') setHeightCm(d.height_cm)
           if (typeof d.weight_kg === 'number') setWeightKg(d.weight_kg)
-          if (typeof d.activity_level === 'string') setActivityLevel(d.activity_level)
-          if (typeof d.diet_type === 'string') setDietType(d.diet_type)
+          if (typeof d.gender === 'string') setGender(normalizeGenderValue(d.gender))
+          if (typeof d.activity_level === 'string') {
+            const normalizedActivity = activityMap[d.activity_level] || d.activity_level
+            setActivityLevel(normalizedActivity)
+          }
+          if (typeof d.diet_type === 'string') {
+            const normalizedDiet = dietMap[d.diet_type] || d.diet_type
+            setDietType(normalizedDiet)
+          }
         } else {
           setSurvey(null)
-          // Reset editable fields if no survey
           setHeightCm('')
           setWeightKg('')
           setActivityLevel('')
           setDietType('')
         }
-      } catch (e) {
+      } catch (e: any) {
         console.warn('Failed to load survey_data:', e)
         setSurvey(null)
-      } finally {}
+      }
     }
     loadSurvey()
     return () => { isMounted = false }
-  }, [db, auth])
+  }, [db, auth, username])
 
   // Calculate current level
   const currentLevel = useMemo(() => {
@@ -342,6 +504,7 @@ export function PersonalInfo() {
   const handleSave = async () => {
     try {
       const uid = auth.currentUser?.uid
+      const surveyDocId = username ? `su_${username}` : uid
       // Map English codes to Vietnamese for saving survey fields
       const genderVi = ((): string | undefined => {
         if (gender === 'male') return 'Nam'
@@ -364,8 +527,8 @@ export function PersonalInfo() {
         'Ít tinh bột': 'Ít tinh bột', low_carb: 'Ít tinh bột', 'Low-carb': 'Ít tinh bột'
       }
       // Save to survey_data if logged in
-      if (uid) {
-        const surveyRef = doc(db, 'survey_data', uid)
+      if (surveyDocId) {
+        const surveyRef = doc(db, 'survey_data', surveyDocId)
         await setDoc(surveyRef, {
           userId: uid,
           age: typeof age === 'number' ? age : undefined,
@@ -530,42 +693,28 @@ export function PersonalInfo() {
     }
   }
 
-  // lấy dữ liệu đã khảo sát sang giá trị phụ thuộc display
-  const genderMap: Record<string, string> = { male: 'Nam', female: 'Nữ', other: 'Khác', '♂️ Nam': 'Nam', '♀️ Nữ': 'Nữ', '⚧ Khác': 'Khác' }
-  const activityMap: Record<string, string> = {
-    sedentary: "Ít vận động",
-    light: "Vận động nhẹ",
-    moderate: "Vận động vừa",
-    active: "Vận động nhiều",
-    very_active: "Vận động rất nhiều",
-    'Ít vận động': 'Ít vận động',
-    'Vận động nhẹ': 'Vận động nhẹ',
-    'Vận động vừa': 'Vận động vừa',
-    'Vận động nhiều': 'Vận động nhiều',
-    'Vận động rất nhiều': 'Vận động rất nhiều',
-  }
-  const dietMap: Record<string,string> = {
-    standard: 'Ăn bình thường',
-    vegetarian: 'Ăn chay',
-    vegan: 'Thuần chay',
-    keto: 'Keto',
-    low_carb: 'Ít tinh bột',
-    'Ăn bình thường': 'Ăn bình thường', 'Ăn chay': 'Ăn chay', 'Thuần chay': 'Thuần chay', 'Keto': 'Keto', 'Ít tinh bột': 'Ít tinh bột'
-  }
+  const formattedEatingHabits = translateList(eatingHabitMap, survey?.eating_habits)
+  const formattedFoodAllergies = translateList(foodAllergyMap, survey?.food_allergies)
+  const formattedGoals = translateList(goalMap, survey?.goals)
+  const formattedPreferredDays = translateList(workoutDayMap, survey?.preferred_workout_days)
+  const preferredTimeLabel = translateValue(
+    workoutTimeMap,
+    survey?.preferred_time ?? survey?.preferredTime ?? survey?.preferredWorkoutTime ?? null
+  )
 
   const info = {
     fullName: fullName,
     age: survey?.age ?? age,
-    gender: genderMap[survey?.gender] || genderMap[gender] || '-',
+    gender: survey?.gender ? toGenderLabel(survey?.gender) : toGenderLabel(gender) || '-',
     height_cm: survey?.height_cm ?? '-',
     weight_kg: survey?.weight_kg ?? '-',
     activity_level: survey?.activity_level ? (activityMap[survey?.activity_level] || survey?.activity_level) : (activityLevel || '-'),
     diet_type: survey?.diet_type ? (dietMap[survey?.diet_type] || survey?.diet_type) : (dietType || '-'),
-    eating_habits: Array.isArray(survey?.eating_habits) ? survey.eating_habits.join(', ') : '-',
-    food_allergies: survey?.food_allergies ?? '-',
-    goals: Array.isArray(survey?.goals) ? survey.goals.join(', ') : '-',
-    preferred_workout_days: survey?.preferred_workout_days || '-',
-    preferred_time: survey?.preferred_time || '-',
+    eating_habits: formattedEatingHabits,
+    food_allergies: formattedFoodAllergies,
+    goals: formattedGoals,
+    preferred_workout_days: formattedPreferredDays,
+    preferred_time: preferredTimeLabel || '-',
     email: email,
     phone: phone
   }
@@ -965,11 +1114,33 @@ export function PersonalInfo() {
           {/* Email, SĐT giữ nguyên, nếu muốn ẩn thì comment lại */}
           <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.03)' }}>
             <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Email</Typography>
-            <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>{info.email || '-'}</Typography>
+            {editMode ? (
+              <TextField
+                fullWidth
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                variant="standard"
+                sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
+              />
+            ) : (
+              <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>{info.email || '-'}</Typography>
+            )}
           </Paper>
           <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.03)' }}>
             <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Số điện thoại</Typography>
-            <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>{info.phone || '-'}</Typography>
+            {editMode ? (
+              <TextField
+                fullWidth
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                variant="standard"
+                sx={{ '& input': { color: '#fff', fontSize: '1rem', fontWeight: 600 } }}
+              />
+            ) : (
+              <Typography variant="body1" fontWeight={600} sx={{ color: 'rgba(255,255,255,0.8)' }}>{info.phone || '-'}</Typography>
+            )}
           </Paper>
         </Stack>
         {editMode && (

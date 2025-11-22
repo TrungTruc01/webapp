@@ -443,14 +443,32 @@ export function MeditationPlayer({ meditation, onBack, onComplete }: MeditationP
     }
   }
 
+  const clampTime = (value: number) => {
+    const upperBound = meditationDuration || duration || 0
+    if (upperBound <= 0) return 0
+    return Math.max(0, Math.min(value, upperBound))
+  }
+
+  const applySeekTime = (seconds: number) => {
+    const clamped = clampTime(seconds)
+    setCurrentTime(clamped)
+
+    if (isPlaying) {
+      startTimeRef.current = Date.now() - clamped * 1000
+    } else {
+      startTimeRef.current = null
+    }
+  }
+
   // Seek handler
   const handleSeek = (_event: Event, newValue: number | number[]) => {
     const seekTime = Array.isArray(newValue) ? newValue[0] : newValue
+    const clamped = clampTime(seekTime)
     
     if (isYouTube && youtubePlayerRef.current) {
       try {
-        youtubePlayerRef.current.seekTo(seekTime, true)
-        setCurrentTime(seekTime)
+        youtubePlayerRef.current.seekTo(clamped, true)
+        applySeekTime(clamped)
       } catch (error) {
         console.error('Error seeking YouTube video:', error)
       }
@@ -458,17 +476,18 @@ export function MeditationPlayer({ meditation, onBack, onComplete }: MeditationP
     }
 
     if (!audioRef.current) return
-    audioRef.current.currentTime = seekTime
-    setCurrentTime(seekTime)
+    audioRef.current.currentTime = clamped
+    applySeekTime(clamped)
   }
 
   // Skip backward 10 seconds
   const handleSkipBackward = () => {
+    const newTime = clampTime(currentTime - 10)
+
     if (isYouTube && youtubePlayerRef.current) {
       try {
-        const newTime = Math.max(0, currentTime - 10)
         youtubePlayerRef.current.seekTo(newTime, true)
-        setCurrentTime(newTime)
+        applySeekTime(newTime)
       } catch (error) {
         console.error('Error seeking YouTube video:', error)
       }
@@ -476,16 +495,18 @@ export function MeditationPlayer({ meditation, onBack, onComplete }: MeditationP
     }
 
     if (!audioRef.current) return
-    audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 10)
+    audioRef.current.currentTime = newTime
+    applySeekTime(newTime)
   }
 
   // Skip forward 10 seconds
   const handleSkipForward = () => {
+    const newTime = clampTime(currentTime + 10)
+
     if (isYouTube && youtubePlayerRef.current) {
       try {
-        const newTime = Math.min(duration, currentTime + 10)
         youtubePlayerRef.current.seekTo(newTime, true)
-        setCurrentTime(newTime)
+        applySeekTime(newTime)
       } catch (error) {
         console.error('Error seeking YouTube video:', error)
       }
@@ -493,7 +514,8 @@ export function MeditationPlayer({ meditation, onBack, onComplete }: MeditationP
     }
 
     if (!audioRef.current) return
-    audioRef.current.currentTime = Math.min(duration, audioRef.current.currentTime + 10)
+    audioRef.current.currentTime = newTime
+    applySeekTime(newTime)
   }
 
   // Toggle favorite

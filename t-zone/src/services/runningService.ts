@@ -69,6 +69,7 @@ export interface RunningStats {
 export class RunningService {
   private static instance: RunningService
   private collectionName = 'running_sessions'
+  // Removed unused static properties for index warnings
 
   static getInstance(): RunningService {
     if (!RunningService.instance) {
@@ -274,19 +275,52 @@ export class RunningService {
         throw new Error('User not authenticated')
       }
 
-      const q = query(
-        collection(db, this.collectionName),
+      const baseCollection = collection(db, this.collectionName)
+      // Query chỉ với userId và orderBy để tránh cần composite index
+      // Filter isCompleted sẽ được thực hiện trong code
+      const baseQuery = query(
+        baseCollection,
         where('userId', '==', user.uid),
-        where('isCompleted', '==', true),
         orderBy('startTime', 'desc'),
-        limit(limitCount)
+        limit(limitCount * 2) // Lấy thêm một chút để đảm bảo có đủ completed sessions
       )
 
-      const querySnapshot = await getDocs(q)
-      return querySnapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as RunningSession[]
+      let querySnapshot
+      try {
+        querySnapshot = await getDocs(baseQuery)
+      } catch (err: any) {
+        // Nếu vẫn cần index cho orderBy, fallback về query không có orderBy
+        if (err?.code === 'failed-precondition') {
+          const fallbackQuery = query(
+            baseCollection,
+            where('userId', '==', user.uid),
+            limit(limitCount * 3)
+          )
+          querySnapshot = await getDocs(fallbackQuery)
+        } else {
+          throw err
+        }
+      }
+
+      // Filter isCompleted trong code và sort lại
+      let sessions = querySnapshot!.docs
+        .map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }))
+        .filter((session: any) => session.isCompleted === true)
+        .sort((a: any, b: any) => {
+          const aTime = a.startTime?.toDate ? a.startTime.toDate().getTime() : 
+                       (a.startTime as Timestamp | undefined)?.toMillis?.() || 
+                       new Date(a.startTime as any).getTime()
+          const bTime = b.startTime?.toDate ? b.startTime.toDate().getTime() : 
+                       (b.startTime as Timestamp | undefined)?.toMillis?.() || 
+                       new Date(b.startTime as any).getTime()
+          return bTime - aTime
+        })
+        .slice(0, limitCount) as RunningSession[]
+
+      return sessions
     } catch (error) {
       console.error('Error getting user sessions:', error)
       throw error

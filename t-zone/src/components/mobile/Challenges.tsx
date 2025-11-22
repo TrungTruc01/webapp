@@ -1,8 +1,11 @@
-import { Box, Container, IconButton, Paper, Stack, Typography, Button } from '@mui/material'
+import { Box, Container, IconButton, Paper, Stack, Typography, Button, Dialog, DialogContent } from '@mui/material'
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import { useNavigate } from 'react-router-dom'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useChallenges, useUserChallenges } from '../../hooks/useFirebase'
+import { speakCongratulation, generateAICongratulation, playCelebrationSound } from '../../utils/soundUtils'
+import { motion } from 'framer-motion'
+import VolumeUp from '@mui/icons-material/VolumeUp'
 
 // Challenge types từ Firebase
 interface ChallengeItem {
@@ -23,8 +26,50 @@ interface ChallengeItem {
 }
 
 function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJoin: (id: string) => void, onComplete: (ch: ChallengeItem) => void }) {
-  const icons = ['🏃', '🧘', '💪', '🔥', '🎯', '⚡']
-  const randomIcon = icons[Math.floor(Math.random() * icons.length)]
+  // Icon cố định theo loại thử thách
+  const getIconByType = (item: ChallengeItem) => {
+    // Thử type trước
+    const typeStr = String(item.type || '').toLowerCase()
+    const categoryStr = String((item as any).category || '').toLowerCase()
+    const unitStr = String(item.targetUnit || '').toLowerCase()
+    const descStr = String(item.description || item.title || '').toLowerCase()
+    
+    // Kiểm tra type trực tiếp
+    if (typeStr === 'running' || typeStr === 'cardio' || categoryStr === 'running' || categoryStr === 'cardio') {
+      return '🏃'
+    }
+    if (typeStr === 'meditation' || categoryStr === 'meditation') {
+      return '🧘'
+    }
+    if (typeStr === 'workout' || typeStr === 'strength' || categoryStr === 'workout' || categoryStr === 'strength') {
+      return '💪'
+    }
+    if (typeStr === 'nutrition' || categoryStr === 'nutrition') {
+      return '🥗'
+    }
+    if (typeStr === 'general' || categoryStr === 'general') {
+      return '🎯'
+    }
+    
+    // Nếu không có type, thử đoán từ targetUnit hoặc description
+    if (unitStr.includes('km') || unitStr.includes('m') || unitStr.includes('meter') || descStr.includes('chạy') || descStr.includes('running')) {
+      return '🏃'
+    }
+    if (descStr.includes('thiền') || descStr.includes('meditation')) {
+      return '🧘'
+    }
+    if (descStr.includes('tập') || descStr.includes('workout') || descStr.includes('bài tập')) {
+      return '💪'
+    }
+    if (descStr.includes('ăn') || descStr.includes('nutrition') || descStr.includes('calo')) {
+      return '🥗'
+    }
+    
+    // Fallback
+    return '🔥'
+  }
+  // Lấy icon từ type hoặc category hoặc đoán từ context
+  const challengeIcon = getIconByType(item)
   const [expanded, setExpanded] = useState(false)
   const [localJoined, setLocalJoined] = useState<boolean>(!!item.joined)
   const joined = localJoined || !!item.joined
@@ -54,19 +99,19 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
     >
       <Stack direction="row" spacing={2} alignItems="flex-start">
         <Box sx={{ 
-          width: 72, 
-          height: 72,
-          borderRadius: '18px',
+          width: 60, 
+          height: 60,
+          borderRadius: '16px',
           background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          fontSize: '32px',
+          fontSize: '28px',
           border: '2px solid rgba(16, 185, 129, 0.4)',
           boxShadow: item.joined ? '0 0 20px rgba(16, 185, 129, 0.4)' : 'none',
           flexShrink: 0
         }}>
-          {randomIcon}
+          {challengeIcon}
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="subtitle2" sx={{ fontWeight: 800, fontSize: '15px', mb: 0.5 }}>
@@ -162,8 +207,8 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
                 }
               }} />
             </Box>
-            <Stack direction="row" justifyContent="space-between" alignItems="center">
-              <Typography variant="caption" sx={{ color: '#10b981', fontWeight: 700, fontSize: '12px' }}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={2}>
+              <Typography variant="caption" sx={{ color: '#10b981', fontWeight: 700, fontSize: '12px', whiteSpace: 'nowrap' }}>
                 {item.progress || 0}% hoàn thành
               </Typography>
               <Button 
@@ -185,6 +230,7 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
                   fontSize: '12px',
                   fontWeight: 700,
                   textTransform: 'none',
+                  whiteSpace: 'nowrap',
                   ...(joined ? {
                     background: 'linear-gradient(135deg, #10b981 0%, #14b8a6 100%)',
                     boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4)',
@@ -202,7 +248,7 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
                   })
                 }}
               >
-                {joined ? (expanded ? '▼ Đang tham gia' : '▶ Đang tham gia') : '+ Tham gia'}
+                {joined ? 'Đang tham gia' : '+ Tham gia'}
               </Button>
               {joined && (item.progress || 0) >= 100 && (
                 <Button
@@ -256,20 +302,116 @@ export function Challenges() {
   const { challenges: firebaseChallenges, loading: challengesLoading } = useChallenges()
   const { userChallenges, loading: userChallengesLoading, joinChallenge, updateProgress } = useUserChallenges()
   const [overallProgress, setOverallProgress] = useState({ completed: 0, total: 0, percentage: 0 })
+  const [congratulationMessage, setCongratulationMessage] = useState<string>('')
+  const [showCongratulation, setShowCongratulation] = useState(false)
+  const previousCompletedCountRef = useRef<number>(0)
+  const previousTotalRef = useRef<number>(0)
 
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [])
 
-  // Calculate overall progress
+  // Calculate overall progress and detect completion
   useEffect(() => {
     const completed = userChallenges.filter(uc => uc.status === 'completed').length
     const total = firebaseChallenges.length
     const percentage = total > 0 ? Math.round((completed / total) * 100) : 0
     
+    const prevCompleted = previousCompletedCountRef.current
+    
+    // Detect when a challenge is completed (completed count increased)
+    if (completed > prevCompleted && prevCompleted > 0) {
+      const newlyCompleted = completed - prevCompleted
+      
+      // Check if all challenges are completed
+      if (completed === total && total > 0) {
+        // All challenges completed - show grand congratulation
+        handleAllChallengesCompleted(total)
+      } else {
+        // Single challenge completed
+        handleChallengeCompleted(newlyCompleted, completed, total)
+      }
+    }
+    
+    previousCompletedCountRef.current = completed
+    previousTotalRef.current = total
     setOverallProgress({ completed, total, percentage })
   }, [userChallenges, firebaseChallenges])
+
+  // Handle single challenge completion
+  const handleChallengeCompleted = async (_newlyCompleted: number, totalCompleted: number, totalChallenges: number) => {
+    try {
+      // Play celebration sound
+      playCelebrationSound()
+      
+      // Generate AI congratulation for challenge
+      const context = {
+        activityType: 'challenge' as const,
+        completedChallenges: totalCompleted,
+        totalChallenges: totalChallenges
+      }
+      
+      const message = await generateAICongratulation(context)
+      const congratulationMsg = `${message}\n\nBạn đã hoàn thành ${totalCompleted}/${totalChallenges} thử thách!`
+      
+      setCongratulationMessage(congratulationMsg)
+      setShowCongratulation(true)
+      
+      // Speak the message
+      setTimeout(() => {
+        speakCongratulation(congratulationMsg)
+      }, 300)
+      
+      // Auto-hide after 8 seconds
+      setTimeout(() => {
+        setShowCongratulation(false)
+        setCongratulationMessage('')
+      }, 8000)
+    } catch (error) {
+      console.error('Error generating challenge congratulation:', error)
+      const fallback = `🏆 Chúc mừng! Bạn đã hoàn thành ${totalCompleted}/${totalChallenges} thử thách!`
+      setCongratulationMessage(fallback)
+      setShowCongratulation(true)
+      setTimeout(() => speakCongratulation(fallback), 300)
+      setTimeout(() => {
+        setShowCongratulation(false)
+        setCongratulationMessage('')
+      }, 8000)
+    }
+  }
+
+  // Handle all challenges completed
+  const handleAllChallengesCompleted = async (totalChallenges: number) => {
+    try {
+      // Play celebration sound
+      playCelebrationSound()
+      
+      // Grand congratulation message
+      const grandMessages = [
+        `🏆 XUẤT SẮC! Bạn đã hoàn thành TẤT CẢ ${totalChallenges} thử thách! Bạn thật phi thường!`,
+        `🎊 CHÚC MỪNG! Bạn là người chiến thắng! Đã chinh phục ${totalChallenges} thử thách!`,
+        `⭐ TUYỆT VỜI! Bạn đã hoàn thành 100% thử thách! Thành tựu đáng kinh ngạc!`,
+      ]
+      
+      const message = grandMessages[Math.floor(Math.random() * grandMessages.length)]
+      setCongratulationMessage(message)
+      setShowCongratulation(true)
+      
+      // Speak the message
+      setTimeout(() => {
+        speakCongratulation(message)
+      }, 300)
+      
+      // Auto-hide after 10 seconds (longer for grand achievement)
+      setTimeout(() => {
+        setShowCongratulation(false)
+        setCongratulationMessage('')
+      }, 10000)
+    } catch (error) {
+      console.error('Error showing grand congratulation:', error)
+    }
+  }
 
   // Merge Firebase challenges with user progress
   const challenges = firebaseChallenges.map(challenge => {
@@ -295,9 +437,22 @@ export function Challenges() {
       {/* Modern Header */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 3 }}>
         <Box>
-          <Typography variant="h5" sx={{ fontWeight: 900, fontSize: '24px', mb: 0.5 }}>
-            🏆 Thử thách
-          </Typography>
+          
+          <Typography 
+          variant="h5" 
+          fontWeight={700} 
+          sx={{ 
+            flex: 1,
+            color: '#F9F9F9',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            background: 'linear-gradient(135deg, #F9F9F9, #00FFB2)',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent'
+          }}
+        >
+          🏆 Thử thách
+        </Typography>
           <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '13px' }}>
             Chinh phục mục tiêu của bạn
           </Typography>
@@ -436,10 +591,13 @@ export function Challenges() {
               onComplete={async (challenge) => {
                 try {
                   const uc = userChallenges.find(uc => uc.challengeId === challenge.id)
-                  if (uc) await updateProgress(uc.id!, 100, challenge.targetValue)
-                  alert('Bạn đã hoàn thành thử thách!')
+                  if (uc) {
+                    await updateProgress(uc.id!, 100, challenge.targetValue)
+                    // Congratulation will be handled by useEffect when status changes
+                  }
                 } catch (e) {
                   console.error('complete challenge error', e)
+                  alert('Có lỗi xảy ra khi hoàn thành thử thách. Vui lòng thử lại.')
                 }
               }}
             />
@@ -477,6 +635,102 @@ export function Challenges() {
           (Click để test cập nhật tiến độ)
         </Typography>
       </Paper>
+
+      {/* Congratulation Dialog */}
+      <Dialog
+        open={showCongratulation}
+        onClose={() => {
+          setShowCongratulation(false)
+          setCongratulationMessage('')
+        }}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{
+          sx: {
+            background: 'linear-gradient(135deg, rgba(0, 255, 178, 0.15) 0%, rgba(0, 223, 162, 0.15) 100%)',
+            backdropFilter: 'blur(20px)',
+            border: '2px solid rgba(0, 255, 178, 0.3)',
+            borderRadius: '20px',
+            boxShadow: '0 8px 32px rgba(0, 255, 178, 0.2)'
+          }
+        }}
+      >
+        <DialogContent sx={{ p: 3, textAlign: 'center', position: 'relative' }}>
+          {/* Speaker button to replay speech */}
+          <IconButton
+            onClick={() => speakCongratulation(congratulationMessage)}
+            sx={{
+              position: 'absolute',
+              top: 12,
+              right: 12,
+              background: 'rgba(0, 255, 178, 0.2)',
+              color: '#00FFB2',
+              width: 40,
+              height: 40,
+              '&:hover': {
+                background: 'rgba(0, 255, 178, 0.3)',
+                transform: 'scale(1.1)',
+                boxShadow: '0 0 15px rgba(0, 255, 178, 0.5)'
+              }
+            }}
+          >
+            <VolumeUp sx={{ fontSize: 20 }} />
+          </IconButton>
+
+          <motion.div
+            animate={{ 
+              scale: [1, 1.1, 1],
+            }}
+            transition={{
+              duration: 2,
+              repeat: Infinity,
+              ease: "easeInOut"
+            }}
+          >
+            <Typography
+              variant="h4"
+              sx={{
+                fontSize: '48px',
+                mb: 2,
+                filter: 'drop-shadow(0 0 8px rgba(0, 255, 178, 0.5))'
+              }}
+            >
+              🎉
+            </Typography>
+          </motion.div>
+          
+          <Stack spacing={1.5}>
+            <Typography
+              variant="h6"
+              sx={{
+                color: '#00FFB2',
+                fontFamily: 'Poppins, Inter, sans-serif',
+                fontWeight: 700,
+                fontSize: '18px',
+                textShadow: '0 0 10px rgba(0, 255, 178, 0.3)',
+                lineHeight: 1.4,
+                pr: 2
+              }}
+            >
+              {congratulationMessage.split('\n\n')[0]}
+            </Typography>
+            {congratulationMessage.includes('\n\n') && (
+              <Typography
+                variant="body1"
+                sx={{
+                  color: 'rgba(255, 255, 255, 0.9)',
+                  fontFamily: 'Poppins, Inter, sans-serif',
+                  fontWeight: 600,
+                  fontSize: '16px',
+                  lineHeight: 1.4
+                }}
+              >
+                {congratulationMessage.split('\n\n')[1]}
+              </Typography>
+            )}
+          </Stack>
+        </DialogContent>
+      </Dialog>
     </Container>
   )
 }

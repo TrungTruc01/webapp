@@ -15,7 +15,7 @@ export interface QuickAction {
   order: number
 }
 
-export async function sendAIMessage(input: string): Promise<{ message: AIMessage; messages: AIMessage[] }> {
+export async function sendAIMessage(input: string, contextHint?: string): Promise<{ message: AIMessage; messages: AIMessage[] }> {
   const trimmed = (input || '').trim()
   if (!trimmed) {
     const now = new Date().toISOString()
@@ -32,7 +32,8 @@ export async function sendAIMessage(input: string): Promise<{ message: AIMessage
     return { message: aiMsg, messages: [aiMsg] }
   }
 
-  const system = 'Bạn là AI Huấn Luyện cá nhân của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.'
+  const systemBase = 'Bạn là AI Huấn Luyện cá nhân của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.'
+  const system = contextHint ? `${systemBase} Hiện người dùng đang ở "${contextHint}", hãy ưu tiên dữ liệu và ngữ cảnh phù hợp với khu vực này.` : systemBase
   const body = {
     systemInstruction: { role: 'system', parts: [{ text: system }] },
     contents: [
@@ -119,6 +120,12 @@ export async function sendAIMessage(input: string): Promise<{ message: AIMessage
         // 503 thường là tạm thời, nên thử model/endpoint khác
         if (r.status === 404 || r.status === 503) {
           continue // Thử model/endpoint tiếp theo
+        }
+        // For 429 (Too Many Requests), throw error immediately to let caller handle rate limiting
+        if (r.status === 429) {
+          const error: any = new Error('Rate limit exceeded (429 Too Many Requests)')
+          error.status = 429
+          throw error
         }
         // For other errors, stop and report
         if (r.status !== 200) {

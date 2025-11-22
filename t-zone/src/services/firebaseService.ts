@@ -4,19 +4,25 @@
  */
 
 import { db, auth } from '../lib/firebase'
-import { 
-  collection, 
-  query, 
-  where, 
-  getDocs, 
-  addDoc, 
+import {
+  collection,
+  query,
+  where,
+  getDocs,
+  addDoc,
   setDoc,
-  updateDoc, 
-  doc, 
+  updateDoc,
+  deleteDoc,
+  doc,
   orderBy,
   limit,
   getDoc,
-  getDocsFromServer
+  getDocsFromServer,
+  Timestamp,
+  QueryDocumentSnapshot,
+  DocumentData,
+  onSnapshot,
+  Query
 } from 'firebase/firestore'
 import { User } from 'firebase/auth'
 import { sendAIMessage } from './aiChat'
@@ -165,6 +171,8 @@ export interface Notification {
   type: 'info' | 'success' | 'warning' | 'error'
   isRead: boolean
   createdAt: Date
+  sentAt?: Date
+  scheduledFor?: Date
 }
 
 export interface MeditationItem {
@@ -233,6 +241,54 @@ export interface FoodItem {
   updatedAt?: Date
 }
 
+// ==================== HELPER FUNCTIONS ====================
+
+/**
+ * Lấy document ID cho user_challenge_state từ userId
+ * Format: chan_username (thay vì UID dài)
+ */
+async function getChallengeStateDocId(userId: string): Promise<string> {
+  try {
+    // Nếu userId đã là format chan_username, trả về luôn
+    if (userId.startsWith('chan_')) {
+      return userId
+    }
+    
+    // Thử tìm user document bằng userId (có thể là username hoặc UID)
+    const userRef = doc(db, 'users', userId)
+    const userDoc = await getDoc(userRef)
+    
+    if (userDoc.exists()) {
+      // userId là username, trả về chan_username
+      return `chan_${userId}`
+    }
+    
+    // Nếu không tìm thấy, thử query bằng uid field
+    const usersRef = collection(db, 'users')
+    const q = query(usersRef, where('uid', '==', userId), limit(1))
+    const snapshot = await getDocs(q)
+    
+    if (!snapshot.empty) {
+      // Tìm thấy user với uid, lấy username (document ID)
+      const username = snapshot.docs[0].id
+      return `chan_${username}`
+    }
+    
+    // Fallback: nếu userId ngắn (< 30 ký tự), giả định là username
+    if (userId.length < 30 && !userId.includes('@')) {
+      return `chan_${userId}`
+    }
+    
+    // Cuối cùng, nếu không tìm thấy, vẫn dùng userId (có thể là UID)
+    // Nhưng format thành chan_ để nhất quán
+    return `chan_${userId}`
+  } catch (error) {
+    console.error('Error getting challenge state doc ID:', error)
+    // Fallback: format thành chan_username
+    return userId.startsWith('chan_') ? userId : `chan_${userId}`
+  }
+}
+
 // ==================== FIREBASE SERVICE CLASS ====================
 
 class FirebaseService {
@@ -262,8 +318,9 @@ class FirebaseService {
   }
 
   async getUserChallenges(userId: string): Promise<UserChallenge[]> {
-    // Source of joined state: consolidated top-level doc user_challenge_state/{uid}
-    const ref = doc(db, 'user_challenge_state', userId)
+    // Source of joined state: consolidated top-level doc user_challenge_state/chan_{username}
+    const docId = await getChallengeStateDocId(userId)
+    const ref = doc(db, 'user_challenge_state', docId)
     const snap = await getDoc(ref)
     if (!snap.exists()) return []
     const state: any = snap.data() || {}
@@ -285,8 +342,9 @@ class FirebaseService {
   }
 
   async joinChallenge(userId: string, challengeId: string): Promise<UserChallenge> {
-    // Write joined state to user_challenge_state/{uid}
-    const ref = doc(db, 'user_challenge_state', userId)
+    // Write joined state to user_challenge_state/chan_{username}
+    const docId = await getChallengeStateDocId(userId)
+    const ref = doc(db, 'user_challenge_state', docId)
       const now = new Date()
     const snap = await getDoc(ref)
     const state: any = snap.exists() ? (snap.data() as any) : {}
@@ -372,7 +430,8 @@ class FirebaseService {
     try {
       const uid = auth.currentUser?.uid || ''
       if (uid) {
-        const consolidatedRef = doc(db, 'user_challenge_state', uid)
+        const docId = await getChallengeStateDocId(uid)
+        const consolidatedRef = doc(db, 'user_challenge_state', docId)
         const snap = await getDoc(consolidatedRef)
         const state: any = snap.exists() ? (snap.data() as any) : {}
           const entries = state.entries || {}
@@ -393,6 +452,72 @@ class FirebaseService {
       }
     } catch (err) {
       console.error('Mirror to user_challenge_state failed', err)
+    }
+  }
+
+  async applyChallengeActivityProgress(params: { userId?: string; activity: 'running' | 'meditation'; amount: number }): Promise<void> {
+    const { userId, activity, amount } = params
+    const uid = userId || auth.currentUser?.uid
+    if (!uid || !Number.isFinite(amount) || amount <= 0) {
+      return
+    }
+
+    try {
+      const docId = await getChallengeStateDocId(uid)
+      const stateRef = doc(db, 'user_challenge_state', docId)
+      const stateSnap = await getDoc(stateRef)
+      if (!stateSnap.exists()) return
+
+      const stateData = stateSnap.data() as any
+      const entriesObj = stateData?.entries || {}
+      const entries: any[] = Object.values(entriesObj)
+        .filter((entry: any) => entry && entry.challengeId && entry.status !== 'completed')
+      if (entries.length === 0) return
+
+      const metaCache = new Map<string, any>()
+      await Promise.all(entries.map(async entry => {
+        const challengeId = entry.challengeId
+        if (!challengeId || metaCache.has(challengeId)) return
+        try {
+          const snap = await getDoc(doc(db, 'challenges', challengeId))
+          if (snap.exists()) {
+            metaCache.set(challengeId, { id: snap.id, ...(snap.data() as any) })
+          }
+        } catch (err) {
+          console.warn('[applyChallengeActivityProgress] Failed to load challenge meta:', challengeId, err)
+        }
+      }))
+
+      for (const entry of entries) {
+        const challengeId = entry.challengeId
+        const meta = metaCache.get(challengeId)
+        if (!meta) continue
+
+        const type = String(meta.type || '').toLowerCase()
+        const progressMode = String(meta.progressMode || '').toLowerCase()
+        if (activity === 'running') {
+          const isRunningChallenge = type === 'running' || type === 'cardio' || progressMode === 'distance'
+          if (!isRunningChallenge) continue
+        } else if (activity === 'meditation') {
+          if (type !== 'meditation') continue
+        }
+
+        const targetValue = Number(meta.targetValue)
+        if (!Number.isFinite(targetValue) || targetValue <= 0) continue
+
+        const normalizedDelta = normalizeChallengeIncrement(amount, meta.targetUnit, activity)
+        if (normalizedDelta <= 0) continue
+
+        const previous = Number(entry.currentValue || 0)
+        const nextValue = Math.min(targetValue, previous + normalizedDelta)
+        if (nextValue <= previous + 1e-6) continue
+
+        const progress = Math.min(100, Math.round((nextValue / targetValue) * 100))
+        const entryId = entry.id || `${uid}:${challengeId}`
+        await this.updateChallengeProgress(entryId, progress, nextValue)
+      }
+    } catch (err) {
+      console.error('[applyChallengeActivityProgress] Unable to sync challenges:', err)
     }
   }
   
@@ -444,18 +569,54 @@ class FirebaseService {
       where('userId', '==', userId),
       limit(limitCount)
     )
-    const [logsSnap, runsSnap] = await Promise.all([
-      getDocs(qLogs),
-      // Bring in completed running sessions and map them to ActivityLog shape
-      getDocs(
-        query(
+    // Query running sessions - filter isCompleted in code to avoid index requirement
+    let runsQuery = query(
+      collection(db, 'running_sessions'),
+      where('userId', '==', userId),
+      orderBy('startTime', 'desc'),
+      limit(Math.max(limitCount * 2, 100))
+    )
+    
+    let runsSnap
+    try {
+      runsSnap = await getDocs(runsQuery)
+    } catch (err: any) {
+      // Fallback nếu cần index cho orderBy
+      if (err?.code === 'failed-precondition') {
+        runsQuery = query(
           collection(db, 'running_sessions'),
           where('userId', '==', userId),
-          where('isCompleted', '==', true),
-          limit(Math.max(limitCount, 50))
+          limit(Math.max(limitCount * 3, 150))
         )
-      )
+        runsSnap = await getDocs(runsQuery)
+      } else {
+        throw err
+      }
+    }
+    
+    const [logsSnap] = await Promise.all([
+      getDocs(qLogs)
     ])
+    
+    // Filter isCompleted in code and sort if needed
+    const completedRunsDocs = runsSnap.docs
+      .filter(doc => {
+        const data = doc.data()
+        return data.isCompleted === true
+      })
+      .sort((a, b) => {
+        const aTime = a.data().startTime?.toDate ? a.data().startTime.toDate().getTime() : 
+                     (a.data().startTime as Timestamp | undefined)?.toMillis?.() || 0
+        const bTime = b.data().startTime?.toDate ? b.data().startTime.toDate().getTime() : 
+                     (b.data().startTime as Timestamp | undefined)?.toMillis?.() || 0
+        return bTime - aTime
+      })
+      .slice(0, Math.max(limitCount, 50))
+    
+    // Create a mock snapshot for completed runs
+    runsSnap = {
+      docs: completedRunsDocs
+    } as any
 
     const logs = logsSnap.docs.map(d => ({
       id: d.id,
@@ -466,7 +627,7 @@ class FirebaseService {
     } as ActivityLog))
 
     // Map running_sessions to ActivityLog entries so Reports can include KM correctly
-    const runLogs: ActivityLog[] = runsSnap.docs.map(d => {
+    const runLogs: ActivityLog[] = runsSnap.docs.map((d: any) => {
       const data: any = d.data() || {}
       const end = data.endTime?.toDate?.() || data.updatedAt?.toDate?.() || new Date()
       const start = data.startTime?.toDate?.() || end
@@ -812,6 +973,13 @@ class FirebaseService {
   // Notification methods
   async getNotifications(userId: string, limitCount: number = 10): Promise<Notification[]> {
     // Prefer server reads. Some queries require a composite index; if missing, gracefully fallback.
+    const mapSnapshot = (snapshot: import('firebase/firestore').QuerySnapshot) => {
+      const normalized = snapshot.docs
+        .map((doc) => normalizeNotificationDoc(doc, userId))
+        .filter((notification): notification is Notification => notification !== null)
+
+      return dedupeNotifications(normalized).slice(0, limitCount)
+    }
     try {
       const qIndexed = query(
         collection(db, 'notifications'),
@@ -820,11 +988,7 @@ class FirebaseService {
         limit(limitCount)
       )
       const snapshot = await getDocsFromServer(qIndexed)
-      return snapshot.docs.map(doc => ({ 
-        id: doc.id, 
-        ...doc.data(),
-        createdAt: doc.data().createdAt?.toDate() || new Date()
-      } as Notification))
+      return mapSnapshot(snapshot)
     } catch (err: any) {
       // Missing composite index or other precondition: fall back without orderBy then sort client-side
       const isIndexMissing = (err && (err.code === 'failed-precondition' || String(err.message || '').includes('index')))
@@ -835,18 +999,84 @@ class FirebaseService {
         limit(limitCount)
       )
       const snapshot = await getDocsFromServer(qNoIndex)
-      const items = snapshot.docs.map(doc => ({ 
-        id: doc.id, 
-        ...doc.data(),
-        createdAt: doc.data().createdAt?.toDate() || new Date()
-      } as Notification))
+      const items = mapSnapshot(snapshot)
       return items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limitCount)
+    }
+  }
+
+  subscribeToNotifications(
+    userId: string,
+    limitCount: number,
+    onUpdate: (notifications: Notification[]) => void,
+    onError?: (error: any) => void
+  ): () => void {
+    if (!userId) {
+      return () => {}
+    }
+
+    const baseQuery = query(collection(db, 'notifications'), where('userId', '==', userId))
+    const orderedQuery = query(baseQuery, orderBy('createdAt', 'desc'), limit(limitCount))
+    const fallbackQuery = query(baseQuery, limit(limitCount))
+
+    let unsubscribe: (() => void) | null = null
+    let usingFallback = false
+
+    const attachListener = (targetQuery: Query) => {
+      if (unsubscribe) {
+        unsubscribe()
+      }
+      unsubscribe = onSnapshot(
+        targetQuery,
+        snapshot => {
+          const items = snapshot.docs
+            .map(doc => normalizeNotificationDoc(doc, userId))
+            .filter((notification): notification is Notification => notification !== null)
+          onUpdate(dedupeNotifications(items).slice(0, limitCount))
+        },
+        error => {
+          const isIndexMissing =
+            error?.code === 'failed-precondition' || String(error?.message || '').includes('index')
+          if (isIndexMissing && !usingFallback) {
+            usingFallback = true
+            attachListener(fallbackQuery)
+            return
+          }
+          console.error('[firebaseService] Notification listener error:', error)
+          onError?.(error)
+        }
+      )
+    }
+
+    attachListener(orderedQuery)
+
+    return () => {
+      if (unsubscribe) {
+        unsubscribe()
+        unsubscribe = null
+      }
     }
   }
 
   async markNotificationAsRead(notificationId: string): Promise<void> {
     const notificationRef = doc(db, 'notifications', notificationId)
     await updateDoc(notificationRef, { isRead: true })
+  }
+
+  async deleteNotification(notificationId: string): Promise<void> {
+    const notificationRef = doc(db, 'notifications', notificationId)
+    try {
+      await deleteDoc(notificationRef)
+    } catch (err) {
+      const uid = auth.currentUser?.uid
+      if (!uid) {
+        throw err
+      }
+      await updateDoc(notificationRef, {
+        [`hiddenFor.${uid}`]: true
+      }).catch((updateErr) => {
+        console.error('[deleteNotification] Unable to hide notification:', updateErr)
+      })
+    }
   }
 
   // User Stats methods
@@ -899,3 +1129,166 @@ class FirebaseService {
 // Export singleton instance
 export const firebaseService = new FirebaseService()
 export default firebaseService
+
+function normalizeNotificationDoc(doc: QueryDocumentSnapshot<DocumentData>, viewerUid?: string): Notification | null {
+  const data = doc.data()
+  const scheduledForDate = toDateSafe(data?.scheduledFor)
+  const sentAtDate = toDateSafe(data?.sentAt)
+
+  if (scheduledForDate && !sentAtDate) {
+    // Reminder/scheduled notification chưa gửi -> chưa hiển thị
+    return null
+  }
+
+  if (viewerUid) {
+    const hiddenFor = data?.hiddenFor
+    if (hiddenFor && (hiddenFor[viewerUid] || hiddenFor?.[String(viewerUid)])) {
+      return null
+    }
+  }
+
+  const createdAtDate = toDateSafe(data?.createdAt) ?? new Date()
+
+  const normalized = {
+    ...data,
+    message: data?.message ?? data?.body ?? data?.description ?? '',
+    isRead: Boolean(data?.isRead ?? data?.read ?? false),
+    read: Boolean(data?.isRead ?? data?.read ?? false),
+    createdAt: createdAtDate,
+    scheduledFor: scheduledForDate ?? undefined,
+    sentAt: sentAtDate ?? undefined,
+  }
+
+  const userId =
+    typeof data?.userId === 'string' && data.userId.trim().length > 0
+      ? data.userId.trim()
+      : typeof data?.uid === 'string' && data.uid.trim().length > 0
+        ? data.uid.trim()
+        : 'unknown'
+
+  const title = typeof data?.title === 'string' && data.title.trim().length > 0
+    ? data.title.trim()
+    : typeof data?.subject === 'string' && data.subject.trim().length > 0
+      ? data.subject.trim()
+      : 'Thông báo'
+
+  const type = ['info', 'success', 'warning', 'error'].includes(String(data?.type).toLowerCase())
+    ? (String(data?.type).toLowerCase() as Notification['type'])
+    : 'info'
+
+  const required: Notification = {
+    id: doc.id,
+    userId,
+    title,
+    message: String(normalized.message || ''),
+    type,
+    isRead: Boolean(normalized.isRead),
+    createdAt: normalized.createdAt,
+    sentAt: normalized.sentAt,
+    scheduledFor: normalized.scheduledFor,
+  }
+
+  return {
+    ...normalized,
+    ...required,
+  } as Notification
+}
+
+function toDateSafe(value: any): Date | null {
+  if (!value) return null
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value
+  }
+  if (value instanceof Timestamp) {
+    return value.toDate()
+  }
+  if (typeof value === 'number') {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? null : date
+  }
+  if (typeof value === 'string') {
+    const date = new Date(value)
+    return Number.isNaN(date.getTime()) ? null : date
+  }
+  if (typeof value?.toDate === 'function') {
+    try {
+      const date = value.toDate()
+      return date instanceof Date ? date : null
+    } catch {
+      return null
+    }
+  }
+  if (typeof value?.toMillis === 'function') {
+    try {
+      const millis = value.toMillis()
+      const date = new Date(millis)
+      return Number.isNaN(date.getTime()) ? null : date
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+function dedupeNotifications(notifications: Notification[]): Notification[] {
+  const unique: Notification[] = []
+  const seen = new Set<string>()
+
+  for (const notification of notifications) {
+    const adminId = (notification as any)?.adminNotificationId
+    const timestampBucket = notification.createdAt
+      ? Math.floor(notification.createdAt.getTime() / 5000)
+      : null
+    const fallbackKey = [
+      notification.userId,
+      (notification.title || '').trim().toLowerCase(),
+      (notification.message || '').trim().toLowerCase(),
+      (notification as any)?.link || '',
+      timestampBucket ?? notification.id
+    ].join('|')
+
+    const key = adminId
+      ? `admin:${notification.userId}:${adminId}`
+      : `doc:${notification.id}`
+
+    const compositeKey = adminId ? key : fallbackKey
+
+    if (seen.has(compositeKey)) {
+      continue
+    }
+    seen.add(compositeKey)
+    unique.push(notification)
+  }
+
+  return unique
+}
+
+function normalizeChallengeIncrement(amount: number, targetUnitRaw: string | undefined, activity: 'running' | 'meditation'): number {
+  if (!Number.isFinite(amount) || amount <= 0) return 0
+  const unit = (targetUnitRaw || '').toLowerCase().trim()
+
+  if (activity === 'running') {
+    if (!unit || unit.includes('km') || unit.includes('kil')) {
+      return amount
+    }
+    if (unit === 'm' || unit.includes('meter') || unit.includes('met')) {
+      return amount * 1000
+    }
+    if (unit.includes('mile') || unit === 'mi') {
+      return amount / 1.60934
+    }
+    return amount
+  }
+
+  if (activity === 'meditation') {
+    if (unit.includes('giờ') || unit.includes('hour')) {
+      return amount / 60
+    }
+    if (unit.includes('buổi') || unit.includes('session') || unit.includes('lần')) {
+      return 1
+    }
+    return amount
+  }
+
+  return amount
+}

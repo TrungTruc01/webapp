@@ -32,6 +32,12 @@ service cloud.firestore {
               request.auth.token.email.split('@')[0] == username);
     }
     
+    // Helper: check if user owns the document (by uid match)
+    // Use uid as document ID instead of username for better security
+    function ownsUserDocument(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
     // Helper function to check if user is admin (simplified)
     function isAdmin() {
       return isAuthenticated();
@@ -52,8 +58,14 @@ service cloud.firestore {
 
       // Per-user favorites subcollection
       // Users can read/write only their own favorites
+      // Support both username and uid as document ID
       match /favorites/{favoriteId} {
-        allow read, write: if isAuthenticated() && isSelf(username);
+        // Read: allow if user owns the parent document
+        allow read: if ownsUserDocument(username);
+        // Create/Update: allow if user owns the parent document
+        allow create, update: if ownsUserDocument(username);
+        // Delete: allow if user owns the parent document (resource may be null on delete)
+        allow delete: if ownsUserDocument(username);
       }
 
       // Per-user workout favorites subcollection
@@ -61,17 +73,23 @@ service cloud.firestore {
       // Support both username and uid as document ID
       match /workout_favorites/{favoriteId} {
         // Read: allow if user owns the parent document
-        allow read: if isAuthenticated() && (
-          request.auth.uid == username || isSelf(username)
-        );
+        allow read: if ownsUserDocument(username);
         // Create/Update: allow if user owns the parent document
-        allow create, update: if isAuthenticated() && (
-          request.auth.uid == username || isSelf(username)
-        );
+        allow create, update: if ownsUserDocument(username);
         // Delete: allow if user owns the parent document (resource may be null on delete)
-        allow delete: if isAuthenticated() && (
-          request.auth.uid == username || isSelf(username)
-        );
+        allow delete: if ownsUserDocument(username);
+      }
+
+      // Per-user challenge favorites subcollection
+      // Users can read/write only their own challenge favorites
+      // Support both username and uid as document ID
+      match /challenge_favorites/{favoriteId} {
+        // Read: allow if user owns the parent document
+        allow read: if ownsUserDocument(username);
+        // Create/Update: allow if user owns the parent document
+        allow create, update: if ownsUserDocument(username);
+        // Delete: allow if user owns the parent document (resource may be null on delete)
+        allow delete: if ownsUserDocument(username);
       }
 
       // Survey data subcollection - users can read/write their own survey data
@@ -207,6 +225,39 @@ service cloud.firestore {
       allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
       allow update, delete: if isAuthenticated() && 
                                (request.auth.uid == resource.data.userId || isAdmin());
+    }
+    
+    // Workout favorites - top-level collection with userId field
+    match /workout_favorites/{favoriteId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+    }
+    
+    // Exercise favorites - top-level collection with userId field
+    match /favorites/{favoriteId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+    }
+    
+    // Challenge favorites - top-level collection with userId field
+    match /challenge_favorites/{favoriteId} {
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
+      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid || isAdmin()
+      );
     }
     
     // User reminders - users can read/write their own reminder settings

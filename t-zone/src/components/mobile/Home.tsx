@@ -1,9 +1,14 @@
 import { AppBar, Avatar, BottomNavigation, BottomNavigationAction, Box, Container, IconButton, Stack, Typography } from '@mui/material'
-import { useUserProfile, useAuth } from '../../hooks/useFirebase'
+import { alpha } from '@mui/material/styles'
+import { doc, onSnapshot } from 'firebase/firestore'
+import { db } from '../../lib/firebase'
+import { useUserProfile, useAuth, useChallenges } from '../../hooks/useFirebase'
 import { useUserData } from '../../services/userData'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import SearchIcon from '@mui/icons-material/Search'
+import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
+import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos'
 import { Notifications } from './Notifications'
 import { SearchOverlay } from './SearchOverlay'
 import FitnessCenterIcon from '@mui/icons-material/FitnessCenter'
@@ -27,7 +32,16 @@ import { Meditation } from './Meditation'
 import { Workout } from './Workout'
 import { Nutrition } from './Nutrition'
 import { Smartwatch } from './Smartwatch'
+import { RunHistory } from './RunHistory'
 import { SurveyProvider, SurveyPrompt } from '../survey';
+
+const LEVELS = [
+  { name: 'Đồng', color: '#CD7F32', minXP: 0 },
+  { name: 'Bạc', color: '#C0C0C0', minXP: 1000 },
+  { name: 'Vàng', color: '#FFD700', minXP: 3000 },
+  { name: 'Bạch kim', color: '#E8E8E8', minXP: 5000 },
+  { name: 'Kim cương', color: '#B9F2FF', minXP: 7000 },
+]
 
 export function Home() {
   const [showUtilities, setShowUtilities] = useState(false)
@@ -36,7 +50,46 @@ export function Home() {
   const location = useLocation()
   const { user } = useAuth()
   const { profile } = useUserProfile()
-  const { data: userData } = useUserData()
+  const { data: userData, username } = useUserData()
+  const [xpLevel, setXpLevel] = useState(LEVELS[0])
+  const { challenges, loading: challengesLoading } = useChallenges()
+  const [currentChallengeIndex, setCurrentChallengeIndex] = useState(1) // Start at 1 because we duplicate first slide at start
+  const [isTransitioning, setIsTransitioning] = useState(true)
+  const carouselRef = useRef<HTMLDivElement>(null)
+  const touchStartX = useRef<number | null>(null)
+  const touchEndX = useRef<number | null>(null)
+  const autoPlayPausedRef = useRef<boolean>(false)
+  const autoPlayTimerRef = useRef<number | null>(null)
+
+  // Swipe gesture handlers
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartX.current = e.touches[0].clientX
+  }
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    touchEndX.current = e.touches[0].clientX
+  }
+
+  const handleTouchEnd = () => {
+    if (!touchStartX.current || !touchEndX.current) return
+    
+    const distance = touchStartX.current - touchEndX.current
+    const minSwipeDistance = 50
+    
+    if (Math.abs(distance) > minSwipeDistance) {
+      pauseAutoPlay()
+      if (distance > 0) {
+        // Swipe left - next (seamless loop handled by useEffect)
+        setCurrentChallengeIndex(prev => prev + 1)
+      } else {
+        // Swipe right - previous (seamless loop handled by useEffect)
+        setCurrentChallengeIndex(prev => prev - 1)
+      }
+    }
+    
+    touchStartX.current = null
+    touchEndX.current = null
+  }
   const isExplore = location.pathname.startsWith('/explore')
   const isChallenges = location.pathname.startsWith('/challenges')
   const isRanking = location.pathname.startsWith('/ranking')
@@ -47,13 +100,13 @@ export function Home() {
   const isEditProfile = location.pathname.startsWith('/edit-profile')
   const isAchievements = location.pathname.startsWith('/profile/achievements')
   const isReportsCalendar = location.pathname.startsWith('/reports/calendar')
-  const isRunActivity = location.pathname.startsWith('/run')
+  const isRunHistory = location.pathname.startsWith('/runhistory')
+  const isRunActivity = location.pathname === '/run' || location.pathname.startsWith('/run?')
   const isMeditation = location.pathname.startsWith('/meditation')
   const isWorkout = location.pathname.startsWith('/workout')
   const isCalendar = location.pathname.startsWith('/calendar')
   const isNutrition = location.pathname.startsWith('/nutrition')
   const isSmartwatch = location.pathname.startsWith('/smartwatch')
-  const isRunHistory = location.pathname.startsWith('/runhistory')
   const isHome = !isExplore && !isChallenges && !isRanking && !isReports && !isProfile && !isSettings && !isPersonal && !isEditProfile && !isAchievements && !isReportsCalendar && !isRunActivity && !isMeditation && !isWorkout && !isCalendar && !isNutrition && !isSmartwatch && !isRunHistory
   
   const hideBottomNav = isSettings || isPersonal || isEditProfile || isAchievements || isRunActivity || isMeditation || isWorkout || isCalendar || isRanking || isNutrition || isSmartwatch || isRunHistory
@@ -65,6 +118,77 @@ export function Home() {
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
     }
   }, [isHome, location.pathname])
+
+  // Handle seamless loop - jump to real slide when reaching duplicates
+  useEffect(() => {
+    if (challenges.length === 0) return
+    const displayedChallenges = challenges.slice(0, 5)
+    const totalSlides = displayedChallenges.length + 2 // +2 for duplicates
+    const realMaxIndex = displayedChallenges.length - 1
+    
+    // If at duplicate last slide (index = totalSlides - 1), jump to real first (index = 1)
+    if (currentChallengeIndex === totalSlides - 1) {
+      setIsTransitioning(false)
+      setTimeout(() => {
+        setCurrentChallengeIndex(1)
+        setTimeout(() => setIsTransitioning(true), 50)
+      }, 300)
+    }
+    // If at duplicate first slide (index = 0), jump to real last (index = realMaxIndex + 1)
+    else if (currentChallengeIndex === 0) {
+      setIsTransitioning(false)
+      setTimeout(() => {
+        setCurrentChallengeIndex(realMaxIndex + 1)
+        setTimeout(() => setIsTransitioning(true), 50)
+      }, 300)
+    }
+  }, [currentChallengeIndex, challenges.length])
+  
+  // Reset carousel index when challenges change
+  useEffect(() => {
+    if (challenges.length > 0) {
+      setCurrentChallengeIndex(1) // Reset to first real slide
+    }
+  }, [challenges.length])
+
+  // Auto-play carousel
+  useEffect(() => {
+    if (challenges.length <= 1) return // Don't auto-play if only one or no challenges
+    
+    const displayedChallenges = challenges.slice(0, 5)
+    const totalSlides = displayedChallenges.length + 2 // +2 for duplicates
+    if (totalSlides <= 2) return
+
+    // Clear any existing timer
+    if (autoPlayTimerRef.current) {
+      clearInterval(autoPlayTimerRef.current)
+      autoPlayTimerRef.current = null
+    }
+
+    // Start auto-play
+    autoPlayTimerRef.current = window.setInterval(() => {
+      // Only advance if not paused
+      if (!autoPlayPausedRef.current) {
+        setCurrentChallengeIndex(prev => prev + 1) // Just increment, loop logic handled by useEffect
+      }
+    }, 4000) // Change slide every 4 seconds
+
+    return () => {
+      if (autoPlayTimerRef.current) {
+        clearInterval(autoPlayTimerRef.current)
+        autoPlayTimerRef.current = null
+      }
+    }
+  }, [challenges.length])
+
+  // Pause auto-play on user interaction
+  const pauseAutoPlay = () => {
+    autoPlayPausedRef.current = true
+    // Resume after 8 seconds of no interaction
+    setTimeout(() => {
+      autoPlayPausedRef.current = false
+    }, 8000)
+  }
   const displayName =
     userData?.fullName ||
     userData?.name ||
@@ -76,10 +200,36 @@ export function Home() {
     'T-Zone User'
 
   const displayInitial = (displayName || 'T').toString().trim().charAt(0).toUpperCase()
+  const levelColor = xpLevel.color
+  useEffect(() => {
+    if (!username) {
+      setXpLevel(LEVELS[0])
+      return
+    }
+
+    const xpDocId = `XP_${username}`
+    const xpRef = doc(db, 'XP_user', xpDocId)
+    const unsubscribe = onSnapshot(xpRef, (snapshot) => {
+      const data = snapshot.data()
+      const xpValue = data && typeof data.xp === 'number' ? data.xp : 0
+      const level = [...LEVELS].reverse().find((lvl) => xpValue >= lvl.minXP) ?? LEVELS[0]
+      setXpLevel(level)
+    }, () => {
+      setXpLevel(LEVELS[0])
+    })
+
+    return () => unsubscribe()
+  }, [username])
+
+  const avatarBorderColor = alpha(levelColor, 0.5)
+  const avatarShadowColor = alpha(levelColor, 0.45)
+  const avatarBackground = userData?.avatarUrl
+    ? 'transparent'
+    : `linear-gradient(135deg, ${alpha(levelColor, 0.45)}, ${alpha(levelColor, 0.75)})`
 
   return (
     <SurveyProvider userId={user?.uid || undefined}>
-      <Box sx={{ pb: 8 }}>
+      <Box sx={{ pb: isRunHistory ? 0 : 8, bgcolor: isRunHistory ? '#050507' : 'transparent', minHeight: isRunHistory ? '100vh' : 'auto' }}>
         {isHome && (
           <AppBar 
             position="sticky" 
@@ -106,10 +256,9 @@ export function Home() {
                       sx={{ 
                         width: 40, 
                         height: 40, 
-                        border: '2px solid',
-                        borderColor: 'rgba(16, 185, 129, 0.5)',
-                        boxShadow: '0 0 15px rgba(16, 185, 129, 0.3)',
-                        bgcolor: userData?.avatarUrl ? 'transparent' : 'linear-gradient(135deg, #10b981, #14b8a6)'
+                        border: `2px solid ${avatarBorderColor}`,
+                        boxShadow: `0 0 15px ${avatarShadowColor}`,
+                        bgcolor: avatarBackground
                       }}
                     >
                       {userData?.avatarUrl ? null : (
@@ -125,7 +274,7 @@ export function Home() {
                       borderRadius: '50%',
                       bgcolor: '#10b981',
                       border: '2px solid #0a0e14',
-                      boxShadow: '0 0 8px rgba(16, 185, 129, 0.6)'
+                      boxShadow: `0 0 8px ${avatarShadowColor}`
                     }} />
                   </Box>
                   <Box>
@@ -159,7 +308,16 @@ export function Home() {
           </AppBar>
         )}
 
-        <Container maxWidth={false} sx={{ px: 2, py: 2, pb: 12 }}>
+        <Container
+          maxWidth={false}
+          sx={{
+            px: isRunHistory ? 0 : 2,
+            py: isRunHistory ? 0 : 2,
+            pb: isRunHistory ? 0 : 12,
+            bgcolor: isRunHistory ? '#050507' : 'transparent',
+            minHeight: isRunHistory ? '100vh' : 'auto'
+          }}
+        >
           {isHome && <SurveyPrompt />}
           {isExplore ? (
             <Workout />
@@ -194,71 +352,195 @@ export function Home() {
           ) : isSmartwatch ? (
             <Smartwatch />
           ) : isRunHistory ? (
-            <div style={{ padding: '20px', textAlign: 'center', minHeight: '100vh', backgroundColor: '#0E0E0E' }}>
-              <h1 style={{ color: 'white', fontSize: '24px', marginBottom: '20px' }}>🎉 ĐÃ CHUYỂN ĐẾN TRANG LỊCH SỬ!</h1>
-              <p style={{ color: 'white', fontSize: '16px', marginBottom: '20px' }}>URL: {location.pathname}</p>
-              <div style={{ backgroundColor: '#1f2937', padding: '20px', borderRadius: '8px', marginBottom: '20px' }}>
-                <h2 style={{ color: 'white', marginBottom: '10px' }}>Thống kê tổng quát</h2>
-                <p style={{ color: '#d1d5db' }}>• Tổng quãng đường: 156.8 km</p>
-                <p style={{ color: '#d1d5db' }}>• Tổng thời gian: 24:35:42</p>
-                <p style={{ color: '#d1d5db' }}>• Tổng calories: 12,450</p>
-              </div>
-              <div style={{ backgroundColor: '#1f2937', padding: '20px', borderRadius: '8px' }}>
-                <h2 style={{ color: 'white', marginBottom: '10px' }}>Hoạt động gần đây</h2>
-                <p style={{ color: '#d1d5db' }}>• Chạy bộ - 14/10/2024: 3.2 km, 18:45, 245 cal</p>
-                <p style={{ color: '#d1d5db' }}>• Chạy bộ - 13/10/2024: 7.5 km, 42:30, 580 cal</p>
-              </div>
-            </div>
+            <RunHistory />
           ) : (
             <>
-              <Box onClick={()=>navigate('/challenges')} sx={{ 
-                mb: 2.5, 
-                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)',
-                backdropFilter: 'blur(16px)',
-                borderRadius: '20px',
-                border: '1px solid rgba(16, 185, 129, 0.3)',
-                p: 2,
-                boxShadow: '0 8px 24px rgba(16, 185, 129, 0.15), 0 0 40px rgba(16, 185, 129, 0.1)',
-                position: 'relative',
-                overflow: 'hidden',
-                cursor: 'pointer',
-                transition: 'transform 0.2s ease',
-                '&:hover': { transform: 'translateY(-2px)' }
-              }}>
-                <Box sx={{
-                  position: 'absolute',
-                  top: -50,
-                  right: -50,
-                  width: 150,
-                  height: 150,
-                  borderRadius: '50%',
-                  background: 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 70%)',
-                  filter: 'blur(40px)'
-                }} />
-                <Stack direction="row" alignItems="center" spacing={1.5} sx={{ position: 'relative' }}>
-                  <Box sx={{
-                    width: 48,
-                    height: 48,
-                    borderRadius: '16px',
-                    background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '24px',
-                    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
-                  }}>
-                    🏆
+              {/* Challenges Carousel */}
+              {!challengesLoading && challenges.length > 0 && (() => {
+                const displayedChallenges = challenges.slice(0, 5)
+                // Create infinite loop by duplicating first and last slides
+                const infiniteChallenges = [
+                  displayedChallenges[displayedChallenges.length - 1], // Duplicate last at start
+                  ...displayedChallenges,
+                  displayedChallenges[0] // Duplicate first at end
+                ]
+                const realMaxIndex = displayedChallenges.length - 1
+                // Calculate display index for dots (0-based for real slides)
+                const displayIndex = currentChallengeIndex === 0 
+                  ? realMaxIndex 
+                  : currentChallengeIndex === infiniteChallenges.length - 1 
+                    ? 0 
+                    : currentChallengeIndex - 1
+                
+                return (
+                <Box sx={{ mb: 2.5, position: 'relative' }}>
+                  <Box
+                    ref={carouselRef}
+                    onTouchStart={handleTouchStart}
+                    onTouchMove={handleTouchMove}
+                    onTouchEnd={handleTouchEnd}
+                    onMouseEnter={() => {
+                      autoPlayPausedRef.current = true
+                    }}
+                    onMouseLeave={() => {
+                      autoPlayPausedRef.current = false
+                    }}
+                    sx={{
+                      position: 'relative',
+                      overflow: 'hidden',
+                      borderRadius: '20px',
+                      touchAction: 'pan-x'
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        transition: isTransitioning ? 'transform 0.3s ease-in-out' : 'none',
+                        transform: `translateX(-${currentChallengeIndex * 100}%)`,
+                        willChange: 'transform'
+                      }}
+                    >
+                      {infiniteChallenges.map((challenge, idx) => (
+                        <Box
+                          key={`${challenge.id}-${idx}`}
+                          onClick={() => navigate('/challenges')}
+                          sx={{
+                            minWidth: '100%',
+                            background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)',
+                            backdropFilter: 'blur(16px)',
+                            borderRadius: '20px',
+                            border: '1px solid rgba(16, 185, 129, 0.3)',
+                            p: 2,
+                            boxShadow: '0 8px 24px rgba(16, 185, 129, 0.15), 0 0 40px rgba(16, 185, 129, 0.1)',
+                            position: 'relative',
+                            overflow: 'hidden',
+                            cursor: 'pointer',
+                            transition: 'transform 0.2s ease',
+                            '&:hover': { transform: 'translateY(-2px)' }
+                          }}
+                        >
+                          <Box sx={{
+                            position: 'absolute',
+                            top: -50,
+                            right: -50,
+                            width: 150,
+                            height: 150,
+                            borderRadius: '50%',
+                            background: 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 70%)',
+                            filter: 'blur(40px)'
+                          }} />
+                          <Stack direction="row" alignItems="center" spacing={1.5} sx={{ position: 'relative' }}>
+                            <Box sx={{
+                              width: 48,
+                              height: 48,
+                              borderRadius: '16px',
+                              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '24px',
+                              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
+                            }}>
+                              {challenge.type === 'running' ? '🏃' : 
+                               challenge.type === 'meditation' ? '🧘' : 
+                               challenge.type === 'workout' ? '💪' : 
+                               challenge.type === 'nutrition' ? '🥗' : 
+                               challenge.type === 'cardio' ? '🔥' : '🏆'}
+                            </Box>
+                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                              <Typography variant="subtitle1" fontWeight={800} sx={{ fontSize: '15px', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {challenge.title}
+                              </Typography>
+                              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {challenge.description || `Hoàn thành nhận ${challenge.reward || 'phần thưởng'} 🎁`}
+                              </Typography>
+                            </Box>
+                          </Stack>
+                        </Box>
+                      ))}
+                    </Box>
                   </Box>
-                  <Box sx={{ flex: 1 }}>
-                    <Typography variant="subtitle1" fontWeight={800} sx={{ fontSize: '15px', lineHeight: 1.3 }}>
-                      Thử thách chạy 5Km đầu năm
-                    </Typography>
-                    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px' }}>
-                      Hoàn thành nhận quà 🎁
-                    </Typography>
-                  </Box>
-                </Stack>
-              </Box>
+                  
+                  {/* Navigation buttons - Always show for infinite loop */}
+                  {displayedChallenges.length > 1 && (
+                    <>
+                      <IconButton
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          pauseAutoPlay()
+                          setCurrentChallengeIndex(prev => prev - 1) // Seamless loop handled by useEffect
+                        }}
+                        sx={{
+                          position: 'absolute',
+                          left: 8,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          bgcolor: 'transparent',
+                          color: '#fff',
+                          zIndex: 2,
+                          p: 0,
+                          minWidth: 'auto',
+                          width: 'auto',
+                          height: 'auto',
+                          '&:hover': { bgcolor: 'transparent' }
+                        }}
+                      >
+                        <ArrowBackIosNewIcon sx={{ fontSize: 18 }} />
+                      </IconButton>
+                      <IconButton
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          pauseAutoPlay()
+                          setCurrentChallengeIndex(prev => prev + 1) // Seamless loop handled by useEffect
+                        }}
+                        sx={{
+                          position: 'absolute',
+                          right: 8,
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          bgcolor: 'transparent',
+                          color: '#fff',
+                          zIndex: 2,
+                          p: 0,
+                          minWidth: 'auto',
+                          width: 'auto',
+                          height: 'auto',
+                          '&:hover': { bgcolor: 'transparent' }
+                        }}
+                      >
+                        <ArrowForwardIosIcon sx={{ fontSize: 18 }} />
+                      </IconButton>
+                      
+                      {/* Dots indicator */}
+                      <Stack
+                        direction="row"
+                        spacing={0.5}
+                        justifyContent="center"
+                        sx={{ mt: 1.5 }}
+                      >
+                        {displayedChallenges.map((_, index) => (
+                          <Box
+                            key={index}
+                            onClick={() => {
+                              pauseAutoPlay()
+                              setCurrentChallengeIndex(index + 1) // +1 because first slide is duplicate
+                            }}
+                            sx={{
+                              width: displayIndex === index ? 24 : 8,
+                              height: 8,
+                              borderRadius: 4,
+                              bgcolor: displayIndex === index ? '#10b981' : 'rgba(255, 255, 255, 0.3)',
+                              cursor: 'pointer',
+                              transition: 'all 0.3s ease'
+                            }}
+                          />
+                        ))}
+                      </Stack>
+                    </>
+                  )}
+                </Box>
+                )
+              })()}
               <Dash showUtilities={showUtilities} onToggleUtilities={() => setShowUtilities(!showUtilities)} />
             </>
           )}
@@ -300,20 +582,22 @@ export function Home() {
                   fontSize: 24, 
                   opacity: 0.6, 
                   transition: 'all 0.3s ease',
-                  filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))'
+                  filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))',
+                  color: 'rgba(255, 255, 255, 0.6)'
                 },
                 '& .Mui-selected .MuiSvgIcon-root': { 
                   fontSize: 32, 
                   opacity: 1, 
                   filter: 'drop-shadow(0 0 8px rgba(16, 185, 129, 0.8))',
-                  color: '#10b981'
+                  color: 'rgba(255, 255, 255, 0.95)'
                 },
                 '& .MuiBottomNavigationAction-label': { 
                   fontSize: '0.7rem', 
                   opacity: 0.7, 
                   whiteSpace: 'nowrap',
                   transition: 'all 0.3s ease',
-                  fontWeight: 500
+                  fontWeight: 500,
+                  color: 'rgba(255, 255, 255, 0.7)'
                 },
                 '& .Mui-selected .MuiBottomNavigationAction-label': { 
                   fontSize: '0.75rem', 
@@ -328,7 +612,7 @@ export function Home() {
               }}
             >
               <BottomNavigationAction label="Trang chủ" icon={<HomeIcon />} />
-              <BottomNavigationAction label="Luyện tập" icon={<FitnessCenterIcon />} />
+              <BottomNavigationAction label="Tập luyện" icon={<FitnessCenterIcon />} />
               <BottomNavigationAction label="Thử thách" icon={<EmojiEventsIcon />} />
               <BottomNavigationAction label="Báo cáo" icon={<TimelineIcon />} />
               <BottomNavigationAction label="Cá nhân" icon={<PersonIcon />} />

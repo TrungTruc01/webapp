@@ -246,25 +246,17 @@ export class AchievementService {
    */
   async calculateTotalSessions(userId: string): Promise<number> {
     try {
-      const [workoutSnap, runningSnap, meditationSnap, activitySnap] = await Promise.all([
+      const [workoutSnap, runningSnap, meditationSnap] = await Promise.all([
         getDocs(query(collection(db, 'workout_sessions'), where('userId', '==', userId))),
         getDocs(query(collection(db, 'running_sessions'), where('userId', '==', userId), where('isCompleted', '==', true))),
-        getDocs(query(collection(db, 'meditation_sessions'), where('userId', '==', userId))),
-        getDocs(query(collection(db, 'activity_logs'), where('userId', '==', userId)))
+        getDocs(query(collection(db, 'meditation_sessions'), where('userId', '==', userId)))
       ])
 
-      // Đếm sessions từ các collections
       const workoutCount = workoutSnap.size
       const runningCount = runningSnap.size
       const meditationCount = meditationSnap.size
-      
-      // Đếm các activity_logs có type là workout, meditation (tránh trùng với running_sessions)
-      const activityCount = activitySnap.docs.filter(doc => {
-        const data = doc.data()
-        return data.type === 'workout' || data.type === 'meditation'
-      }).length
 
-      return workoutCount + runningCount + meditationCount + activityCount
+      return workoutCount + runningCount + meditationCount
     } catch (error) {
       console.error('Error calculating total sessions:', error)
       return 0
@@ -276,24 +268,35 @@ export class AchievementService {
    */
   async calculateTotalCalories(userId: string): Promise<number> {
     try {
-      const [runningSnap, activitySnap] = await Promise.all([
+      const [runningSnap, workoutSnap, activitySnap] = await Promise.all([
         getDocs(query(collection(db, 'running_sessions'), where('userId', '==', userId), where('isCompleted', '==', true))),
+        getDocs(query(collection(db, 'workout_sessions'), where('userId', '==', userId))),
         getDocs(query(collection(db, 'activity_logs'), where('userId', '==', userId)))
       ])
 
       let totalCalories = 0
 
-      // Calories từ running_sessions
-      runningSnap.docs.forEach(doc => {
-        const data = doc.data()
-        const calories = Number(data.calories || 0)
-        totalCalories += calories
-      })
+      const addCalories = (docs: any[]) => {
+        docs.forEach(doc => {
+          const data = doc.data()
+          const calories = Number(data.calories || 0)
+          if (Number.isFinite(calories)) {
+            totalCalories += calories
+          }
+        })
+      }
 
-      // Calories từ activity_logs
+      addCalories(runningSnap.docs)
+      addCalories(workoutSnap.docs)
+
       activitySnap.docs.forEach(doc => {
         const data = doc.data()
         const calories = Number(data.calories || 0)
+        const type = String(data.type || '').toLowerCase()
+        if (!Number.isFinite(calories)) return
+        if (type === 'running' || type === 'workout') {
+          return
+        }
         totalCalories += calories
       })
 
@@ -320,11 +323,13 @@ export class AchievementService {
       let totalDistance = 0
       runningSnap.docs.forEach(doc => {
         const data = doc.data()
-        const distance = Number(data.distance || 0) // distance in km
-        totalDistance += distance
+        const distance = Number(data.distance || 0)
+        if (Number.isFinite(distance)) {
+          totalDistance += distance
+        }
       })
 
-      return Math.round(totalDistance * 100) / 100 // Làm tròn 2 chữ số
+      return Math.round(totalDistance * 100) / 100
     } catch (error) {
       console.error('Error calculating total distance:', error)
       return 0

@@ -1,266 +1,301 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   Box,
-  Container,
-  IconButton,
   Stack,
   Typography,
+  IconButton,
+  ToggleButtonGroup,
+  ToggleButton,
   Paper,
-  Chip,
-  Avatar
+  CircularProgress,
 } from '@mui/material'
 import {
   ArrowBackIosNew,
-  Share,
-  Map,
-  Timer,
-  Speed,
-  LocalFireDepartment
+  AccessTime,
+  Map as MapIcon,
+  LocalFireDepartment,
+
+ 
+  DirectionsRun,
+  ChevronRight,
 } from '@mui/icons-material'
-import { useNavigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
-import { runningService, RunningSession, RoutePoint } from '../../services/runningService'
-import { MapContainer, TileLayer, Polyline } from 'react-leaflet'
-import { LatLngTuple } from 'leaflet'
+import { runningService, RunningSession } from '../../services/runningService'
+
+type SessionDisplay = {
+  id: string
+  date: Date
+  distance: number
+  duration: number
+  calories: number
+}
+
+type PeriodBlock = {
+  key: string
+  label: string
+  totalDistance: number
+  totalDuration: number
+  totalCalories: number
+  sessions: SessionDisplay[]
+}
+
+const formatDuration = (seconds: number) => {
+  const hrs = Math.floor(seconds / 3600)
+  const mins = Math.floor((seconds % 3600) / 60)
+  const secs = seconds % 60
+  const pad = (val: number) => val.toString().padStart(2, '0')
+  return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${mins}:${pad(secs)}`
+}
+
+const formatDateShort = (date: Date) => {
+  return date.toLocaleDateString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: '2-digit'
+  })
+}
+
+const startOfWeek = (date: Date) => {
+  const d = new Date(date)
+  const diff = (d.getDay() + 6) % 7
+  d.setDate(d.getDate() - diff)
+  d.setHours(0, 0, 0, 0)
+  return d
+}
+
+const startOfMonth = (date: Date) => {
+  const d = new Date(date.getFullYear(), date.getMonth(), 1)
+  d.setHours(0, 0, 0, 0)
+  return d
+}
+
+const formatWeekLabel = (start: Date) => {
+  const end = new Date(start)
+  end.setDate(start.getDate() + 6)
+  return `${start.toLocaleDateString('vi-VN', { day: 'numeric', month: 'numeric' })} - ${end.toLocaleDateString('vi-VN', { day: 'numeric', month: 'numeric' })}`
+}
+
+const formatMonthLabel = (start: Date) => {
+  return start.toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' })
+}
+
+const buildBlocks = (sessions: SessionDisplay[], mode: 'week' | 'month'): PeriodBlock[] => {
+  const map = new Map<string, PeriodBlock>()
+  sessions.forEach(session => {
+    const keyDate = mode === 'week' ? startOfWeek(session.date) : startOfMonth(session.date)
+    const key = `${mode}-${keyDate.toISOString()}`
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        label: mode === 'week' ? formatWeekLabel(keyDate) : formatMonthLabel(keyDate),
+        totalDistance: 0,
+        totalDuration: 0,
+        totalCalories: 0,
+        sessions: [],
+      })
+    }
+    const block = map.get(key)!
+    block.sessions.push(session)
+    block.totalDistance += session.distance
+    block.totalDuration += session.duration
+    block.totalCalories += session.calories
+  })
+
+  return Array.from(map.values()).sort((a, b) => {
+    const aDate = new Date(a.key.split('-')[1] || '')
+    const bDate = new Date(b.key.split('-')[1] || '')
+    return bDate.getTime() - aDate.getTime()
+  })
+}
 
 export function RunHistory() {
   const navigate = useNavigate()
-  const [sessions, setSessions] = useState<RunningSession[]>([])
-  const [stats, setStats] = useState<any>(null)
+  const [sessions, setSessions] = useState<SessionDisplay[]>([])
   const [loading, setLoading] = useState(true)
+  const [viewMode, setViewMode] = useState<'week' | 'month'>('week')
 
   useEffect(() => {
-    const loadData = async () => {
+    const load = async () => {
       try {
         setLoading(true)
-        const userSessions = await runningService.getUserSessions()
-        setSessions(userSessions)
-
-        const userStats = await runningService.getUserStats()
-        setStats(userStats)
-      } catch (error) {
-        console.error('Error loading run history:', error)
+        const userSessions: RunningSession[] = await runningService.getUserSessions()
+        const normalized: SessionDisplay[] = userSessions.map((session, idx) => {
+          const ts: any = session.startTime
+          const date =
+            ts?.toDate?.() ||
+            (typeof ts?.seconds === 'number' ? new Date(ts.seconds * 1000) : new Date())
+          return {
+            id: session.id || `session-${idx}`,
+            date,
+            distance: session.distance || 0,
+            duration: session.duration || 0,
+            calories: session.calories || 0,
+          }
+        })
+        normalized.sort((a, b) => b.date.getTime() - a.date.getTime())
+        setSessions(normalized)
+      } catch (err) {
+        console.error('Error loading run history:', err)
       } finally {
         setLoading(false)
       }
     }
-
-    loadData()
+    load()
   }, [])
 
-  const formatDuration = (seconds: number) => {
-    const hours = Math.floor(seconds / 3600)
-    const minutes = Math.floor((seconds % 3600) / 60)
-    const secs = seconds % 60
-
-    if (hours > 0) {
-      return `${hours}:${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
-    } else {
-      return `${minutes}:${secs.toString().padStart(2, '0')}`
-    }
-  }
-
-  const formatDate = (timestamp: any) => {
-    return new Date(timestamp.seconds * 1000).toLocaleDateString('vi-VN')
-  }
-
-  const getRouteAsLatLng = (route: RoutePoint[]): LatLngTuple[] => {
-    return route.map(point => [point.lat, point.lng])
-  }
+  const groupedBlocks = useMemo(() => buildBlocks(sessions, viewMode), [sessions, viewMode])
 
   if (loading) {
     return (
       <Box sx={{ minHeight: '100vh', bgcolor: '#0E0E0E', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Typography variant="h6" sx={{ color: 'white' }}>Đang tải...</Typography>
+        <CircularProgress color="inherit" />
       </Box>
     )
   }
 
   return (
-    <Box sx={{ minHeight: '100vh', bgcolor: '#0E0E0E' }}>
-      {/* Header */}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ p: 2, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-        <IconButton color="inherit" onClick={() => navigate(-1)}>
+    <Box sx={{ minHeight: '100vh', bgcolor: '#0B0B0F', pb: 4 }}>
+      <Stack direction="row" alignItems="center" sx={{ px: 2, pt: 1, pb: 0.5 }} spacing={1.5}>
+        <IconButton onClick={() => navigate(-1)} sx={{ color: '#fff' }}>
           <ArrowBackIosNew fontSize="small" />
         </IconButton>
-        <Typography variant="h6" fontWeight={800} sx={{ flex: 1 }}>Lịch sử hoạt động</Typography>
-        <IconButton color="inherit"><Share /></IconButton>
+          <Typography sx={{ 
+            color: '#fff', 
+            fontSize: 17, 
+            fontWeight: 600,
+            letterSpacing: 0.2
+          }}>
+            Lịch sử chạy bộ
+          </Typography>
       </Stack>
-
-      <Container maxWidth={false} sx={{ px: 2, py: 3 }}>
-        {/* Stats Overview */}
-        {stats && (
-          <Paper
-            elevation={0}
+      <Stack direction="row" spacing={1} alignItems="center" sx={{ flex: 1, justifyContent: 'center', px: 2 }}>
+          
+          <ToggleButtonGroup
+            value={viewMode}
+            exclusive
+            onChange={(_, value) => value && setViewMode(value)}
             sx={{
-              background: 'rgba(13, 15, 20, 0.6)',
-              backdropFilter: 'blur(20px)',
-              borderRadius: '20px',
-              p: 3,
-              mb: 3,
-              border: '1px solid rgba(0, 255, 178, 0.2)'
+              borderRadius: 999,
+              bgcolor: 'rgba(255,255,255,0.08)',
+              '.MuiToggleButtonGroup-grouped': {
+                border: 'none',
+                textTransform: 'none',
+                px: 2.5,
+                color: 'rgba(255,255,255,0.6)',
+                fontWeight: 600,
+              },
+              '.Mui-selected': {
+                bgcolor: '#1F1F26 !important',
+                color: '#fff',
+              },
             }}
           >
-            <Typography variant="h6" sx={{ color: 'white', mb: 2, fontWeight: 600 }}>
-              📊 Thống kê tổng quát
-            </Typography>
-            <Stack direction="row" spacing={3} sx={{ overflowX: 'auto', pb: 1 }}>
-              <Box sx={{ textAlign: 'center', minWidth: 100 }}>
-                <Typography variant="h4" sx={{ color: '#00FFB2', fontWeight: 700 }}>
-                  {stats.totalDistance.toFixed(1)}
-                </Typography>
-                <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.7)' }}>
-                  km đã chạy
-                </Typography>
-              </Box>
-              <Box sx={{ textAlign: 'center', minWidth: 100 }}>
-                <Typography variant="h4" sx={{ color: '#00FFB2', fontWeight: 700 }}>
-                  {stats.totalSessions}
-                </Typography>
-                <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.7)' }}>
-                  buổi chạy
-                </Typography>
-              </Box>
-              <Box sx={{ textAlign: 'center', minWidth: 100 }}>
-                <Typography variant="h4" sx={{ color: '#00FFB2', fontWeight: 700 }}>
-                  {formatDuration(stats.totalDuration)}
-                </Typography>
-                <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.7)' }}>
-                  thời gian
-                </Typography>
-              </Box>
-              <Box sx={{ textAlign: 'center', minWidth: 100 }}>
-                <Typography variant="h4" sx={{ color: '#00FFB2', fontWeight: 700 }}>
-                  {stats.totalCalories}
-                </Typography>
-                <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.7)' }}>
-                  calories
-                </Typography>
-              </Box>
-            </Stack>
-          </Paper>
-        )}
-
-        {/* Recent Sessions */}
-        <Typography variant="h6" sx={{ color: 'white', mb: 2, fontWeight: 600 }}>
-          🏃‍♂️ Hoạt động gần đây
-        </Typography>
-
-        {sessions.length === 0 ? (
-          <Paper
-            elevation={0}
-            sx={{
-              background: 'rgba(13, 15, 20, 0.6)',
-              backdropFilter: 'blur(20px)',
-              borderRadius: '20px',
-              p: 4,
-              textAlign: 'center',
-              border: '1px solid rgba(0, 255, 178, 0.2)'
-            }}
-          >
-            <Typography variant="h6" sx={{ color: 'rgba(255,255,255,0.7)', mb: 2 }}>
-              Chưa có buổi chạy nào
-            </Typography>
+            <ToggleButton value="week">Các tuần</ToggleButton>
+            <ToggleButton value="month">Các tháng</ToggleButton>
+          </ToggleButtonGroup>
+        </Stack>
+      <Box sx={{ px: 2, pt: 2 }}>
+        {groupedBlocks.length === 0 ? (
+          <Paper sx={{ p: 4, borderRadius: 3, background: 'rgba(255,255,255,0.04)', textAlign: 'center' }}>
+            <Typography variant="h6" sx={{ color: 'rgba(255,255,255,0.8)' }}>Chưa có dữ liệu</Typography>
             <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.5)' }}>
-              Hãy bắt đầu buổi chạy đầu tiên của bạn!
+              Hãy bắt đầu một buổi chạy để xem lịch sử.
             </Typography>
           </Paper>
         ) : (
-          sessions.map((session, index) => (
-            <Paper
-              key={session.id || index}
-              elevation={0}
-              sx={{
-                background: 'rgba(13, 15, 20, 0.6)',
-                backdropFilter: 'blur(20px)',
-                borderRadius: '20px',
-                p: 3,
-                mb: 2,
-                border: '1px solid rgba(0, 255, 178, 0.2)',
-                cursor: 'pointer',
-                transition: 'all 0.3s ease',
-                '&:hover': {
-                  border: '1px solid rgba(0, 255, 178, 0.4)',
-                  transform: 'translateY(-2px)'
-                }
-              }}
-            >
-              <Stack spacing={2}>
-                {/* Header */}
-                <Stack direction="row" justifyContent="space-between" alignItems="center">
-                  <Stack direction="row" alignItems="center" spacing={2}>
-                    <Avatar sx={{ bgcolor: 'rgba(0, 255, 178, 0.2)', width: 48, height: 48 }}>
-                      <Speed sx={{ color: '#00FFB2' }} />
-                    </Avatar>
-                    <Box>
-                      <Typography variant="h6" sx={{ color: 'white', fontWeight: 600 }}>
-                        Chạy bộ
-                      </Typography>
-                      <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.6)' }}>
-                        {formatDate(session.startTime)}
-                      </Typography>
-                    </Box>
-                  </Stack>
-                  <Chip
-                    label={session.isCompleted ? 'Hoàn thành' : 'Đang chạy'}
-                    color={session.isCompleted ? 'success' : 'warning'}
-                    size="small"
-                  />
-                </Stack>
-
-                {/* Stats */}
-                <Stack direction="row" spacing={3}>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <Map sx={{ color: '#00FFB2', fontSize: 20 }} />
-                    <Typography variant="body2" sx={{ color: 'white' }}>
-                      {session.distance.toFixed(2)} km
+          groupedBlocks.map(block => (
+            <Stack key={block.key} spacing={1.5} sx={{ mb: 3 }}>
+              <Paper
+                sx={{
+                  p: 2,
+                  borderRadius: 1,
+                  background: '#050506',
+                  border: '1px solid rgba(255,255,255,0.04)',
+                  boxShadow: '0 12px 30px rgba(0,0,0,0.45)',
+                }}
+              >
+                <Typography sx={{ color: '#fff', fontWeight: 800, fontSize: 18 }}>{block.label}</Typography>
+                <Stack direction="row" spacing={2.5} sx={{ alignItems: 'center', mt: 1.2 }}>
+                  <Stack direction="row" spacing={0.7} alignItems="center">
+                    <AccessTime sx={{ fontSize: 20, color: '#7CFF90' }} />
+                    <Typography sx={{ color: '#7CFF90', fontWeight: 700 }}>
+                      {formatDuration(Math.round(block.totalDuration))}
                     </Typography>
                   </Stack>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <Timer sx={{ color: '#00FFB2', fontSize: 20 }} />
-                    <Typography variant="body2" sx={{ color: 'white' }}>
-                      {session.duration ? formatDuration(session.duration) : '--:--'}
+                  <Stack direction="row" spacing={0.7} alignItems="center">
+                    <MapIcon sx={{ fontSize: 20, color: '#F1B56E' }} />
+                    <Typography sx={{ color: '#F1B56E', fontWeight: 700 }}>
+                      {Math.round(block.totalDistance)} km
                     </Typography>
                   </Stack>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <LocalFireDepartment sx={{ color: '#FF5555', fontSize: 20 }} />
-                    <Typography variant="body2" sx={{ color: 'white' }}>
-                      {session.calories || 0} cal
+                  <Stack direction="row" spacing={0.7} alignItems="center">
+                    <LocalFireDepartment sx={{ fontSize: 20, color: '#FF6B6B' }} />
+                    <Typography sx={{ color: '#FF6B6B', fontWeight: 700 }}>
+                      {Math.round(block.totalCalories)} cal
                     </Typography>
                   </Stack>
                 </Stack>
+              </Paper>
 
-                {/* Map Preview */}
-                {session.route && session.route.length > 0 && (
-                  <Box sx={{ height: '120px', borderRadius: '12px', overflow: 'hidden' }}>
-                    <MapContainer
-                      center={getRouteAsLatLng(session.route)[0] || [10.762622, 106.660172]}
-                      zoom={14}
-                      style={{ height: '100%', width: '100%' }}
-                      zoomControl={false}
-                      scrollWheelZoom={false}
-                      doubleClickZoom={false}
-                      dragging={false}
+              <Paper
+                sx={{
+                  borderRadius: 1,
+                  background: '#040407',
+                  border: '1px solid rgba(255,255,255,0.04)',
+                  overflow: 'hidden',
+                }}
+              >
+                {block.sessions.map((session, idx) => (
+                    <Stack
+                      key={session.id + idx}
+                      direction="row"
+                      alignItems="center"
+                      spacing={1.5}
+                      sx={{
+                        px: 1.6,
+                        py: 1.4,
+                        borderBottom:
+                          idx !== block.sessions.length - 1 ? '1px solid rgba(255,255,255,0.05)' : 'none',
+                      }}
                     >
-                      <TileLayer
-                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-                      />
-                      <Polyline
-                        positions={getRouteAsLatLng(session.route)}
-                        pathOptions={{
-                          color: "#00FFB2",
-                          weight: 3,
-                          opacity: 0.8
+                      <Box
+                        sx={{
+                          width: 38,
+                          height: 38,
+                          borderRadius: '50%',
+                          bgcolor: '#23C552',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
                         }}
-                      />
-                    </MapContainer>
-                  </Box>
-                )}
-              </Stack>
-            </Paper>
+                      >
+                        <DirectionsRun sx={{ color: '#021B0E', fontSize: 20 }} />
+                      </Box>
+                      <Stack spacing={0.2} sx={{ flex: 1 }}>
+                        <Typography sx={{ color: '#fff', fontWeight: 800, fontSize: 17, lineHeight: 1 }}>
+                          {Math.round(session.distance)} km
+                        </Typography>
+                        <Typography sx={{ color: '#B8BAC6', fontWeight: 500, lineHeight: 1.2 }}>Chạy bộ</Typography>
+                        <Stack direction="row" spacing={2} sx={{ color: '#8A8DA2', fontSize: 13 }}>
+                          <Typography>{formatDuration(session.duration)}</Typography>
+                          <Typography>{Math.round(session.distance)} km</Typography>
+                          <Typography>{Math.round(session.calories)} cal</Typography>
+                        </Stack>
+                      </Stack>
+                      <Stack alignItems="flex-end" spacing={0.4}>
+                        <Typography sx={{ color: 'rgba(255,255,255,0.7)', fontWeight: 600 }}>
+                          {formatDateShort(session.date)}
+                        </Typography>
+                        <ChevronRight sx={{ color: 'rgba(255,255,255,0.3)' }} />
+                      </Stack>
+                    </Stack>
+                  ))}
+              </Paper>
+            </Stack>
           ))
         )}
-      </Container>
+      </Box>
     </Box>
   )
 }
+

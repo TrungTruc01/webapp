@@ -39,6 +39,117 @@ const typeColors = {
   update: 'from-indigo-500/20 to-blue-500/20'
 }
 
+const env = (import.meta as any)?.env ?? {}
+const resolveDefaultApiBase = () => {
+  if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+    return 'http://localhost:5175'
+  }
+  return ''
+}
+const API_BASE_URL = env?.VITE_API_BASE || resolveDefaultApiBase()
+const ENABLE_ADMIN_API = String(env?.VITE_ENABLE_ADMIN_API ?? 'false').toLowerCase() === 'true'
+const FALLBACK_INAPP_CHUNK_SIZE = 20
+
+const normalizeTargetUsers = (targetUsers?: string[]) =>
+  Array.isArray(targetUsers) ? targetUsers.filter((id) => typeof id === 'string' && id.trim().length > 0) : []
+
+const resolveRecipientUserIds = async (
+  target: Notification['target'],
+  targetUsers?: string[]
+): Promise<string[]> => {
+  if (target === 'specific') {
+    const uniqueSpecific = Array.from(new Set(normalizeTargetUsers(targetUsers)))
+    if (uniqueSpecific.length > 0) {
+      return uniqueSpecific
+    }
+  }
+
+  try {
+    const usersSnap = await getDocs(collection(db, 'users'))
+    let recipients = usersSnap.docs
+      .map((doc) => {
+        const data = doc.data() as { role?: string; uid?: string }
+        const role = String(data?.role || 'user').toLowerCase()
+        if (role === 'admin') return null
+        const uid = typeof data?.uid === 'string' && data.uid.trim().length > 0 ? data.uid.trim() : doc.id
+        return uid
+      })
+      .filter((uid): uid is string => !!uid && uid.trim().length > 0)
+
+    if (target === 'active' || target === 'inactive') {
+      try {
+        const onlineSnap = await getDocs(collection(db, 'online_users'))
+        const onlineSet = new Set(
+          onlineSnap.docs
+            .map((doc) => {
+              const data = doc.data() as { uid?: string }
+              return typeof data?.uid === 'string' ? data.uid.trim() : null
+            })
+            .filter((uid): uid is string => !!uid && uid.length > 0)
+        )
+        recipients =
+          target === 'active'
+            ? recipients.filter((id) => onlineSet.has(id))
+            : recipients.filter((id) => !onlineSet.has(id))
+      } catch (onlineError) {
+        console.warn('[Notifications] Unable to load online_users for targeting:', onlineError)
+      }
+    }
+
+    return recipients
+  } catch (error) {
+    console.warn('[Notifications] Failed to resolve recipients from Firestore:', error)
+    return []
+  }
+}
+
+const fanoutInAppNotifications = async (
+  userIds: string[],
+  payload: {
+    title: string
+    message: string
+    type: Notification['type']
+    target: Notification['target']
+    icon?: string
+    link?: string
+  }
+) => {
+  if (userIds.length === 0) {
+    console.log('[Notifications] No resolved user IDs for in-app notifications, skipping')
+    return
+  }
+
+  const notificationsRef = collection(db, 'notifications')
+  const chunks: Promise<unknown>[] = []
+
+  for (let i = 0; i < userIds.length; i += FALLBACK_INAPP_CHUNK_SIZE) {
+    const slice = userIds.slice(i, i + FALLBACK_INAPP_CHUNK_SIZE)
+    chunks.push(
+      Promise.all(
+        slice.map((userId) =>
+          addDoc(notificationsRef, {
+            userId,
+            type: 'system',
+            title: payload.title,
+            body: payload.message,
+            priority: payload.type === 'warning' ? 'high' : 'normal',
+            read: false,
+            source: 'admin_dashboard',
+            target: payload.target,
+            icon: payload.icon || '🔔',
+            link: payload.link || '/',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        )
+      )
+    )
+  }
+
+  await Promise.all(chunks)
+  console.log(`[Notifications] Created ${userIds.length} in-app notification documents`)
+}
+
 export default function Notifications() {
   const { uid, loading: authLoading } = useUserData()
   const [notifications, setNotifications] = useState<Notification[]>([])
@@ -68,12 +179,11 @@ export default function Notifications() {
       setLoading(true)
       // Try backend API first (MySQL primary for notifications)
       try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
         let response: Response | undefined
-        if (API_BASE) {
+        if (API_BASE_URL && ENABLE_ADMIN_API) {
           const { auth } = getFirebase()
           const token = await auth.currentUser?.getIdToken()
-          response = await fetch(`${API_BASE}/api/admin-dashboard/notifications`, {
+          response = await fetch(`${API_BASE_URL}/api/admin-dashboard/notifications`, {
             method: 'GET',
             mode: 'cors',
             headers: {
@@ -81,6 +191,10 @@ export default function Notifications() {
               ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
           })
+        } else if (!ENABLE_ADMIN_API) {
+          console.log('[Notifications] Admin API disabled via env flag, skipping API fetch')
+        } else {
+          console.log('[Notifications] No API base configured, skipping API fetch')
         }
         if (response && response.ok) {
           const data = await response.json()
@@ -261,14 +375,13 @@ export default function Notifications() {
     }
 
     try {
-      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
       let sentViaApi = false
 
-      if (API_BASE) {
+      if (API_BASE_URL && ENABLE_ADMIN_API) {
         try {
           const { auth } = getFirebase()
           const token = await auth.currentUser?.getIdToken()
-          const res = await fetch(`${API_BASE}/api/admin-dashboard/notifications`, {
+          const res = await fetch(`${API_BASE_URL}/api/admin-dashboard/notifications`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -314,6 +427,20 @@ export default function Notifications() {
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         })
+
+        try {
+          const recipients = await resolveRecipientUserIds(formData.target, formData.targetUsers)
+          await fanoutInAppNotifications(recipients, {
+            title: formData.title,
+            message: formData.message,
+            type: formData.type,
+            target: formData.target,
+            icon: formData.icon,
+            link: formData.link,
+          })
+        } catch (inAppError) {
+          console.warn('[Notifications] Failed to create in-app notification feed entries:', inAppError)
+        }
 
         // Send push notifications via FCM
         try {
@@ -362,14 +489,13 @@ export default function Notifications() {
     if (!confirm('Bạn có chắc muốn xóa thông báo này?')) return
     
     try {
-      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
       let deletedViaApi = false
 
-      if (API_BASE && notification.source === 'api') {
+      if (API_BASE_URL && ENABLE_ADMIN_API && notification.source === 'api') {
         try {
           const { auth } = getFirebase()
           const token = await auth.currentUser?.getIdToken()
-          const res = await fetch(`${API_BASE}/api/admin-dashboard/notifications/${notification.docId || notification.id}`, {
+          const res = await fetch(`${API_BASE_URL}/api/admin-dashboard/notifications/${notification.docId || notification.id}`, {
             method: 'DELETE',
             headers: token ? { Authorization: `Bearer ${token}` } : undefined,
             mode: 'cors'

@@ -225,6 +225,38 @@ export default function Dashboard() {
       }
 
       const userDocs = usersSnap?.docs ?? []
+      const userRoleMap = new Map<string, { role: string; email?: string }>()
+
+      userDocs.forEach(docSnap => {
+        const data = docSnap.data() as any
+        const docId = docSnap.id
+        const uidValue = String(data?.uid ?? docId)
+        const role = String(data?.role ?? data?.userRole ?? '').toLowerCase()
+        const email = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : ''
+        if (docId) {
+          userRoleMap.set(docId, { role, email })
+        }
+        if (uidValue && uidValue !== docId) {
+          userRoleMap.set(uidValue, { role, email })
+        }
+      })
+
+      const adminUid = currentUser.uid
+
+      const isAdminUser = (userId?: string | null) => {
+        if (!userId) return false
+        const normalized = String(userId).trim()
+        if (!normalized) return false
+        if (normalized === adminUid) return true
+        const entry = userRoleMap.get(normalized)
+        if (!entry) return false
+        const role = entry.role || ''
+        if (role.includes('admin')) return true
+        if (entry.email && (entry.email.includes('admin@') || entry.email.endsWith('@tzone.app'))) {
+          return true
+        }
+        return false
+      }
 
       const totalUsers = usersSnap?.size ?? 0
 
@@ -310,6 +342,9 @@ export default function Dashboard() {
       const distinctActiveThisWeek = new Set<string>()
       const distinctActivePrevWeek = new Set<string>()
       combinedActivities.forEach(record => {
+        if (isAdminUser(record.userId)) {
+          return
+        }
         if (record.createdAt >= startOfWeek) {
           distinctActiveThisWeek.add(record.userId)
         } else if (record.createdAt >= prevWeekStart && record.createdAt < startOfWeek) {
@@ -417,6 +452,9 @@ export default function Dashboard() {
         const uidValue = String(payload?.uid ?? payload?.userId ?? (docSnap.id.includes('__') ? docSnap.id.split('__')[0] : docSnap.id))
         if (status === 'offline' || !lastSeen || (now.getTime() - lastSeen.getTime()) > ONLINE_TIMEOUT_MS) {
           staleOnlineIds.push(docSnap.id)
+          continue
+        }
+        if (isAdminUser(uidValue)) {
           continue
         }
         onlineRecords.push({

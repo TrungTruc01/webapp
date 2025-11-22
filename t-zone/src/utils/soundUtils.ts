@@ -160,6 +160,10 @@ export const speakCongratulation = (message: string) => {
       }
 
       utterance.onerror = (event) => {
+        if (event.error === 'interrupted') {
+          console.warn('ℹ️ Speech interrupted (likely due to navigation)', event)
+          return
+        }
         console.error('❌ Speech error:', event.error, event)
       }
 
@@ -206,12 +210,15 @@ export const loadVoices = (): Promise<void> => {
  * Generate AI congratulation message based on activity context
  */
 export const generateAICongratulation = async (context: {
-  activityType: 'workout' | 'running' | 'meditation'
+  activityType: 'workout' | 'running' | 'meditation' | 'challenge'
   duration?: number // in minutes or seconds
   distance?: number // for running, in km
   calories?: number
   exerciseCount?: number
   difficulty?: string
+  challengeTitle?: string
+  completedChallenges?: number
+  totalChallenges?: number
 }): Promise<string> => {
   try {
     // Build context description
@@ -252,6 +259,16 @@ export const generateAICongratulation = async (context: {
         contextDesc = `thiền`
         if (context.duration) {
           contextDesc += ` ${context.duration} phút`
+        }
+        break
+        
+      case 'challenge':
+        contextDesc = `thử thách`
+        if (context.challengeTitle) {
+          contextDesc += ` "${context.challengeTitle}"`
+        }
+        if (context.completedChallenges && context.totalChallenges) {
+          contextDesc += ` (${context.completedChallenges}/${context.totalChallenges} thử thách đã hoàn thành)`
         }
         break
     }
@@ -297,6 +314,9 @@ export const generateAICongratulation = async (context: {
       case 'meditation':
         emoji = '🧘'
         break
+      case 'challenge':
+        emoji = '🏆'
+        break
     }
     
     const finalMessage = `${emoji} ${aiText}`
@@ -313,7 +333,7 @@ export const generateAICongratulation = async (context: {
 /**
  * Get fallback congratulation message when AI fails
  */
-const getFallbackCongratulation = (activityType: 'workout' | 'running' | 'meditation'): string => {
+const getFallbackCongratulation = (activityType: 'workout' | 'running' | 'meditation' | 'challenge'): string => {
   const fallbacks = {
     workout: [
       '💪 Tuyệt vời! Bạn đã hoàn thành bài tập!',
@@ -323,6 +343,11 @@ const getFallbackCongratulation = (activityType: 'workout' | 'running' | 'medita
     running: [
       '🏃 Tuyệt vời! Bạn đã hoàn thành buổi chạy!',
       '🔥 Xuất sắc! Bạn ngày càng nhanh hơn!',
+    ],
+    challenge: [
+      '🏆 Chúc mừng! Bạn đã hoàn thành thử thách!',
+      '🎉 Tuyệt vời! Bạn đang tiến bộ rất tốt!',
+      '⭐ Xuất sắc! Tiếp tục chinh phục nhé!',
       '⚡ Tuyệt vời! Sức bền của bạn đang tăng lên!',
     ],
     meditation: [

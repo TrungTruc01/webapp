@@ -1,9 +1,34 @@
 import { useMemo, useRef, useState } from 'react'
-import { Box, Typography, IconButton, Paper, Stack, Badge, ClickAwayListener } from '@mui/material'
+import { useNavigate } from 'react-router-dom'
+import { Box, Typography, IconButton, Paper, Stack, Badge, ClickAwayListener, Tooltip, Popover } from '@mui/material'
+import DeleteIcon from '@mui/icons-material/Delete'
 import { motion, AnimatePresence } from 'framer-motion'
 import NotificationsNoneIcon from '@mui/icons-material/NotificationsNone'
-import CheckIcon from '@mui/icons-material/Check'
+import MarkEmailReadIcon from '@mui/icons-material/MarkEmailRead'
+import CloseIcon from '@mui/icons-material/Close'
 import { useNotifications } from '../../hooks/useFirebase'
+import SvgIcon, { SvgIconProps } from '@mui/material/SvgIcon'
+
+const DoubleCheckIcon = (props: SvgIconProps) => (
+  <SvgIcon {...props} viewBox="0 0 24 24">
+    <path
+      d="M4 12.5l3.2 3.2L11 10"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M10 13l3.2 3.2L20 9"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </SvgIcon>
+)
 
 type UiNotification = {
   id: string
@@ -17,8 +42,11 @@ type UiNotification = {
 
 export function Notifications() {
   const [isOpen, setIsOpen] = useState(false)
-  const { notifications: fbNotifications, loading, markAsRead } = useNotifications(20)
+  const [selectedNotificationId, setSelectedNotificationId] = useState<string | null>(null)
+  const [detailAnchorEl, setDetailAnchorEl] = useState<HTMLElement | null>(null)
+  const { notifications: fbNotifications, loading, markAsRead, deleteNotification } = useNotifications(20)
   const dropdownRef = useRef<HTMLDivElement>(null)
+  const navigate = useNavigate()
 
   const uiNotifications: UiNotification[] = useMemo(() => {
     const iconForType = (type?: string) => {
@@ -35,7 +63,8 @@ export function Notifications() {
     }
     const timeAgo = (d?: Date) => {
       if (!d) return ''
-      const diff = Math.floor((Date.now() - d.getTime()) / 1000)
+      let diff = Math.floor((Date.now() - d.getTime()) / 1000)
+      if (diff < 0) diff = 0
       if (diff < 60) return `${diff}s trước`
       const m = Math.floor(diff / 60)
       if (m < 60) return `${m} phút trước`
@@ -56,22 +85,44 @@ export function Notifications() {
   }, [fbNotifications])
 
   const unreadCount = uiNotifications.filter(n => !n.isRead).length
+  const selectedNotification = useMemo(
+    () => uiNotifications.find(n => n.id === selectedNotificationId) || null,
+    [selectedNotificationId, uiNotifications]
+  )
 
   const markAllAsRead = async () => {
     const unread = (fbNotifications || []).filter((n: any) => !n.read && !n.isRead)
     await Promise.all(unread.map((n: any) => markAsRead(n.id)))
+    setSelectedNotificationId(null)
+    setDetailAnchorEl(null)
   }
 
   const handleNotificationClick = async (notification: UiNotification) => {
     if (!notification.isRead) {
       await markAsRead(notification.id)
     }
-    // Có thể thêm logic mở chi tiết thông báo ở đây
-    setIsOpen(false)
+    setSelectedNotificationId(notification.id)
+    setDetailAnchorEl(dropdownRef.current)
+  }
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteNotification(id)
+      if (selectedNotificationId === id) {
+        setSelectedNotificationId(null)
+        setDetailAnchorEl(null)
+      }
+    } catch (err) {
+      console.error('Failed to delete notification', err)
+    }
   }
 
   return (
-    <ClickAwayListener onClickAway={() => setIsOpen(false)}>
+    <ClickAwayListener onClickAway={() => {
+      setIsOpen(false)
+      setSelectedNotificationId(null)
+      setDetailAnchorEl(null)
+    }}>
       <Box
         ref={dropdownRef}
         sx={{
@@ -152,42 +203,81 @@ export function Notifications() {
                 }}
               >
                 {/* Header */}
-                <Box
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
                   sx={{
                     p: 2,
                     borderBottom: '1px solid #2d2d2d',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between'
+                    gap: 1,
                   }}
                 >
-                  <Typography 
-                    variant="h6" 
-                    sx={{ 
-                      color: 'white', 
-                      fontWeight: 600,
-                      fontSize: '1.1rem'
-                    }}
-                  >
-                    Thông báo
-                  </Typography>
-                  {unreadCount > 0 && (
-                    <IconButton
-                      size="small"
-                      onClick={markAllAsRead}
-                      sx={{
-                        color: '#888',
-                        fontSize: '0.75rem',
-                        '&:hover': {
-                          color: 'white',
-                          backgroundColor: 'rgba(255, 255, 255, 0.1)'
-                        }
+                  <Box>
+                    <Typography 
+                      variant="h6" 
+                      sx={{ 
+                        color: 'white', 
+                        fontWeight: 600,
+                        fontSize: '1.1rem'
                       }}
                     >
-                      <CheckIcon fontSize="small" />
-                    </IconButton>
-                  )}
-                </Box>
+                      Thông báo
+                    </Typography>
+                    <Typography
+                      variant="caption"
+                      sx={{ color: 'rgba(255,255,255,0.5)' }}
+                    >
+                      Tổng {uiNotifications.length} thông báo
+                    </Typography>
+                  </Box>
+                  <Stack direction="row" spacing={1}>
+                    <Tooltip title="Xem tất cả thông báo">
+                      <IconButton
+                        size="small"
+                        onClick={() => {
+                          setIsOpen(false)
+                          navigate('/notifications')
+                        }}
+                        sx={{
+                          color: '#fff',
+                          border: '1px solid rgba(255,255,255,0.3)',
+                          borderRadius: 2,
+                          width: 36,
+                          height: 36,
+                          '&:hover': {
+                            borderColor: '#fff',
+                            backgroundColor: 'rgba(255,255,255,0.08)'
+                          }
+                        }}
+                      >
+                        <DoubleCheckIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    {unreadCount > 0 && (
+                      <Tooltip title="Đọc tất cả thông báo">
+                        <IconButton
+                          size="small"
+                          onClick={markAllAsRead}
+                          sx={{
+                            color: '#22c55e',
+                            border: '1px solid rgba(34,197,94,0.4)',
+                            borderRadius: 2,
+                            width: 36,
+                            height: 36,
+                            '&:hover': {
+                              color: '#fff',
+                              backgroundColor: 'rgba(34,197,94,0.15)',
+                              borderColor: '#22c55e'
+                            }
+                          }}
+                        >
+                          <MarkEmailReadIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </Stack>
+                </Stack>
 
                 {/* Notifications List */}
                 <Box sx={{ maxHeight: 300, overflowY: 'auto' }}>
@@ -218,7 +308,11 @@ export function Notifications() {
                             p: 2,
                             cursor: 'pointer',
                             borderBottom: index < uiNotifications.length - 1 ? '1px solid #2d2d2d' : 'none',
-                            backgroundColor: notification.isRead ? 'transparent' : 'rgba(34, 197, 94, 0.1)',
+                            backgroundColor: selectedNotification?.id === notification.id
+                              ? 'rgba(94, 234, 212, 0.12)'
+                              : notification.isRead
+                                ? 'transparent'
+                                : 'rgba(34, 197, 94, 0.1)',
                             transition: 'all 0.2s ease',
                             position: 'relative',
                             '&:hover': {
@@ -277,17 +371,31 @@ export function Notifications() {
                                 </Box>
                                 
                                 {/* Time */}
-                                <Typography
-                                  variant="caption"
-                                  sx={{
-                                    color: '#666',
-                                    fontSize: '0.7rem',
-                                    whiteSpace: 'nowrap',
-                                    ml: 1
-                                  }}
-                                >
-                                  {notification.time}
-                                </Typography>
+                                <Stack direction="row" alignItems="center" spacing={1}>
+                                  <Typography
+                                    variant="caption"
+                                    sx={{
+                                      color: '#666',
+                                      fontSize: '0.7rem',
+                                      whiteSpace: 'nowrap'
+                                    }}
+                                  >
+                                    {notification.time}
+                                  </Typography>
+                                  <IconButton
+                                    size="small"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      handleDelete(notification.id)
+                                    }}
+                                    sx={{
+                                      color: 'rgba(255,255,255,0.4)',
+                                      '&:hover': { color: '#f87171', backgroundColor: 'rgba(248,113,113,0.1)' }
+                                    }}
+                                  >
+                                    <DeleteIcon fontSize="small" />
+                                  </IconButton>
+                                </Stack>
                               </Stack>
                             </Box>
 
@@ -305,16 +413,67 @@ export function Notifications() {
                               />
                             )}
                           </Stack>
+
                         </Box>
                       ))}
                     </Stack>
                   )}
                 </Box>
-
               </Paper>
             </motion.div>
           )}
         </AnimatePresence>
+
+        <Popover
+          open={Boolean(selectedNotification)}
+          anchorEl={detailAnchorEl}
+          onClose={() => {
+            setSelectedNotificationId(null)
+            setDetailAnchorEl(null)
+          }}
+          anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+          transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+          disableRestoreFocus
+          PaperProps={{
+            sx: {
+              width: 300,
+              px: 2,
+              py: 2,
+              mt: 20,
+              backgroundColor: '#1b1b1b',
+              borderRadius: 2,
+              border: '1px solid rgba(255,255,255,0.1)',
+              color: '#fff'
+            }
+          }}
+        >
+          {selectedNotification && (
+            <Stack spacing={1.5}>
+              <Stack direction="row" alignItems="center" justifyContent="space-between">
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  {selectedNotification.title}
+                </Typography>
+                <IconButton
+                  size="small"
+                  onClick={() => {
+                    setSelectedNotificationId(null)
+                    setDetailAnchorEl(null)
+                  }}
+                  sx={{ color: 'rgba(255,255,255,0.6)', '&:hover': { color: '#fff' } }}
+                >
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+              <Typography variant="body2" sx={{ color: '#ddd', lineHeight: 1.6, whiteSpace: 'pre-line' }}>
+                {selectedNotification.description || 'Không có nội dung chi tiết'}
+              </Typography>
+              <Stack direction="row" spacing={2} sx={{ color: '#888' }}>
+                <Typography variant="caption">Loại: {selectedNotification.type}</Typography>
+                <Typography variant="caption">{selectedNotification.time}</Typography>
+              </Stack>
+            </Stack>
+          )}
+        </Popover>
       </Box>
     </ClickAwayListener>
   )

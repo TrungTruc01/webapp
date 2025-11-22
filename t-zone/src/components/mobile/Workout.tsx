@@ -43,10 +43,12 @@ import { useWorkoutSessions, useAuth, useExercises, useActivityLogs, useUserChal
 import firebaseService from '../../services/firebaseService'
 import { useUserData } from '../../services/userData'
 import { updateAllUserPlansProgress } from '../../services/planProgressService'
-import { collection, query, where, getDocs, getDoc, doc, setDoc, deleteDoc, onSnapshot } from 'firebase/firestore'
+import { collection, query, where, getDocs, getDoc, doc, setDoc, deleteDoc, onSnapshot, writeBatch } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { playCelebrationSound, getRandomCongratulation, speakCongratulation, loadVoices, generateAICongratulation } from '../../utils/soundUtils'
- 
+
+const DEFAULT_EXERCISE_DURATION_SECONDS = 30
+const PRE_EXERCISE_COUNTDOWN_SECONDS = 5
 
 // Using data from Firebase via useExercises()
 
@@ -75,8 +77,6 @@ export function Workout() {
   const [currentExercise, setCurrentExercise] = useState(0)
   const [isPlaying, setIsPlaying] = useState(false)
   const [sessionTime, setSessionTime] = useState(0)
-  const [restTime, setRestTime] = useState(0)
-  const [showRestTimer, setShowRestTimer] = useState(false)
   const [completedExercises, setCompletedExercises] = useState<any[]>([])
   const [sessionNotes, setSessionNotes] = useState('')
   
@@ -91,6 +91,8 @@ export function Workout() {
   const [isVideoReady, setIsVideoReady] = useState<boolean>(false) // Track if video is loaded and ready
   const [exerciseStartTime, setExerciseStartTime] = useState<number>(0)
   const exerciseTimeRef = useRef<number>(0)
+  const [prepSecondsLeft, setPrepSecondsLeft] = useState<number>(0)
+  const autoCompleteTriggeredRef = useRef<boolean>(false)
   
   // Filter dropdown states
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false)
@@ -102,6 +104,19 @@ export function Workout() {
   const [showHistory, setShowHistory] = useState(false)
   const [showFavorites, setShowFavorites] = useState(false)
   const [favoriteWorkoutIds, setFavoriteWorkoutIds] = useState<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const shouldHide = showDetail || showSession
+    if (shouldHide) {
+      document.body.setAttribute('data-hide-ai-chat', '1')
+    } else {
+      document.body.removeAttribute('data-hide-ai-chat')
+    }
+    return () => {
+      document.body.removeAttribute('data-hide-ai-chat')
+    }
+  }, [showDetail, showSession])
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -264,6 +279,15 @@ export function Workout() {
     }
   }, [showSummary, selectedWorkout, sessionTime, completedExercises])
 
+  useEffect(() => {
+    if (!showSummary) return
+    if (congratulationMessage) return
+    const fallbackTimer = setTimeout(() => {
+      setCongratulationMessage(getRandomCongratulation())
+    }, 300)
+    return () => clearTimeout(fallbackTimer)
+  }, [showSummary, congratulationMessage])
+
   // Merge per-user workouts (from user_workouts) and joined challenges (from user_challenges) with regular workouts
   useEffect(() => {
     console.log('🔄 Workout useEffect - Items:', items?.length, 'UserWorkouts:', userWorkoutItems?.length, 'Challenges:', challenges?.length, 'UserChallenges:', userChallenges?.length)
@@ -327,9 +351,34 @@ export function Workout() {
             const t = String(meta.type || '').toLowerCase()
             const unit = String(meta.targetUnit || '').toLowerCase()
             const mode = String((meta as any).progressMode || '').toLowerCase()
-            // Hide running/cardio challenges from Workout screen; they belong to Running UI
-            const isRunningType = t === 'running' || t === 'cardio' || mode === 'distance' || unit.includes('km') || unit === 'm'
-            return !isRunningType
+            const title = String(meta.title || '').toLowerCase()
+            const description = String(meta.description || '').toLowerCase()
+            
+            // Hide running/cardio & meditation challenges from Workout screen
+            // Check type, unit, mode, and also title/description for keywords
+            const isRunningType = 
+              t === 'running' || 
+              t === 'cardio' || 
+              mode === 'distance' || 
+              unit.includes('km') || 
+              unit === 'm' ||
+              unit === 'meter' ||
+              unit === 'meters' ||
+              title.includes('chạy') ||
+              title.includes('running') ||
+              title.includes('km') ||
+              description.includes('chạy') ||
+              description.includes('running') ||
+              description.includes('km')
+            
+            const isMeditationType = 
+              t === 'meditation' ||
+              title.includes('thiền') ||
+              title.includes('meditation') ||
+              description.includes('thiền') ||
+              description.includes('meditation')
+            
+            return !isRunningType && !isMeditationType
           })
           .map((uc) => {
           const meta = metaById[uc.challengeId] || {}
@@ -601,58 +650,36 @@ export function Workout() {
     }
   }
 
+  const pauseCurrentMediaPlayback = useCallback(() => {
+    const isYouTube = videoUrl && (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be'))
+    if (isYouTube && youtubeIframeRef.current) {
+      const iframe = youtubeIframeRef.current
+      const currentSrc = iframe.src
+      if (currentSrc.includes('autoplay=1')) {
+        iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
+      }
+    } else if (videoRef.current) {
+      videoRef.current.pause()
+    }
+    setIsVideoPlaying(false)
+  }, [videoUrl])
+
   // Handle next exercise
-  const handleNextExercise = () => {
+  const handleNextExercise = useCallback(() => {
     if (selectedWorkout && (selectedWorkout as any)?.exercises && currentExercise < (selectedWorkout as any).exercises.length - 1) {
       const nextIndex = currentExercise + 1
-      const nextExercise = (selectedWorkout as any).exercises[nextIndex]
+      pauseCurrentMediaPlayback()
+      setIsPlaying(true)
       
-      // Dừng video hiện tại trước khi chuyển
-      const isYouTube = videoUrl && (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be'))
-      if (isYouTube && youtubeIframeRef.current) {
-        const iframe = youtubeIframeRef.current
-        const currentSrc = iframe.src
-        if (currentSrc.includes('autoplay=1')) {
-          iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
-        }
-        setIsVideoPlaying(false)
-      } else if (videoRef.current) {
-        videoRef.current.pause()
-        setIsVideoPlaying(false)
-      }
-      
-      // Chuyển sang bài tập tiếp theo
       setCurrentExercise(nextIndex)
-      // Video sẽ tự động chuyển segment trong useEffect khi currentExercise thay đổi
-      
-      const restDuration = nextExercise?.rest || 0
-      if (restDuration > 0) {
-        setRestTime(restDuration)
-        setShowRestTimer(true)
-        setIsPlaying(false)
-      } else {
-        setShowRestTimer(false)
-        setIsPlaying(true)
-      }
     } else {
       // Workout completed
+      pauseCurrentMediaPlayback()
       setIsPlaying(false) // stop timer
-      const isYouTube = videoUrl && (videoUrl.includes('youtube.com') || videoUrl.includes('youtu.be'))
-      if (isYouTube && youtubeIframeRef.current) {
-        const iframe = youtubeIframeRef.current
-        const currentSrc = iframe.src
-        if (currentSrc.includes('autoplay=1')) {
-          iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
-        }
-        setIsVideoPlaying(false)
-      } else if (videoRef.current) {
-        videoRef.current.pause()
-        setIsVideoPlaying(false)
-      }
       setShowSummary(true)
       setShowSession(false)
     }
-  }
+  }, [currentExercise, pauseCurrentMediaPlayback, selectedWorkout, videoUrl])
 
   // Handle previous exercise
   const handlePrevExercise = () => {
@@ -678,31 +705,29 @@ export function Workout() {
   }
 
   // Handle complete exercise
-  const handleCompleteExercise = () => {
-    setCompletedExercises(prev => [...prev, currentExercise])
+  const handleCompleteExercise = useCallback(() => {
+    setCompletedExercises(prev => (prev.includes(currentExercise) ? prev : [...prev, currentExercise]))
     
-    // Pause video when completing exercise
-    if (videoRef.current) {
-      videoRef.current.pause()
-      setIsVideoPlaying(false)
-    }
+    pauseCurrentMediaPlayback()
     setIsPlaying(false)
     
+    autoCompleteTriggeredRef.current = true
     handleNextExercise()
-  }
+  }, [currentExercise, handleNextExercise, pauseCurrentMediaPlayback])
 
-  // Load and subscribe to workout favorites from Firebase
+  // Load and subscribe to workout favorites from Firebase (top-level collection)
   useEffect(() => {
     if (!isAuthenticated || !user?.uid) {
       setFavoriteWorkoutIds(new Set())
       return
     }
 
-    // Use username if available, otherwise fallback to uid
-    const userId = username || user.uid
-    const favoritesRef = collection(db, 'users', userId, 'workout_favorites')
+    const userId = user.uid
+    // Use top-level collection with userId filter
+    const favoritesRef = collection(db, 'workout_favorites')
+    const favoritesQuery = query(favoritesRef, where('userId', '==', userId))
     
-    const unsubscribe = onSnapshot(favoritesRef, (snapshot) => {
+    const unsubscribe = onSnapshot(favoritesQuery, async (snapshot) => {
       const favoriteIds = new Set<string>()
       snapshot.docs.forEach((doc) => {
         const data = doc.data()
@@ -712,6 +737,39 @@ export function Workout() {
           favoriteIds.add(String(workoutId))
         }
       })
+      
+      // Migrate from old subcollection path if exists
+      if (favoriteIds.size === 0) {
+        try {
+          // Try to migrate from users/{userId}/workout_favorites
+          const oldFavoritesRef = collection(db, 'users', userId, 'workout_favorites')
+          const oldSnapshot = await getDocs(oldFavoritesRef)
+          if (!oldSnapshot.empty) {
+            console.log('🔄 Migrating favorites from subcollection to top-level collection...')
+            // Copy favorites to new top-level collection
+            const batch = writeBatch(db)
+            oldSnapshot.docs.forEach((oldDoc) => {
+              const oldData = oldDoc.data()
+              const workoutId = oldData.workoutId
+              if (workoutId) {
+                // Create new document in top-level collection
+                const newDocId = `${userId}_${String(workoutId).replace(/\//g, '_').replace(/[^a-zA-Z0-9_-]/g, '_')}`
+                const newRef = doc(db, 'workout_favorites', newDocId)
+                batch.set(newRef, {
+                  ...oldData,
+                  userId: userId
+                })
+                favoriteIds.add(String(workoutId))
+              }
+            })
+            await batch.commit()
+            console.log('✅ Migrated favorites to top-level collection')
+          }
+        } catch (migrateError) {
+          console.warn('Could not migrate favorites (may not exist):', migrateError)
+        }
+      }
+      
       setFavoriteWorkoutIds(favoriteIds)
       console.log('❤️ Loaded workout favorites:', Array.from(favoriteIds))
     }, (error) => {
@@ -719,7 +777,7 @@ export function Workout() {
     })
 
     return () => unsubscribe()
-  }, [isAuthenticated, user?.uid, username])
+  }, [isAuthenticated, user?.uid])
 
   // Handle favorite toggle - save to Firebase
   const handleToggleFavorite = async (id: string | number) => {
@@ -728,32 +786,61 @@ export function Workout() {
       return
     }
 
-    // Use username if available, otherwise fallback to uid
-    const userId = username || user.uid
+    const userId = user.uid
     // Normalize ID to string for consistent comparison
     const idString = String(id)
+    
+    // Determine if this is an exercise (starts with "ex-") or a workout
+    const isExercise = idString.startsWith('ex-')
     const isFavorite = favoriteWorkoutIds.has(idString)
     
-    // Use string ID for document path to avoid issues with special characters
-    const favoriteDocId = `workout_${idString.replace(/\//g, '_').replace(/[^a-zA-Z0-9_-]/g, '_')}`
-    const favoriteRef = doc(db, 'users', userId, 'workout_favorites', favoriteDocId)
+    // Use top-level collections instead of subcollections
+    const collectionName = isExercise ? 'favorites' : 'workout_favorites'
+    // Create unique document ID: userId_itemId
+    const favoriteDocId = `${userId}_${idString.replace(/\//g, '_').replace(/[^a-zA-Z0-9_-]/g, '_')}`
+    const favoriteRef = doc(db, collectionName, favoriteDocId)
 
     try {
       if (isFavorite) {
         // Remove from favorites
-        console.log('🗑️ Attempting to remove favorite:', { id, userId, favoriteRef: favoriteRef.path })
+        console.log('🗑️ Attempting to remove favorite:', { id: idString, userId, favoriteRef: favoriteRef.path, type: isExercise ? 'exercise' : 'workout', currentFavorites: Array.from(favoriteWorkoutIds) })
         await deleteDoc(favoriteRef)
-        console.log('✅ Successfully removed workout from favorites:', id)
+        // Update state immediately for instant UI feedback
+        setFavoriteWorkoutIds(prev => {
+          const newSet = new Set(prev)
+          newSet.delete(idString)
+          return newSet
+        })
+        console.log(`✅ Successfully removed ${isExercise ? 'exercise' : 'workout'} from favorites:`, id)
       } else {
         // Add to favorites
-        console.log('❤️ Attempting to add favorite:', { id, userId, favoriteRef: favoriteRef.path })
-        // Save workoutId as string for consistency
-        await setDoc(favoriteRef, {
-          workoutId: idString, // Save as string for consistent comparison
-          createdAt: new Date(),
-          updatedAt: new Date()
+        console.log('❤️ Attempting to add favorite:', { id: idString, userId, favoriteRef: favoriteRef.path, type: isExercise ? 'exercise' : 'workout', currentFavorites: Array.from(favoriteWorkoutIds) })
+        if (isExercise) {
+          // For exercises, use the favoritesService format
+          await setDoc(favoriteRef, {
+            userId: userId,
+            exerciseId: idString,
+            // Note: We need exercise details, but for now just save the ID
+            // The full exercise data should be passed separately if available
+            createdAt: new Date(),
+            updatedAt: new Date()
+          })
+        } else {
+          // For workouts, save workoutId with userId
+          await setDoc(favoriteRef, {
+            userId: userId,
+            workoutId: idString,
+            createdAt: new Date(),
+            updatedAt: new Date()
+          })
+        }
+        // Update state immediately for instant UI feedback
+        setFavoriteWorkoutIds(prev => {
+          const newSet = new Set(prev)
+          newSet.add(idString)
+          return newSet
         })
-        console.log('✅ Successfully added workout to favorites:', id)
+        console.log(`✅ Successfully added ${isExercise ? 'exercise' : 'workout'} to favorites:`, id)
       }
     } catch (error: any) {
       console.error('❌ Error toggling favorite:', {
@@ -763,6 +850,7 @@ export function Workout() {
         id,
         userId,
         isFavorite,
+        isExercise,
         favoriteRef: favoriteRef.path
       })
       // Show user-friendly error message
@@ -771,42 +859,68 @@ export function Workout() {
   }
 
   // Session timer - đếm tổng thời gian workout
-  useEffect(() => {
-    if (isPlaying && !showRestTimer) {
+useEffect(() => {
+    if (isPlaying) {
       const interval = setInterval(() => {
         setSessionTime(prev => prev + 1)
       }, 1000)
       return () => clearInterval(interval)
     }
-  }, [isPlaying, showRestTimer])
+  }, [isPlaying])
 
   // Exercise timer - đếm thời gian bài tập hiện tại
   // Chỉ bắt đầu timer khi video đã sẵn sàng để đồng bộ với video
   useEffect(() => {
-    if (isPlaying && !showRestTimer && selectedWorkout && isVideoReady) {
+    if (!showSession) return
+    const current = getCurrentExercise()
+    const prep = current?.prepSeconds ?? 0
+    setPrepSecondsLeft(prep)
+    setExerciseStartTime(0)
+    exerciseTimeRef.current = 0
+  }, [currentExercise, selectedWorkout, showSession])
+
+  useEffect(() => {
+    if (!showSession || !isPlaying || prepSecondsLeft <= 0) return
+    const interval = setInterval(() => {
+      setPrepSecondsLeft(prev => Math.max(0, prev - 1))
+    }, 1000)
+    return () => clearInterval(interval)
+  }, [isPlaying, prepSecondsLeft, showSession])
+
+  useEffect(() => {
+    if (isPlaying && selectedWorkout && isVideoReady && prepSecondsLeft === 0) {
       const interval = setInterval(() => {
         setExerciseStartTime(prev => prev + 1)
         exerciseTimeRef.current = exerciseTimeRef.current + 1
       }, 1000)
       return () => clearInterval(interval)
     }
-  }, [isPlaying, showRestTimer, selectedWorkout, isVideoReady])
+  }, [isPlaying, selectedWorkout, isVideoReady, prepSecondsLeft])
 
   // Mock rest timer
+
   useEffect(() => {
-    if (showRestTimer && restTime > 0) {
-      const interval = setInterval(() => {
-        setRestTime(prev => {
-          if (prev <= 1) {
-            setShowRestTimer(false)
-            return 0
-          }
-          return prev - 1
-        })
-      }, 1000)
-      return () => clearInterval(interval)
+    autoCompleteTriggeredRef.current = false
+  }, [currentExercise])
+
+  useEffect(() => {
+    if (!showSession || showSummary) return
+    if (!selectedWorkout) return
+    
+    const current = getCurrentExercise()
+    if (!current) return
+    
+    const targetDurationSeconds =
+      current.calculatedDurationSeconds ??
+      (typeof current.duration === 'number' ? current.duration * 60 : DEFAULT_EXERCISE_DURATION_SECONDS)
+    
+    if (!targetDurationSeconds || targetDurationSeconds <= 0) return
+    if (prepSecondsLeft > 0) return
+    
+    if (exerciseStartTime >= targetDurationSeconds && !autoCompleteTriggeredRef.current) {
+      handleCompleteExercise()
     }
-  }, [showRestTimer, restTime])
+  }, [exerciseStartTime, prepSecondsLeft, showSession, showSummary, selectedWorkout, handleCompleteExercise])
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -843,45 +957,56 @@ export function Workout() {
     
     const exercise = exercises[currentExercise]
     
-    // Tính duration dựa trên startTime nếu có
-    // Luôn ưu tiên dùng thời gian thực từ startTime, không dùng duration từ dữ liệu
-    if (exercise.startTime !== undefined && exercise.startTime !== null) {
-      const currentStartTime = Number(exercise.startTime)
-      const nextExercise = exercises[currentExercise + 1]
-      const TRANSITION_TIME = 5 // 5 giây transition trước khi bắt đầu bài tiếp theo
-      
-      let calculatedDuration: number | undefined
-      
-      if (nextExercise && nextExercise.startTime !== undefined && nextExercise.startTime !== null) {
-        // Có startTime của bài tiếp theo: duration = khoảng cách giữa 2 startTime - transition time (5s)
-        const nextStartTime = Number(nextExercise.startTime)
-        const timeBetween = nextStartTime - currentStartTime
-        
-        // Trừ đi 5 giây transition và thời gian nghỉ (rest) nếu có
-        const restTime = exercise.rest || 0
-        calculatedDuration = Math.max(0, timeBetween - TRANSITION_TIME - restTime)
-      } else {
-        // Không có bài tiếp theo: dùng duration từ dữ liệu hoặc mặc định 30 giây
-        if (exercise.duration) {
-          // Chuyển từ phút sang giây
-          calculatedDuration = exercise.duration * 60
-        } else {
-          // Mặc định 30 giây nếu không có duration
-          calculatedDuration = 30
-        }
-      }
-      
-      // Nếu tính được duration, trả về với calculatedDurationSeconds
-      if (calculatedDuration !== undefined && calculatedDuration > 0) {
-        return {
-          ...exercise,
-          calculatedDurationSeconds: calculatedDuration
-        }
-      }
-    }
+    const restSeconds = typeof exercise.rest === 'number' ? Math.max(0, exercise.rest) : 0
+    const startBasedDuration =
+      exercise.startTime !== undefined && exercise.startTime !== null
+        ? (() => {
+            const currentStartTime = Number(exercise.startTime)
+            const nextExercise = exercises[currentExercise + 1]
+            if (nextExercise && nextExercise.startTime !== undefined && nextExercise.startTime !== null) {
+              const delta = Number(nextExercise.startTime) - currentStartTime
+              return Math.max(0, delta - restSeconds)
+            }
+            return undefined
+          })()
+        : undefined
     
-    console.log('✅ Current exercise:', exercise)
-    return exercise
+    const dataDuration =
+      typeof exercise.durationSeconds === 'number'
+        ? exercise.durationSeconds
+        : typeof exercise.duration === 'number'
+          ? exercise.duration * 60
+          : undefined
+
+    let prepSeconds = 0
+    let workDuration =
+      dataDuration ??
+      startBasedDuration ??
+      DEFAULT_EXERCISE_DURATION_SECONDS
+
+    if (startBasedDuration !== undefined && dataDuration !== undefined) {
+      const diff = startBasedDuration - dataDuration
+      if (diff >= 3 && diff <= PRE_EXERCISE_COUNTDOWN_SECONDS + 3) {
+        prepSeconds = Math.min(PRE_EXERCISE_COUNTDOWN_SECONDS, diff)
+        workDuration = dataDuration
+      } else {
+        workDuration = dataDuration
+      }
+    } else if (startBasedDuration !== undefined) {
+      workDuration = startBasedDuration
+    }
+
+    if (prepSeconds === 0 && restSeconds >= 3) {
+      prepSeconds = Math.min(PRE_EXERCISE_COUNTDOWN_SECONDS, restSeconds)
+    }
+
+    workDuration = Math.max(1, workDuration)
+
+    return {
+      ...exercise,
+      calculatedDurationSeconds: workDuration,
+      prepSeconds,
+    }
   }
 
   const getProgress = () => {
@@ -889,9 +1014,8 @@ export function Workout() {
     const totalExercises = (selectedWorkout as any)?.exercises?.length || 1
     if (totalExercises === 0) return 0
     
-    // Progress dựa trên số bài tập đã hoàn thành (không tính bài hiện tại)
-    // Bài 1 đang làm: 0%, Bài 2 đang làm: 33%, Bài 3 đang làm: 66%, Hoàn thành: 100%
-    return (currentExercise / totalExercises) * 100
+    const completedCount = Math.min(currentExercise, totalExercises)
+    return (completedCount / totalExercises) * 100
   }
 
   // Calculate video segments based on exercise durations and startTime
@@ -1140,22 +1264,9 @@ export function Workout() {
           video.addEventListener('loadeddata', onLoadedData)
         }
       } else if (isYouTube) {
-        // For YouTube iframes, we'll set ready after a short delay
-        // The iframe onLoad event will be handled in the JSX
-        // Set a timeout as fallback in case onLoad doesn't fire
-        // Clear any existing timeout first
         if (videoReadyTimeoutRef.current) {
           clearTimeout(videoReadyTimeoutRef.current)
-        }
-        videoReadyTimeoutRef.current = setTimeout(() => {
-          setIsVideoReady(true)
           videoReadyTimeoutRef.current = null
-        }, 1500) // 1.5 second delay for YouTube iframe to load (fallback)
-        return () => {
-          if (videoReadyTimeoutRef.current) {
-            clearTimeout(videoReadyTimeoutRef.current)
-            videoReadyTimeoutRef.current = null
-          }
         }
       }
     } else {
@@ -1176,32 +1287,20 @@ export function Workout() {
     
     // For YouTube iframe, reload iframe to pause/play
     if (isYouTube) {
-      // Với YouTube iframe, chúng ta cần reload iframe để pause/play
-      // Khi pause: reload với autoplay=0
-      // Khi play: reload với autoplay=1
       if (youtubeIframeRef.current) {
         const iframe = youtubeIframeRef.current
         const currentSrc = iframe.src
         
-        if (showRestTimer && restTime > 0) {
-          // Pause during rest - reload with autoplay=0
-          if (currentSrc.includes('autoplay=1')) {
-            iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
-            setIsVideoPlaying(false)
-          }
-        } else if (isPlaying && !showRestTimer) {
-          // Play - reload with autoplay=1
+        if (isPlaying) {
           if (currentSrc.includes('autoplay=0')) {
             iframe.src = currentSrc.replace('autoplay=0', 'autoplay=1')
             setIsVideoPlaying(true)
           } else if (!currentSrc.includes('autoplay=')) {
-            // Add autoplay if not present
             const separator = currentSrc.includes('?') ? '&' : '?'
             iframe.src = `${currentSrc}${separator}autoplay=1`
             setIsVideoPlaying(true)
           }
         } else {
-          // Pause - reload with autoplay=0
           if (currentSrc.includes('autoplay=1')) {
             iframe.src = currentSrc.replace('autoplay=1', 'autoplay=0')
             setIsVideoPlaying(false)
@@ -1211,22 +1310,11 @@ export function Workout() {
       return
     }
     
-    // For direct video URLs, control playback
     if (!videoRef.current) return
     
     const video = videoRef.current
     
-    // Pause video during rest period
-    if (showRestTimer && restTime > 0) {
-      if (!video.paused) {
-        video.pause()
-        setIsVideoPlaying(false)
-      }
-      return
-    }
-    
-    // Play/pause video based on isPlaying state
-    if (isPlaying && !showRestTimer) {
+    if (isPlaying) {
       if (video.paused) {
         video.play().catch(err => {
           console.error('Error playing video:', err)
@@ -1239,11 +1327,11 @@ export function Workout() {
         setIsVideoPlaying(false)
       }
     }
-  }, [isPlaying, showRestTimer, restTime, videoUrl])
+  }, [isPlaying, videoUrl])
 
   // Monitor video time - chỉ pause video khi đến endTime, không tự động chuyển bài
   useEffect(() => {
-    if (!videoRef.current || !isPlaying || showRestTimer || !selectedWorkout || !videoUrl) return
+    if (!videoRef.current || !isPlaying || !selectedWorkout || !videoUrl) return
     
     const video = videoRef.current
     
@@ -1263,7 +1351,7 @@ export function Workout() {
     
     const interval = setInterval(checkTime, 100) // Check every 100ms
     return () => clearInterval(interval)
-  }, [isPlaying, showRestTimer, videoStartTime, videoEndTime, selectedWorkout, videoUrl])
+  }, [isPlaying, videoStartTime, videoEndTime, selectedWorkout, videoUrl])
 
   // Đã xóa logic tự động chuyển bài khi hết thời gian - chỉ để lại nút next và pause
 
@@ -1359,7 +1447,7 @@ export function Workout() {
         </Stack>
       </Stack>
 
-      <Container maxWidth={false} sx={{ px: 2, py: 3, position: 'relative', zIndex: 1 }}>
+      <Container maxWidth={false} sx={{ px: 2, py: 3, pb: 10, position: 'relative', zIndex: 1 }}>
         {/* AI Chat Bubble */}
         <AnimatePresence>
           {showAIChat && (
@@ -1972,9 +2060,10 @@ export function Workout() {
                           boxShadow: '0 0 20px rgba(255, 255, 255, 0.3)'
                         }
                       }}
-                        onClick={(e) => {
+                        onClick={async (e) => {
                           e.stopPropagation()
-                          handleToggleFavorite(workout.id)
+                          console.log('💖 Favorite button clicked:', { workoutId: workout.id, workoutTitle: workout.title, isFavorite: workout.isFavorite, favoriteWorkoutIds: Array.from(favoriteWorkoutIds) })
+                          await handleToggleFavorite(workout.id)
                         }}
                       >
                       {workout.isFavorite ? (
@@ -2730,19 +2819,24 @@ export function Workout() {
                 
                 {/* Timer Display */}
                 <Box sx={{ textAlign: 'center', py: 1.5 }}>
-                  {showRestTimer ? (
-                    <Typography 
-                    variant="h1" 
-                    fontWeight={600} 
-                    sx={{ 
-                      color: '#FF6B35', 
-                      fontSize: '56px',
-                      letterSpacing: '2px',
-                      fontFamily: 'monospace'
-                    }}
-                  >
-                    {formatTime(restTime)}
-                  </Typography>
+                  {prepSecondsLeft > 0 ? (
+                    <Stack spacing={1} alignItems="center">
+                      <Typography variant="body2" sx={{ color: '#FF6B6B', letterSpacing: '2px' }}>
+                        Chuẩn bị
+                      </Typography>
+                      <Typography
+                        variant="h1"
+                        fontWeight={600}
+                        sx={{
+                          color: '#FF6B6B',
+                          fontSize: '56px',
+                          letterSpacing: '2px',
+                          fontFamily: 'monospace'
+                        }}
+                      >
+                        {formatTime(prepSecondsLeft)}
+                      </Typography>
+                    </Stack>
                   ) : (
                     <Typography 
                       variant="h1" 
@@ -2931,27 +3025,6 @@ export function Workout() {
         )}
       </Dialog>
 
-      {/* Rest Timer */}
-      <Dialog
-        open={showRestTimer}
-        onClose={() => setShowRestTimer(false)}
-        PaperProps={{ sx: { borderRadius: 3 } }}
-      >
-        <DialogContent sx={{ textAlign: 'center', p: 4 }}>
-          <Typography variant="h4" fontWeight={700} color="primary.main" sx={{ mb: 2 }}>
-            {formatTime(restTime)}
-          </Typography>
-          <Typography variant="h6" sx={{ mb: 2 }}>Thời gian nghỉ</Typography>
-          <Button 
-            variant="outlined" 
-            onClick={() => setShowRestTimer(false)}
-            disabled={restTime > 0}
-          >
-            Bỏ qua
-          </Button>
-        </DialogContent>
-      </Dialog>
-
       {/* Summary Modal */}
       <Dialog
         open={showSummary}
@@ -2978,98 +3051,45 @@ export function Workout() {
         
         <DialogContent>
           <Stack spacing={3}>
-            {/* Congratulation Message with Animation */}
             {congratulationMessage && (
               <motion.div
-                initial={{ opacity: 0, scale: 0.8, y: -20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                transition={{ 
-                  duration: 0.5,
-                  type: "spring",
-                  stiffness: 200,
-                  damping: 15
-                }}
+                initial={{ opacity: 0, y: -10, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: 0.3 }}
               >
                 <Box
                   sx={{
-                    background: 'linear-gradient(135deg, rgba(0, 255, 178, 0.15) 0%, rgba(0, 223, 162, 0.15) 100%)',
-                    backdropFilter: 'blur(20px)',
-                    border: '2px solid rgba(0, 255, 178, 0.3)',
-                    borderRadius: '20px',
+                    borderRadius: 3,
                     p: 3,
-                    textAlign: 'center',
+                    background: 'linear-gradient(135deg, rgba(14,165,233,0.25) 0%, rgba(99,102,241,0.35) 100%)',
+                    border: '1px solid rgba(125,211,252,0.4)',
+                    boxShadow: '0 12px 30px rgba(14,165,233,0.25)',
                     position: 'relative',
                     overflow: 'hidden',
-                    boxShadow: '0 8px 32px rgba(0, 255, 178, 0.2)',
-                    '&::before': {
-                      content: '""',
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      background: 'radial-gradient(circle at 50% 0%, rgba(0, 255, 178, 0.1) 0%, transparent 70%)',
-                      pointerEvents: 'none'
-                    }
                   }}
                 >
-                  {/* Speaker button to replay speech */}
                   <IconButton
                     onClick={() => speakCongratulation(congratulationMessage)}
                     sx={{
                       position: 'absolute',
                       top: 12,
                       right: 12,
-                      background: 'rgba(0, 255, 178, 0.2)',
+                      bgcolor: 'rgba(255,255,255,0.15)',
                       color: '#00FFB2',
-                      width: 40,
-                      height: 40,
-                      '&:hover': {
-                        background: 'rgba(0, 255, 178, 0.3)',
-                        transform: 'scale(1.1)',
-                        boxShadow: '0 0 15px rgba(0, 255, 178, 0.5)'
-                      },
-                      '&:active': {
-                        transform: 'scale(0.95)'
-                      },
-                      transition: 'all 0.2s ease'
+                      width: 36,
+                      height: 36,
+                      '&:hover': { bgcolor: 'rgba(255,255,255,0.3)' }
                     }}
                   >
-                    <VolumeUp sx={{ fontSize: 20 }} />
+                    <VolumeUp sx={{ fontSize: 18 }} />
                   </IconButton>
-
-                  <motion.div
-                    animate={{ 
-                      scale: [1, 1.1, 1],
-                    }}
-                    transition={{
-                      duration: 2,
-                      repeat: Infinity,
-                      ease: "easeInOut"
-                    }}
-                  >
-                    <Typography
-                      variant="h4"
-                      sx={{
-                        fontSize: '32px',
-                        mb: 1,
-                        filter: 'drop-shadow(0 0 8px rgba(0, 255, 178, 0.5))'
-                      }}
-                    >
-                      🎉
-                    </Typography>
-                  </motion.div>
-                  
+                  <Typography sx={{ fontSize: 28, mb: 1 }}>🎉</Typography>
                   <Typography
                     variant="h6"
                     sx={{
-                      color: '#00FFB2',
-                      fontFamily: 'Poppins, Inter, sans-serif',
                       fontWeight: 700,
-                      fontSize: '18px',
-                      textShadow: '0 0 10px rgba(0, 255, 178, 0.3)',
-                      lineHeight: 1.4,
-                      pr: 2 // Add padding to avoid overlapping with speaker button
+                      lineHeight: 1.5,
+                      fontFamily: 'Poppins, Inter, sans-serif'
                     }}
                   >
                     {congratulationMessage}

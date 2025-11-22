@@ -3,7 +3,8 @@ import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useUserData } from '../../services/userData'
-import { collection, getDocs, query, where, Timestamp } from 'firebase/firestore';
+import { useAuth } from '../../hooks/useFirebase'
+import { collection, getDocs, Timestamp } from 'firebase/firestore';
 import { getFirebase } from '../../lib/firebase';
 
 type UserRank = { 
@@ -18,7 +19,9 @@ type UserRank = {
 export function Ranking() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { uid } = useUserData()
+  const { uid, username: currentUsername } = useUserData()
+  const { user } = useAuth()
+  const currentUserId = user?.uid || uid
   
   const [scope, setScope] = useState<'week'|'month'|'all'>('week')
   const [loading, setLoading] = useState(true)
@@ -39,8 +42,61 @@ export function Ranking() {
       setLoading(true)
       const { db } = getFirebase();
 
-      // Thời gian lọc theo scope (nếu có completedAt)
-      let qBase: any = collection(db, 'user_challenges');
+      // Lấy tất cả user_challenge_state (người dùng đã tham gia thử thách)
+      const userChallengeStateRef = collection(db, 'user_challenge_state');
+      const userChallengeStateSnap = await getDocs(userChallengeStateRef);
+
+      console.log('📊 Loading rankings - user_challenge_state count:', userChallengeStateSnap.docs.length);
+
+      // Tập hợp tất cả userId đã tham gia thử thách
+      const userIdsSet = new Set<string>();
+      const userChallengeData = new Map<string, Array<{ points: number; lastUpdated: any }>>();
+
+      userChallengeStateSnap.docs.forEach((doc) => {
+        const state = doc.data() as any;
+        let userId = doc.id; // Document ID có thể là chan_username hoặc uid
+        
+        // Nếu document ID bắt đầu bằng "chan_", lấy username
+        if (userId.startsWith('chan_')) {
+          userId = userId.replace('chan_', '');
+        }
+        
+        if (!userId) {
+          console.warn('⚠️ No userId found in user_challenge_state:', doc.id);
+          return;
+        }
+
+        // Lấy entries từ state
+        const entries = state.entries || {};
+        
+        // Kiểm tra xem user có tham gia thử thách nào không
+        const hasJoinedChallenges = Object.keys(entries).length > 0;
+        if (hasJoinedChallenges) {
+          userIdsSet.add(userId);
+        }
+
+        // Tính điểm từ các thử thách đã hoàn thành
+        Object.values(entries).forEach((entry: any) => {
+          const isCompleted = entry?.status === 'completed' || entry?.progress === 100;
+          if (isCompleted) {
+            const earned = Number(entry.points ?? 0) || 0;
+            if (earned > 0) {
+              if (!userChallengeData.has(userId)) {
+                userChallengeData.set(userId, []);
+              }
+              userChallengeData.get(userId)!.push({
+                points: earned,
+                lastUpdated: entry.lastUpdated || entry.completedAt || Timestamp.now()
+              });
+            }
+          }
+        });
+      });
+
+      console.log('📊 Users who joined challenges:', Array.from(userIdsSet));
+      console.log('📊 Users with completed challenges:', userChallengeData.size);
+
+      // Lọc theo thời gian nếu cần
       const now = new Date();
       let fromDate: Date | null = null;
       if (scope === 'week') {
@@ -53,53 +109,180 @@ export function Ranking() {
         fromDate = d;
       }
 
-      // Xây query cơ bản: ưu tiên completed/progress==100; nếu có completedAt thì lọc theo thời gian
-      const queries: any[] = [];
-      if (fromDate) {
-        // Lọc theo thời gian nếu có completedAt, nếu không có vẫn lấy tất cả rồi filter client
-        queries.push(query(qBase, where('completedAt', '>=', Timestamp.fromDate(fromDate))));
-      } else {
-        queries.push(query(qBase));
-      }
+      // Lấy thông tin user từ collection users
+      const usersRef = collection(db, 'users');
+      const usersSnap = await getDocs(usersRef);
+      const usersMap = new Map<string, { username: string; name: string; avatar?: string; level?: string }>();
 
-      // Thu thập dữ liệu từ tất cả query (trong trường hợp nhiều phạm vi)
-      const docs: any[] = [];
-      for (const q of queries) {
-        const snap = await getDocs(q);
-        snap.forEach((d) => docs.push(d));
-      }
+      usersSnap.docs.forEach((doc) => {
+        const d = doc.data() as any;
+        const docId = doc.id; // Document ID có thể là username hoặc uid
+        const uid = d.uid || docId; // uid field hoặc document ID
+        const username = d.username || d.email?.split('@')[0] || docId;
+        
+        // Map cả username (doc.id) và uid để có thể match
+        const userInfo = {
+          username: username,
+          name: d.fullName || d.name || username || docId.slice(0, 6),
+          avatar: d.avatarUrl || d.avatar,
+          level: d.level
+        };
+        
+        // Map bằng username (document ID)
+        usersMap.set(docId, userInfo);
+        // Map bằng username field
+        if (username && username !== docId) {
+          usersMap.set(username, userInfo);
+        }
+        // Map bằng uid nếu có
+        if (uid && uid !== docId && uid !== username) {
+          usersMap.set(uid, userInfo);
+        }
+      });
 
-      // Cộng dồn theo userId cho các bản ghi đã hoàn thành
+      console.log('📊 Total users in database:', usersSnap.docs.length);
+      console.log('📊 Users map keys:', Array.from(usersMap.keys()));
+
+      // Tính tổng điểm cho mỗi user (chỉ từ các challenge đã hoàn thành)
       const byUser = new Map<string, { id: string; username: string; name: string; points: number; avatar?: string; level?: string }>();
 
-      for (const docSnap of docs) {
-        const d = docSnap.data() as any;
-        const isDone = d?.progress === 100 || d?.completed === true;
-        if (!isDone) continue;
+      // Xử lý tất cả user đã tham gia thử thách (kể cả chưa hoàn thành)
+      userIdsSet.forEach((userId) => {
+        let totalPoints = 0;
 
-        const userId: string = d.userId || d.uid || d.user_id;
-        if (!userId) continue;
+        // Tính điểm từ các challenge đã hoàn thành
+        const challenges = userChallengeData.get(userId) || [];
+        challenges.forEach((challenge) => {
+          // Lọc theo thời gian nếu cần
+          if (fromDate) {
+            const challengeDate = challenge.lastUpdated?.toDate ? challenge.lastUpdated.toDate() : new Date(challenge.lastUpdated);
+            if (challengeDate >= fromDate) {
+              totalPoints += challenge.points;
+            }
+          } else {
+            totalPoints += challenge.points;
+          }
+        });
 
-        const earned = Number(d.points ?? d.score ?? 0) || 0;
-        if (!byUser.has(userId)) {
-          byUser.set(userId, {
-            id: userId,
-            username: d.username || userId,
-            name: d.name || d.fullName || d.username || userId.slice(0, 6),
+        // Tìm user info bằng nhiều cách
+        let userInfo = usersMap.get(userId);
+        
+        // Nếu không tìm thấy, thử tìm bằng cách khác
+        if (!userInfo) {
+          // Thử tìm trong users collection bằng userId
+          const userDoc = usersSnap.docs.find(doc => {
+            const d = doc.data() as any;
+            return doc.id === userId || 
+                   d.username === userId || 
+                   d.uid === userId ||
+                   d.email?.split('@')[0] === userId;
+          });
+          
+          if (userDoc) {
+            const d = userDoc.data() as any;
+            userInfo = {
+              username: d.username || d.email?.split('@')[0] || userDoc.id,
+              name: d.fullName || d.name || d.username || d.email?.split('@')[0] || userDoc.id.slice(0, 6),
+              avatar: d.avatarUrl || d.avatar,
+              level: d.level
+            };
+          } else {
+            // Fallback: tạo user info từ userId
+            userInfo = {
+              username: userId,
+              name: userId.slice(0, 6),
+              avatar: undefined,
+              level: undefined
+            };
+          }
+        }
+
+        // Thêm user vào ranking (kể cả 0 điểm)
+        byUser.set(userId, {
+          id: userId,
+          username: userInfo.username,
+          name: userInfo.name,
+          points: totalPoints,
+          avatar: userInfo.avatar,
+          level: userInfo.level
+        });
+      });
+
+      // Đảm bảo user hiện tại luôn có trong ranking (nếu đã tham gia thử thách)
+      if (currentUserId && userIdsSet.has(currentUserId)) {
+        if (!byUser.has(currentUserId)) {
+          const currentUserInfo = usersMap.get(currentUserId) || {
+            username: currentUserId,
+            name: currentUserId.slice(0, 6),
+            avatar: undefined,
+            level: undefined
+          };
+          byUser.set(currentUserId, {
+            id: currentUserId,
+            username: currentUserInfo.username,
+            name: currentUserInfo.name,
             points: 0,
-            avatar: d.avatar || undefined,
-            level: d.level || undefined,
+            avatar: currentUserInfo.avatar,
+            level: currentUserInfo.level
           });
         }
-        const agg = byUser.get(userId)!;
-        agg.points += earned;
       }
 
-      // Chuyển sang mảng và sắp xếp
+      // Chuyển sang mảng và sắp xếp theo điểm giảm dần
+      // Nếu tất cả đều 0 điểm, user hiện tại sẽ ở hạng 1
       const items = Array.from(byUser.values())
-        .filter((u) => u.points > 0)
-        .sort((a, b) => b.points - a.points)
+        .filter((u) => {
+          // Đảm bảo user có thông tin hợp lệ
+          return u && (u.username || u.name || u.id);
+        })
+        .sort((a, b) => {
+          // Kiểm tra xem có phải user hiện tại không
+          const aIsCurrent = a.id === currentUserId || 
+                            a.id === currentUsername ||
+                            a.username === currentUserId || 
+                            a.username === currentUsername
+          const bIsCurrent = b.id === currentUserId || 
+                            b.id === currentUsername ||
+                            b.username === currentUserId || 
+                            b.username === currentUsername
+          
+          // Sắp xếp theo điểm giảm dần
+          if (b.points !== a.points) {
+            return b.points - a.points;
+          }
+          
+          // Nếu điểm bằng nhau (đặc biệt là 0 điểm), user hiện tại sẽ được ưu tiên lên đầu
+          if (a.points === b.points) {
+            if (aIsCurrent && !bIsCurrent) return -1; // User hiện tại lên trước
+            if (!aIsCurrent && bIsCurrent) return 1;  // User hiện tại lên trước
+          }
+          
+          // Nếu cả hai đều là hoặc không phải user hiện tại, sắp xếp theo id
+          return a.id.localeCompare(b.id);
+        })
+        .map((user) => {
+          // Kiểm tra xem có phải user hiện tại không (so sánh bằng id, username, hoặc uid)
+          const isCurrentUser = user.id === currentUserId || 
+                                user.id === currentUsername ||
+                                user.username === currentUserId || 
+                                user.username === currentUsername
+          
+          return {
+            ...user,
+            // Thêm "(Tôi)" vào tên nếu là user hiện tại
+            name: isCurrentUser ? `${user.username} (Tôi)` : user.name
+          }
+        })
         .slice(0, 100);
+
+      console.log('📊 Rankings loaded:', {
+        totalUsers: items.length,
+        currentUserId,
+        userIdsSet: Array.from(userIdsSet),
+        byUserKeys: Array.from(byUser.keys()),
+        items: items.map(u => ({ id: u.id, username: u.username, name: u.name, points: u.points })),
+        currentUserRank: items.findIndex(u => u.id === currentUserId || u.username === currentUserId) + 1
+      });
 
       setRankings(items);
     } catch (error) {
@@ -114,7 +297,8 @@ export function Ranking() {
   const others = rankings.slice(3)
   
   // Arrange: Silver (left), Gold (center), Bronze (right)
-  const podium = top3.length === 3 ? [top3[1], top3[0], top3[2]] : []
+  // Hiển thị podium nếu có ít nhất 1 người
+  const podium = top3.length >= 1 ? (top3.length === 3 ? [top3[1], top3[0], top3[2]] : top3) : []
 
   const getLevelColor = (level?: string) => {
     switch (level) {
@@ -201,8 +385,8 @@ export function Ranking() {
         </Box>
       ) : (
         <>
-          {/* Top 3 Podium */}
-          {podium.length === 3 && (
+          {/* Top 3 Podium - Hiển thị nếu có ít nhất 1 người */}
+          {podium.length > 0 && (
             <Box sx={{ mb: 4, px: 0 }}>
               {/* Title */}
               <Typography 
@@ -215,7 +399,7 @@ export function Ranking() {
                   letterSpacing: 1
                 }}
               >
-                🏅 TOP 3 XUẤT SẮC NHẤT
+                {podium.length === 3 ? '🏅 TOP 3 XUẤT SẮC NHẤT' : '🏅 BẢNG XẾP HẠNG'}
               </Typography>
 
               {/* Podium */}
@@ -227,12 +411,24 @@ export function Ranking() {
                 sx={{ position: 'relative' }}
               >
                 {podium.map((user, index) => {
-                  const rank = index === 1 ? 1 : index === 0 ? 2 : 3
+                  // Nếu có 3 người: Silver (left), Gold (center), Bronze (right)
+                  // Nếu có ít hơn 3 người: hiển thị theo thứ tự
+                  let rank: number
+                  if (podium.length === 3) {
+                    rank = index === 1 ? 1 : index === 0 ? 2 : 3
+                  } else {
+                    rank = index + 1
+                  }
                   const isGold = rank === 1
                   const isSilver = rank === 2
                   
-                  const height = isGold ? 220 : isSilver ? 180 : 160
-                  const avatarSize = isGold ? 80 : 64
+                  // Điều chỉnh height và avatarSize dựa trên số lượng người
+                  const height = podium.length === 3 
+                    ? (isGold ? 220 : isSilver ? 180 : 160)
+                    : (isGold ? 200 : 160)
+                  const avatarSize = podium.length === 3
+                    ? (isGold ? 80 : 64)
+                    : (isGold ? 72 : 56)
                   const medalColor = isGold ? '#FFD700' : isSilver ? '#C0C0C0' : '#CD7F32'
                   
                   return (
@@ -241,7 +437,7 @@ export function Ranking() {
                       alignItems="center" 
                       spacing={1}
                       sx={{ 
-                        width: '33%',
+                        width: podium.length === 3 ? '33%' : `${100 / podium.length}%`,
                         position: 'relative',
                         zIndex: isGold ? 3 : 1
                       }}
@@ -391,7 +587,10 @@ export function Ranking() {
             <Stack spacing={1.5}>
               {others.map((user, idx) => {
                 const rank = idx + 4
-                const isCurrentUser = user.id === uid
+                const isCurrentUser = user.id === currentUserId || 
+                                      user.id === currentUsername ||
+                                      user.username === currentUserId || 
+                                      user.username === currentUsername
                 
                 return (
                   <Paper 

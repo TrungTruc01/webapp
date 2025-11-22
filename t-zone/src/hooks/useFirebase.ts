@@ -155,10 +155,31 @@ export const useUserChallenges = () => {
       }
       try {
         setLoading(true);
-        // Prefer realtime from consolidated user_challenge_state/{uid}
+        // Prefer realtime from consolidated user_challenge_state/chan_{username}
         const { db } = await import('../lib/firebase');
-        const { doc, onSnapshot } = await import('firebase/firestore');
-        const ref: any = doc(db as any, 'user_challenge_state', user.uid);
+        const { doc, onSnapshot, getDoc, collection, query, where, getDocs, limit } = await import('firebase/firestore');
+        
+        // Get username from uid
+        let username = user.uid;
+        try {
+          const usersRef = collection(db, 'users');
+          const q = query(usersRef, where('uid', '==', user.uid), limit(1));
+          const snapshot = await getDocs(q);
+          if (!snapshot.empty) {
+            username = snapshot.docs[0].id; // Document ID is username
+          } else {
+            // Fallback: try to use uid as username if document doesn't exist
+            const userDoc = await getDoc(doc(db, 'users', user.uid));
+            if (userDoc.exists()) {
+              username = user.uid; // uid is the document ID (username)
+            }
+          }
+        } catch (err) {
+          console.warn('Could not get username, using uid:', err);
+        }
+        
+        const docId = username.startsWith('chan_') ? username : `chan_${username}`;
+        const ref: any = doc(db as any, 'user_challenge_state', docId);
         unsubscribe = onSnapshot(ref, (snap: any) => {
           if (!snap.exists()) { setUserChallenges([]); setLoading(false); return; }
           const state: any = snap.data() || {};
@@ -541,24 +562,37 @@ export const useNotifications = (limitCount: number = 10) => {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const fetchNotifications = async () => {
-      if (!isAuthenticated || !user) {
-        setNotifications([]);
+    if (!isAuthenticated || !user) {
+      setNotifications([]);
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+
+    const unsubscribe = firebaseService.subscribeToNotifications(
+      user.uid,
+      limitCount,
+      (items) => {
+        setNotifications(
+          items.sort(
+            (a, b) =>
+              b.createdAt.getTime() - a.createdAt.getTime()
+          ),
+        );
         setLoading(false);
-        return;
-      }
-      try {
-        setLoading(true);
-        const fetchedNotifications = await firebaseService.getNotifications(user.uid, limitCount);
-        setNotifications(fetchedNotifications);
-      } catch (err) {
-        setError('Failed to fetch notifications');
-        console.error('Error fetching notifications:', err);
-      } finally {
+      },
+      (err) => {
+        console.error('Real-time notifications listener error:', err);
+        setError('Failed to subscribe to notifications');
         setLoading(false);
       }
+    );
+
+    return () => {
+      unsubscribe?.();
     };
-    fetchNotifications();
   }, [isAuthenticated, user, limitCount]);
 
   const markAsRead = useCallback(async (notificationId: string) => {
@@ -571,7 +605,17 @@ export const useNotifications = (limitCount: number = 10) => {
     }
   }, []);
 
-  return { notifications, loading, error, markAsRead };
+  const deleteNotification = useCallback(async (notificationId: string) => {
+    try {
+      await firebaseService.deleteNotification(notificationId);
+      setNotifications(prev => prev.filter(n => n.id !== notificationId));
+    } catch (err) {
+      console.error('Error deleting notification:', err);
+      throw err;
+    }
+  }, []);
+
+  return { notifications, loading, error, markAsRead, deleteNotification };
 };
 
 // ==================== FOOD DATABASE HOOKS ====================

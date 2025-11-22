@@ -2,8 +2,9 @@ import { useState, useEffect, useCallback } from 'react'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
 import { getFirebase } from '../../../lib/firebase'
-import { collection, getDocs, updateDoc, deleteDoc, doc, serverTimestamp } from 'firebase/firestore'
+import { collection, getDocs, updateDoc, deleteDoc, doc, serverTimestamp, query, where } from 'firebase/firestore'
 import { db } from '../../../lib/firebase'
+import { createNotification } from '../../../services/notificationService'
 
 type SupportTicket = {
   id: string
@@ -230,6 +231,52 @@ export default function Support() {
     return matchSearch && matchStatus && matchPriority
   })
 
+  const findUserIdByEmail = useCallback(async (email?: string | null) => {
+    if (!email) return null
+    try {
+      const normalizedEmail = email.trim().toLowerCase()
+      if (!normalizedEmail) return null
+      const { db } = getFirebase()
+      const usersRef = collection(db, 'users')
+      const emailQuery = query(usersRef, where('email', '==', normalizedEmail))
+      const snapshot = await getDocs(emailQuery)
+      if (!snapshot.empty) {
+        const docSnap = snapshot.docs[0]
+        const data = docSnap.data() as { uid?: string }
+        return data?.uid || docSnap.id
+      }
+    } catch (error) {
+      console.warn('[Support] Could not resolve user by email:', error)
+    }
+    return null
+  }, [])
+
+  const notifyUserResponse = useCallback(async (ticket: SupportTicket, responseBody: string) => {
+    try {
+      const userId = ticket.userId || await findUserIdByEmail(ticket.userEmail)
+      if (!userId) {
+        console.warn('[Support] Missing userId for notification')
+        return
+      }
+
+      await createNotification({
+        userId,
+        type: 'system',
+        title: 'Phản hồi hỗ trợ',
+        body: `Yêu cầu "${ticket.subject}" đã được phản hồi. Nội dung: ${responseBody}`,
+        priority: 'normal',
+        read: false,
+        data: {
+          ticketId: ticket.docId || ticket.id,
+          subject: ticket.subject,
+          route: '/support'
+        }
+      })
+    } catch (error) {
+      console.warn('[Support] Unable to send notification:', error)
+    }
+  }, [findUserIdByEmail])
+
   const handleRespond = (ticket: SupportTicket) => {
     setSelectedTicket(ticket)
     setResponseText(ticket.response || '')
@@ -286,6 +333,8 @@ export default function Support() {
           updatedAt: serverTimestamp()
         })
       }
+
+      await notifyUserResponse(selectedTicket, responseText)
 
       toast.success('✅ Đã gửi phản hồi')
       setShowModal(false)
@@ -403,12 +452,12 @@ export default function Support() {
           { label: 'Tỷ lệ giải quyết', count: `${tickets.length > 0 ? Math.round((tickets.filter(t => t.status === 'resolved').length / tickets.length) * 100) : 0}%`, icon: '📊', color: 'purple' },
         ].map((stat, i) => (
           <div key={i} className="bg-gradient-to-br from-white/10 to-white/5 backdrop-blur-sm rounded-xl border border-white/10 p-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-white/60 text-sm">{stat.label}</p>
-                <p className="text-2xl font-bold text-white mt-1">{stat.count}</p>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <p className="text-white/60 text-sm whitespace-nowrap">{stat.label}</p>
+                <span className="text-2xl opacity-60">{stat.icon}</span>
               </div>
-              <span className="text-4xl opacity-50">{stat.icon}</span>
+              <p className="text-2xl font-bold text-white">{stat.count}</p>
             </div>
           </div>
         ))}

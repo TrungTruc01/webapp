@@ -95,6 +95,49 @@ export function SidebarAdmin() {
 
       let newUsersTodayValue = 0
       let todayActivitiesValue = 0
+      let usersSnapshot: Awaited<ReturnType<typeof getDocs>> | null = null
+      const userRoleMap = new Map<string, { role: string; email?: string }>()
+
+      const ensureUsersSnapshot = async () => {
+        if (usersSnapshot) return usersSnapshot
+        try {
+          usersSnapshot = await getDocs(collection(db, 'users'))
+          usersSnapshot.docs.forEach(docSnap => {
+            const data = docSnap.data() as any
+            const docId = docSnap.id
+            const uidValue = String(data?.uid ?? docId)
+            const role = String(data?.role ?? data?.userRole ?? '').toLowerCase()
+            const email = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : ''
+            if (docId) {
+              userRoleMap.set(docId, { role, email })
+            }
+            if (uidValue && uidValue !== docId) {
+              userRoleMap.set(uidValue, { role, email })
+            }
+          })
+        } catch (err) {
+          console.warn('[Sidebar] Unable to load users snapshot:', err)
+          usersSnapshot = null
+        }
+        return usersSnapshot
+      }
+
+      const adminUid = auth.currentUser.uid
+
+      const isAdminUser = (userId?: string | null) => {
+        if (!userId) return false
+        const normalized = String(userId).trim()
+        if (!normalized) return false
+        if (normalized === adminUid) return true
+        const entry = userRoleMap.get(normalized)
+        if (!entry) return false
+        const role = entry.role || ''
+        if (role.includes('admin')) return true
+        if (entry.email && (entry.email.includes('admin@') || entry.email.endsWith('@tzone.app'))) {
+          return true
+        }
+        return false
+      }
 
       if (API_BASE && ENABLE_ADMIN_API) {
         try {
@@ -120,14 +163,19 @@ export function SidebarAdmin() {
       }
 
       if (!newUsersTodayValue || newUsersTodayValue < 0) {
-        const usersSnap = await getDocs(collection(db, 'users'))
-        newUsersTodayValue = usersSnap.docs.filter(docSnap => {
-          const created = toDate(docSnap.data()?.createdAt ?? docSnap.id)
-          return created ? created >= startOfDay : false
-        }).length
+        const usersSnap = await ensureUsersSnapshot()
+        newUsersTodayValue = usersSnap
+          ? usersSnap.docs.filter(docSnap => {
+              const data = docSnap.data() as any
+              const created = toDate(data?.createdAt ?? docSnap.id)
+              if (!created || created < startOfDay) return false
+              return !isAdminUser(docSnap.id)
+            }).length
+          : 0
       }
 
       if (!todayActivitiesValue || todayActivitiesValue < 0) {
+        await ensureUsersSnapshot()
         const [runningSnap, meditationSnap, nutritionSnap] = await Promise.all([
           getDocs(collection(db, 'running_sessions')),
           getDocs(collection(db, 'meditation_sessions')),
@@ -144,7 +192,16 @@ export function SidebarAdmin() {
               data?.date ??
               docSnap.id
             )
-            return created ? created >= startOfDay : false
+            if (!created || created < startOfDay) return false
+            const userId = String(
+              data?.userId ??
+              data?.uid ??
+              data?.user_id ??
+              data?.ownerId ??
+              data?.runnerId ??
+              docSnap.id
+            )
+            return !isAdminUser(userId)
           }).length
 
         todayActivitiesValue = countToday(runningSnap) + countToday(meditationSnap) + countToday(nutritionSnap)
@@ -152,6 +209,7 @@ export function SidebarAdmin() {
 
       let onlineCount = 0
       try {
+        await ensureUsersSnapshot()
         const onlineSnap = await getDocs(collection(db, 'online_users'))
         onlineCount = onlineSnap.docs.reduce((acc, docSnap) => {
           const data = docSnap.data()
@@ -163,7 +221,15 @@ export function SidebarAdmin() {
           )
           const status = String(data?.status ?? 'online').toLowerCase()
           if (!lastSeen || status === 'offline') return acc
-          return (now.getTime() - lastSeen.getTime()) <= ONLINE_TIMEOUT_MS ? acc + 1 : acc
+          if ((now.getTime() - lastSeen.getTime()) > ONLINE_TIMEOUT_MS) return acc
+          const uidValue = String(
+            data?.uid ??
+            data?.userId ??
+            data?.user_id ??
+            (docSnap.id.includes('__') ? docSnap.id.split('__')[0] : docSnap.id)
+          )
+          if (isAdminUser(uidValue)) return acc
+          return acc + 1
         }, 0)
       } catch (err) {
         console.warn('[Sidebar] Unable to read online_users collection:', err)

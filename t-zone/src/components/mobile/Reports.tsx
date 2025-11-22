@@ -1,14 +1,15 @@
-import { Box, Container, IconButton, Paper, Stack, Typography, ToggleButtonGroup, ToggleButton, LinearProgress } from '@mui/material'
+import { Box, Container, IconButton, Paper, Stack, Typography, ToggleButtonGroup, ToggleButton, LinearProgress, Button } from '@mui/material'
 import IosShareIcon from '@mui/icons-material/IosShare'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, BarChart, Bar, Tooltip, CartesianGrid, Brush } from 'recharts'
 import { motion } from 'framer-motion'
-import { useMemo, useState, useEffect, useRef } from 'react'
+import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useActivityLogs } from '../../hooks/useFirebase'
+import { sendAIMessage } from '../../services/aiChat'
 import jsPDF from 'jspdf'
 import 'jspdf-autotable'
-
+import TimelineIcon from '@mui/icons-material/Timeline'
 export function Reports() {
   const navigate = useNavigate()
   const { logs: activityLogs, loading: logsLoading } = useActivityLogs(120)
@@ -17,7 +18,9 @@ export function Reports() {
   const [scope, setScope] = useState<'week' | 'month'>('week')
   const [chartType, setChartType] = useState<'line' | 'bar'>('line')
   const [metric, setMetric] = useState<'steps' | 'time' | 'distance'>('steps')
-  const [tip, setTip] = useState<any>(null)
+  const [aiAdvice, setAiAdvice] = useState<string>('')
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -103,41 +106,50 @@ export function Reports() {
 
   // Calculate activities by type from Firebase data
   const activitiesByType = useMemo(() => {
-    const types: any = {
+    const types: Record<string, { label: string; icon: string; value: number; goal: number; color: string; formatter: (val: number) => string }> = {
       running: { 
         label: 'Chạy bộ', 
         icon: '🏃', 
-        duration: 0, 
-        goal: 150, 
-        color: '#22c55e' 
+        value: 0, 
+        goal: 20, // km mỗi tuần
+        color: '#22c55e',
+        formatter: (val) => `${val.toFixed(1)} km`
       },
       meditation: { 
         label: 'Thiền', 
         icon: '🧘', 
-        duration: 0, 
-        goal: 100, 
-        color: '#f59e0b' 
+        value: 0, 
+        goal: 120, // phút
+        color: '#f59e0b',
+        formatter: (val) => `${Math.round(val)} phút`
       },
       workout: { 
         label: 'Tập luyện', 
         icon: '💪', 
-        duration: 0, 
-        goal: 200, 
-        color: '#8b5cf6' 
+        value: 0, 
+        goal: 200, // phút
+        color: '#8b5cf6',
+        formatter: (val) => `${Math.round(val)} phút`
       },
       nutrition: { 
         label: 'Dinh dưỡng', 
         icon: '🥗', 
-        duration: 0, 
-        goal: 3, 
-        color: '#ef4444' 
+        value: 0, 
+        goal: 21, // bữa lành mạnh/tuần
+        color: '#ef4444',
+        formatter: (val) => `${Math.round(val)} bữa`
       }
     }
 
-    // Calculate durations from activity logs
+    // Calculate values from activity logs
     activityLogs.forEach(log => {
-      if (types[log.type]) {
-        types[log.type].duration += log.duration || 0
+      if (!types[log.type]) return
+      if (log.type === 'nutrition') {
+        types.nutrition.value += 1
+      } else if (log.type === 'running' && typeof log.distance === 'number') {
+        types.running.value += log.distance
+      } else {
+        types[log.type].value += log.duration || 0
       }
     })
 
@@ -147,7 +159,7 @@ export function Reports() {
   // Calculate totals
   const totals = useMemo(() => {
     const currentData = scope === 'week' ? weekData : monthData
-      return {
+    return {
       steps: currentData.reduce((sum, day) => sum + day.steps, 0),
       distance: currentData.reduce((sum, day) => sum + day.distance, 0),
       time: currentData.reduce((sum, day) => sum + day.time, 0),
@@ -155,30 +167,52 @@ export function Reports() {
     }
   }, [weekData, monthData, scope])
 
-  // Generate tip based on data
-  useEffect(() => {
-    const currentData = scope === 'week' ? weekData : monthData
-    if (currentData.length === 0) return
-
-    const avgSteps = totals.steps / currentData.length
-    const avgTime = totals.time / currentData.length
-
-    let tipText = ''
-    let tipIcon = '💡'
-
-    if (avgSteps < 5000) {
-      tipText = 'Hãy cố gắng đi bộ nhiều hơn để đạt mục tiêu 10,000 bước mỗi ngày!'
-      tipIcon = '🚶'
-    } else if (avgTime < 20) {
-      tipText = 'Tuyệt vời! Hãy duy trì thói quen tập luyện hàng ngày.'
-      tipIcon = '💪'
-    } else {
-      tipText = 'Xuất sắc! Bạn đang có một lối sống rất tích cực.'
-      tipIcon = '🏆'
+  const generateAiAdvice = useCallback(async () => {
+    if (!activityLogs.length) {
+      setAiAdvice('Chưa có dữ liệu để AI phân tích.')
+      return
     }
 
-    setTip({ text: tipText, icon: tipIcon })
-  }, [weekData, monthData, scope, totals])
+    const currentData = scope === 'week' ? weekData : monthData
+    const activeDays = currentData.filter(day => day.sessions > 0).length
+    const avgSteps = currentData.length ? Math.round(totals.steps / currentData.length) : 0
+    const avgTime = currentData.length ? Math.round(totals.time / currentData.length) : 0
+    const topActivity = [...activitiesByType].sort((a, b) => b.value - a.value)[0]
+    const typeSummary = activitiesByType
+      .map(type => `${type.label}: ${type.formatter(type.value)} (mục tiêu ${type.goal})`)
+      .join('\n')
+
+    const prompt = `
+Bạn là AI huấn luyện viên cá nhân của ứng dụng T-Zone. Phân tích dữ liệu ${scope === 'week' ? 'tuần' : 'tháng'} mới nhất của tôi bên dưới và trả lời bằng tiếng Việt, tối đa 3 gợi ý dạng gạch đầu dòng, mỗi gợi ý 1 câu ngắn (≤25 từ).
+- Tổng bước: ${totals.steps.toLocaleString()} (${avgSteps}/ngày, ${activeDays}/${currentData.length} ngày hoạt động)
+- Tổng thời gian: ${Math.round(totals.time)} phút (trung bình ${avgTime} phút/ngày), quãng đường ${totals.distance.toFixed(1)} km, calories ${Math.round(totals.calories)}
+- Hoạt động nổi bật: ${topActivity ? `${topActivity.label} ${topActivity.formatter(topActivity.value)} / mục tiêu ${topActivity.goal}` : 'Chưa có dữ liệu nổi bật'}
+- Phân bổ theo loại:
+${typeSummary}
+
+Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất một ý về vận động và một ý về phục hồi/dinh dưỡng/ngủ nghỉ. Luôn nhắc “AI đề xuất” trong câu kết.
+    `.trim()
+
+    try {
+      setAiLoading(true)
+      setAiError(null)
+      const { message } = await sendAIMessage(prompt)
+      setAiAdvice(message?.text?.trim() || 'AI chưa tạo được gợi ý. Hãy thử lại.')
+    } catch (err) {
+      console.error('AI advice error:', err)
+      setAiError('Không thể lấy gợi ý từ AI. Vui lòng thử lại sau.')
+    } finally {
+      setAiLoading(false)
+    }
+  }, [activityLogs, scope, weekData, monthData, totals, activitiesByType])
+
+  useEffect(() => {
+    if (!activityLogs.length) {
+      setAiAdvice('Chưa có dữ liệu để AI phân tích.')
+      return
+    }
+    generateAiAdvice()
+  }, [activityLogs, scope, generateAiAdvice])
 
   // Pinch/zoom + pan state (month only)
   const [range, setRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
@@ -327,9 +361,25 @@ export function Reports() {
       {/* Header */}
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 3 }}>
         <Box>
-          <Typography variant="h5" sx={{ fontWeight: 900, fontSize: '24px', mb: 0.5 }}>
-            📊 Báo cáo
-          </Typography>
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <TimelineIcon sx={{ fontSize: 28, color: '#10b981' }} />
+            <Typography 
+          variant="h5" 
+          fontWeight={700} 
+          sx={{ 
+            flex: 1,
+            color: '#F9F9F9',
+            fontFamily: 'Poppins, Inter, sans-serif',
+            background: 'linear-gradient(135deg, #F9F9F9, #00FFB2)',
+            backgroundClip: 'text',
+            WebkitBackgroundClip: 'text',
+            WebkitTextFillColor: 'transparent'
+          }}
+        >
+              Báo cáo
+            </Typography>
+          </Stack>
+          
           <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '13px' }}>
             Theo dõi tiến độ của bạn
           </Typography>
@@ -598,12 +648,12 @@ export function Reports() {
                     </Typography>
                   </Stack>
                 <Typography variant="body2" sx={{ color: activity.color, fontWeight: 600 }}>
-                  {Math.round(activity.duration)} phút
-                      </Typography>
+                  {activity.formatter(activity.value)}
+                </Typography>
                   </Stack>
                   <LinearProgress 
                     variant="determinate" 
-                value={Math.min(100, (activity.duration / activity.goal) * 100)} 
+                value={Math.min(100, (activity.value / activity.goal) * 100)} 
                     sx={{ 
                   height: 6, 
                   borderRadius: 3,
@@ -619,25 +669,51 @@ export function Reports() {
                   </Stack>
       </Paper>
 
-      {/* Tip */}
-      {tip && (
-        <Paper 
-          elevation={0}
-                      sx={{ 
-            p: 2, 
-            borderRadius: '16px',
-            background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.1), rgba(217, 119, 6, 0.05))',
-            border: '1px solid rgba(245, 158, 11, 0.2)'
-          }}
-        >
-          <Stack direction="row" alignItems="center" spacing={1}>
-            <Box sx={{ fontSize: '20px' }}>{tip.icon}</Box>
-            <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.8)' }}>
-              {tip.text}
-                    </Typography>
-          </Stack>
-        </Paper>
-      )}
+      <Paper
+        elevation={0}
+        sx={{
+          p: 2,
+          borderRadius: '16px',
+          mt: 3,
+          background: 'rgba(59,130,246,0.08)',
+          border: '1px solid rgba(59,130,246,0.3)'
+        }}
+      >
+        <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
+          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+            Gợi ý từ AI
+          </Typography>
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={generateAiAdvice}
+            disabled={aiLoading || !activityLogs.length}
+            sx={{
+              borderRadius: 999,
+              textTransform: 'none',
+              fontWeight: 600,
+              borderColor: 'rgba(59,130,246,0.5)',
+              color: 'rgba(255,255,255,0.9)',
+              '&:hover': { borderColor: 'rgba(59,130,246,0.9)' }
+            }}
+          >
+            {aiLoading ? 'Đang phân tích...' : 'Làm mới'}
+          </Button>
+        </Stack>
+        <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.85)', whiteSpace: 'pre-line' }}>
+          {aiLoading
+            ? 'AI đang phân tích dữ liệu của bạn...'
+            : aiAdvice || 'Hãy thêm một vài hoạt động để AI có thể gợi ý chính xác hơn.'}
+        </Typography>
+        <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', display: 'block', mt: 1 }}>
+          🤖 Gợi ý được tạo tự động bởi AI dựa trên báo cáo của bạn.
+        </Typography>
+        {aiError && (
+          <Typography variant="caption" sx={{ color: '#f87171', mt: 1, display: 'block' }}>
+            {aiError}
+          </Typography>
+        )}
+      </Paper>
       </Container>
   )
 }

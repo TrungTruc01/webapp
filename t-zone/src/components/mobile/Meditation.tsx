@@ -14,6 +14,9 @@ import {
   Chip,
   Avatar,
   Paper,
+  Menu,
+  MenuItem,
+  ListItemText,
 } from '@mui/material'
 import { 
   ArrowBackIosNew, 
@@ -50,11 +53,15 @@ export function Meditation() {
   const { addSession, sessions: meditationSessions } = useMeditationSessions(50)
   const { items, loading } = useMeditations()
   const { addActivityLog } = useActivityLogs(50)
-  const { updateProgress, userChallenges } = useUserChallenges()
+  const { userChallenges } = useUserChallenges()
   const { challenges } = useChallenges()
   
   // State management
   const [searchTerm, setSearchTerm] = useState('')
+  const [durationFilter, setDurationFilter] = useState<string>('all') // 'all', 'short' (1-10), 'medium' (11-20), 'long' (21+)
+  const [goalFilter, setGoalFilter] = useState<string>('all') // 'all', 'focus', 'relax', 'sleep', 'energy', 'mindfulness'
+  const [durationMenuAnchor, setDurationMenuAnchor] = useState<null | HTMLElement>(null)
+  const [goalMenuAnchor, setGoalMenuAnchor] = useState<null | HTMLElement>(null)
   const [showDetail, setShowDetail] = useState(false)
   const [selectedMeditation, setSelectedMeditation] = useState<any>(null)
   const [isPlaying, _setIsPlaying] = useState(false)
@@ -267,19 +274,20 @@ export function Meditation() {
         calories: 0,
         notes: ''
       })
-      // Update meditation challenges progress heuristically by duration
-      try {
-        const challenges = await firebaseService.getChallenges()
-        const active = challenges.filter(c => c.isActive && c.type === 'meditation')
-        for (const ch of active) {
-          const uc = userChallenges.find(uc => uc.challengeId === ch.id)
-          if (!uc) continue
-          const inc = typeof meditation.duration === 'number' ? meditation.duration : parseInt(String(meditation.duration || '0'))
-          const current = Math.min((uc.currentValue || 0) + inc, ch.targetValue)
-          const progress = Math.min(Math.round((current / ch.targetValue) * 100), 100)
-          await updateProgress(uc.id!, progress, current)
+      const meditationMinutes = typeof meditation.duration === 'number'
+        ? meditation.duration
+        : parseInt(String(meditation.duration || '0'))
+      if (user?.uid && meditationMinutes > 0) {
+        try {
+          await firebaseService.applyChallengeActivityProgress({
+            userId: user.uid,
+            activity: 'meditation',
+            amount: meditationMinutes
+          })
+        } catch (challengeErr) {
+          console.error('Error updating meditation challenge progress:', challengeErr)
         }
-      } catch {}
+      }
       
       // Cập nhật XP khi hoàn thành thiền
       // Sử dụng username từ useUserData để đảm bảo XP được lưu đúng document
@@ -361,8 +369,58 @@ export function Meditation() {
     const q = searchTerm.toLowerCase()
     const matchesSearch = title.toLowerCase().includes(q) || desc.toLowerCase().includes(q)
     
-    return matchesSearch
+    // Duration filter
+    const duration = typeof meditation?.duration === 'number' ? meditation.duration : 
+                     typeof meditation?.duration === 'string' ? parseInt(meditation.duration) || 0 : 0
+    let matchesDuration = true
+    if (durationFilter === 'short') {
+      matchesDuration = duration >= 1 && duration <= 10
+    } else if (durationFilter === 'medium') {
+      matchesDuration = duration >= 11 && duration <= 20
+    } else if (durationFilter === 'long') {
+      matchesDuration = duration >= 21
+    }
+    
+    // Goal filter (based on type/category)
+    const type = String(meditation?.type || '').toLowerCase()
+    const category = String(meditation?.category || '').toLowerCase()
+    const description = String(meditation?.description || '').toLowerCase()
+    let matchesGoal = true
+    if (goalFilter === 'focus') {
+      matchesGoal = type.includes('tập trung') || category.includes('focus') || description.includes('tập trung')
+    } else if (goalFilter === 'relax') {
+      matchesGoal = type.includes('thư giãn') || category.includes('relax') || description.includes('thư giãn')
+    } else if (goalFilter === 'sleep') {
+      matchesGoal = type.includes('ngủ') || category.includes('sleep') || description.includes('ngủ') || description.includes('giấc ngủ')
+    } else if (goalFilter === 'energy') {
+      matchesGoal = type.includes('năng lượng') || category.includes('energy') || description.includes('năng lượng')
+    } else if (goalFilter === 'mindfulness') {
+      matchesGoal = type.includes('chánh niệm') || category.includes('mindfulness') || description.includes('chánh niệm')
+    }
+    
+    return matchesSearch && matchesDuration && matchesGoal
   })
+  
+  // Get filter label
+  const getDurationLabel = () => {
+    switch (durationFilter) {
+      case 'short': return 'Ngắn'
+      case 'medium': return 'Trung bình'
+      case 'long': return 'Dài'
+      default: return 'Thời lượng'
+    }
+  }
+  
+  const getGoalLabel = () => {
+    switch (goalFilter) {
+      case 'focus': return 'Tập trung'
+      case 'relax': return 'Thư giãn'
+      case 'sleep': return 'Ngủ ngon'
+      case 'energy': return 'Năng lượng'
+      case 'mindfulness': return 'Chánh niệm'
+      default: return 'Mục tiêu'
+    }
+  }
 
   // Joined meditation challenges built from user_challenge_state and challenges meta
   const meditationChallengeWorkouts = (() => {
@@ -696,17 +754,24 @@ export function Meditation() {
             <Button
               variant="outlined"
               startIcon={<FilterList />}
-                sx={{
+              onClick={(e) => setDurationMenuAnchor(e.currentTarget)}
+              sx={{
                 flex: 1,
-                py: 1.5,
+                py: 1.2,
+                px: 1.5,
                 borderRadius: '25px',
-                background: 'rgba(0, 255, 198, 0.1)',
-                border: '1px solid rgba(0, 255, 198, 0.3)',
+                background: durationFilter !== 'all' ? 'rgba(0, 255, 198, 0.2)' : 'rgba(0, 255, 198, 0.1)',
+                border: durationFilter !== 'all' ? '1px solid rgba(0, 255, 198, 0.5)' : '1px solid rgba(0, 255, 198, 0.3)',
                 color: '#F0F5F5',
                 fontFamily: 'Inter, sans-serif',
                 fontWeight: 600,
                 textTransform: 'none',
-                fontSize: '14px',
+                fontSize: '13px',
+                minHeight: 'auto',
+                '& .MuiButton-startIcon': {
+                  marginRight: '8px',
+                  marginLeft: 0
+                },
                 '&:hover': {
                   background: 'rgba(0, 255, 198, 0.2)',
                   border: '1px solid rgba(0, 255, 198, 0.5)',
@@ -715,22 +780,53 @@ export function Meditation() {
                 }
               }}
             >
-              Thời lượng
+              {durationFilter === 'all' ? 'Thời lượng' : (
+                <Stack direction="column" alignItems="flex-start" spacing={0.2} sx={{ width: '100%', lineHeight: 1.3 }}>
+                  <Typography variant="body2" sx={{ fontSize: '12px', lineHeight: 1.2, opacity: 0.9 }}>
+                    Thời lượng:
+                  </Typography>
+                  <Typography variant="body2" sx={{ fontSize: '13px', fontWeight: 700, lineHeight: 1.2 }}>
+                    {getDurationLabel()}
+                  </Typography>
+                  {durationFilter === 'short' && (
+                    <Typography variant="caption" sx={{ fontSize: '10px', lineHeight: 1.2, opacity: 0.7 }}>
+                      (1-10 phút)
+                    </Typography>
+                  )}
+                  {durationFilter === 'medium' && (
+                    <Typography variant="caption" sx={{ fontSize: '10px', lineHeight: 1.2, opacity: 0.7 }}>
+                      (11-20 phút)
+                    </Typography>
+                  )}
+                  {durationFilter === 'long' && (
+                    <Typography variant="caption" sx={{ fontSize: '10px', lineHeight: 1.2, opacity: 0.7 }}>
+                      (21+ phút)
+                    </Typography>
+                  )}
+                </Stack>
+              )}
             </Button>
             <Button
               variant="outlined"
               startIcon={<FilterList />}
-                sx={{
+              onClick={(e) => setGoalMenuAnchor(e.currentTarget)}
+              sx={{
                 flex: 1,
-                py: 1.5,
+                py: 1.2,
+                px: 1.5,
                 borderRadius: '25px',
-                background: 'rgba(0, 255, 198, 0.1)',
-                border: '1px solid rgba(0, 255, 198, 0.3)',
+                background: goalFilter !== 'all' ? 'rgba(0, 255, 198, 0.2)' : 'rgba(0, 255, 198, 0.1)',
+                border: goalFilter !== 'all' ? '1px solid rgba(0, 255, 198, 0.5)' : '1px solid rgba(0, 255, 198, 0.3)',
                 color: '#F0F5F5',
                 fontFamily: 'Inter, sans-serif',
                 fontWeight: 600,
                 textTransform: 'none',
-                fontSize: '14px',
+                fontSize: '13px',
+                minHeight: 'auto',
+                '& .MuiButton-startIcon': {
+                  marginRight: '8px',
+                  marginLeft: 0
+                },
                 '&:hover': {
                   background: 'rgba(0, 255, 198, 0.2)',
                   border: '1px solid rgba(0, 255, 198, 0.5)',
@@ -739,9 +835,115 @@ export function Meditation() {
                 }
               }}
             >
-              Mục tiêu
+              {getGoalLabel()}
             </Button>
           </Stack>
+          
+          {/* Duration Filter Menu */}
+          <Menu
+            anchorEl={durationMenuAnchor}
+            open={Boolean(durationMenuAnchor)}
+            onClose={() => setDurationMenuAnchor(null)}
+            PaperProps={{
+              sx: {
+                bgcolor: 'rgba(42, 42, 42, 0.95)',
+                backdropFilter: 'blur(20px)',
+                border: '1px solid rgba(0, 255, 198, 0.3)',
+                borderRadius: '16px',
+                mt: 1,
+                minWidth: 200
+              }
+            }}
+          >
+            <MenuItem 
+              onClick={() => { setDurationFilter('all'); setDurationMenuAnchor(null); }}
+              selected={durationFilter === 'all'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Tất cả" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setDurationFilter('short'); setDurationMenuAnchor(null); }}
+              selected={durationFilter === 'short'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Ngắn (1-10 phút)" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setDurationFilter('medium'); setDurationMenuAnchor(null); }}
+              selected={durationFilter === 'medium'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Trung bình (11-20 phút)" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setDurationFilter('long'); setDurationMenuAnchor(null); }}
+              selected={durationFilter === 'long'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Dài (21+ phút)" />
+            </MenuItem>
+          </Menu>
+          
+          {/* Goal Filter Menu */}
+          <Menu
+            anchorEl={goalMenuAnchor}
+            open={Boolean(goalMenuAnchor)}
+            onClose={() => setGoalMenuAnchor(null)}
+            PaperProps={{
+              sx: {
+                bgcolor: 'rgba(42, 42, 42, 0.95)',
+                backdropFilter: 'blur(20px)',
+                border: '1px solid rgba(0, 255, 198, 0.3)',
+                borderRadius: '16px',
+                mt: 1,
+                minWidth: 200
+              }
+            }}
+          >
+            <MenuItem 
+              onClick={() => { setGoalFilter('all'); setGoalMenuAnchor(null); }}
+              selected={goalFilter === 'all'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Tất cả" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setGoalFilter('focus'); setGoalMenuAnchor(null); }}
+              selected={goalFilter === 'focus'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Tập trung" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setGoalFilter('relax'); setGoalMenuAnchor(null); }}
+              selected={goalFilter === 'relax'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Thư giãn" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setGoalFilter('sleep'); setGoalMenuAnchor(null); }}
+              selected={goalFilter === 'sleep'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Ngủ ngon" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setGoalFilter('energy'); setGoalMenuAnchor(null); }}
+              selected={goalFilter === 'energy'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Năng lượng" />
+            </MenuItem>
+            <MenuItem 
+              onClick={() => { setGoalFilter('mindfulness'); setGoalMenuAnchor(null); }}
+              selected={goalFilter === 'mindfulness'}
+              sx={{ color: '#F0F5F5', '&.Mui-selected': { bgcolor: 'rgba(0, 255, 198, 0.2)' } }}
+            >
+              <ListItemText primary="Chánh niệm" />
+            </MenuItem>
+          </Menu>
         </motion.div>
 
         {/* Joined Meditation Challenges (from user_challenge_state) */}

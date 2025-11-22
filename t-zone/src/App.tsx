@@ -55,6 +55,14 @@ import Intro from './components/Intro'
 import { applyUserPreferences, type UserPreferences } from './utils/applyUserPreferences'
 import { ServiceWorkerInit } from './components/ServiceWorkerInit'
 
+const MAIN_USER_TABS: Array<{ path: string; context: string }> = [
+  { path: '/', context: 'Trang chủ - tổng quan cá nhân' },
+  { path: '/explore', context: 'Luyện tập - bài tập hiện tại' },
+  { path: '/challenges', context: 'Thử thách - nhiệm vụ và sự kiện' },
+  { path: '/reports', context: 'Báo cáo - số liệu thống kê' },
+  { path: '/profile', context: 'Cá nhân - hồ sơ người dùng' },
+]
+
 function AppShell() {
   const theme = useTheme()
   const isMobile = useMediaQuery(theme.breakpoints.down('md'), { noSsr: true })
@@ -64,8 +72,14 @@ function AppShell() {
   const isAdminLogin = location.pathname === '/admin/login'
   const { uid, loading, data } = useUserData()
   const userRole = data?.role || 'user'
-  const onHome = location.pathname === '/'
   const [showIntro, setShowIntro] = useState(false)
+
+  const activeMainTab = MAIN_USER_TABS.find(tab => {
+    if (tab.path === '/') {
+      return location.pathname === '/'
+    }
+    return location.pathname === tab.path || location.pathname.startsWith(`${tab.path}/`)
+  })
 
   useEffect(() => {
     try {
@@ -220,8 +234,10 @@ function AppShell() {
       <AIBackground />
       {/* Global AI Companion bubble */}
       {!isAuthRoute && !isAdminRoute ? <AICompanion /> : null}
-      {/* Floating AI chat: only show on homepage */}
-      {!isAuthRoute && onHome ? <GlobalAIChat /> : null}
+      {/* Floating AI chat: chỉ hiện ở 5 tab chính và ưu tiên dữ liệu theo tab */}
+      {!isAuthRoute && !isAdminRoute && activeMainTab ? (
+        <GlobalAIChat activeContext={activeMainTab.context} />
+      ) : null}
     </Box>
   )
 }

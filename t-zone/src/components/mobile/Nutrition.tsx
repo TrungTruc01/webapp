@@ -33,40 +33,58 @@ import {
   Close
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNutritionEntries, useAuth, type FoodItem } from '../../hooks/useFirebase'
 import { sendAIMessage } from '../../services/aiChat'
 // import { useFoodDatabase } from '../../hooks/useFirebase' // Tạm không dùng
 
-// Mock data
-const MOCK_NUTRITION_DATA = {
-  date: '2024-01-15',
-  targetCalories: 2000,
-  consumedCalories: 1450,
-  remainingCalories: 550,
+// Type definitions
+type MealItem = {
+  id: number
+  name: string
+  calories: number
+  protein: number
+  carbs: number
+  fat: number
+  quantity: number
+  unit: string
+}
+
+type NutritionData = {
+  date: string
+  targetCalories: number
+  consumedCalories: number
+  remainingCalories: number
   macros: {
-    protein: { consumed: 120, target: 150, unit: 'g' },
-    carbs: { consumed: 180, target: 200, unit: 'g' },
-    fat: { consumed: 65, target: 80, unit: 'g' }
-  },
+    protein: { consumed: number; target: number; unit: string }
+    carbs: { consumed: number; target: number; unit: string }
+    fat: { consumed: number; target: number; unit: string }
+  }
   meals: {
-    breakfast: [
-      { id: 1, name: 'Bánh mì trứng', calories: 350, quantity: 1, unit: 'cái' },
-      { id: 2, name: 'Sữa tươi', calories: 120, quantity: 1, unit: 'ly' }
-    ],
-    lunch: [
-      { id: 3, name: 'Cơm gà nướng', calories: 450, quantity: 1, unit: 'phần' },
-      { id: 4, name: 'Rau xào', calories: 80, quantity: 1, unit: 'phần' }
-    ],
-    dinner: [
-      { id: 5, name: 'Cá hồi nướng', calories: 320, quantity: 1, unit: 'phần' },
-      { id: 6, name: 'Salad rau củ', calories: 60, quantity: 1, unit: 'phần' }
-    ],
-    snacks: [
-      { id: 7, name: 'Táo', calories: 70, quantity: 1, unit: 'quả' }
-    ]
+    breakfast: MealItem[]
+    lunch: MealItem[]
+    dinner: MealItem[]
+    snacks: MealItem[]
   }
 }
+
+const createEmptyNutritionData = (target: number): NutritionData => ({
+  date: new Date().toISOString().split('T')[0],
+  targetCalories: target,
+  consumedCalories: 0,
+  remainingCalories: target,
+  macros: {
+    protein: { consumed: 0, target: 150, unit: 'g' },
+    carbs: { consumed: 0, target: 200, unit: 'g' },
+    fat: { consumed: 0, target: 80, unit: 'g' }
+  },
+  meals: {
+    breakfast: [],
+    lunch: [],
+    dinner: [],
+    snacks: []
+  }
+})
 
 export function Nutrition() {
   const navigate = useNavigate()
@@ -78,7 +96,7 @@ export function Nutrition() {
   const foodsLoading = false
   
   // State management
-  const [nutritionData, setNutritionData] = useState(MOCK_NUTRITION_DATA)
+  const [nutritionData, setNutritionData] = useState<NutritionData>(() => createEmptyNutritionData(2000))
   const [showAddMeal, setShowAddMeal] = useState(false)
   const [showQuickLog, setShowQuickLog] = useState(false)
   const [showFoodSearch, setShowFoodSearch] = useState(false)
@@ -89,8 +107,12 @@ export function Nutrition() {
   const [selectedFood, setSelectedFood] = useState<FoodItem | null>(null)
   const [foodQuantity, setFoodQuantity] = useState(1)
   const [showAISuggestion, setShowAISuggestion] = useState(false)
+  const hideAiTimerRef = useRef<number | null>(null)
   const [aiSuggestionText, setAiSuggestionText] = useState('')
   const [aiLoading, setAiLoading] = useState(false)
+  const lastApiCallRef = useRef<number>(0)
+  const lastNutritionDataRef = useRef<string>('')
+  const fetchTimerRef = useRef<number | null>(null)
   const [newFoodItem, setNewFoodItem] = useState({
     name: '',
     calories: '',
@@ -130,7 +152,7 @@ export function Nutrition() {
     })
 
     // Group by meal type
-    const mealGroups: any = {
+    const mealGroups: NutritionData['meals'] = {
       breakfast: [],
       lunch: [],
       dinner: [],
@@ -138,14 +160,18 @@ export function Nutrition() {
     }
 
     todayEntries.forEach(entry => {
-      const mealType = entry.mealType || 'snacks'
-      mealGroups[mealType].push({
-        id: entry.id || Date.now(),
-        name: entry.foodName,
-        calories: entry.calories,
-        protein: entry.protein,
-        carbs: entry.carbs,
-        fat: entry.fat,
+      let mealType: string = String(entry.mealType || 'snacks')
+      // Normalize meal type to match our type definition
+      if (mealType === 'snack') mealType = 'snacks'
+      if (!['breakfast', 'lunch', 'dinner', 'snacks'].includes(mealType)) mealType = 'snacks'
+      const normalizedMealType = mealType as keyof NutritionData['meals']
+      mealGroups[normalizedMealType].push({
+        id: typeof entry.id === 'number' ? entry.id : (typeof entry.id === 'string' ? parseInt(entry.id) || Date.now() : Date.now()),
+        name: entry.foodName || '',
+        calories: entry.calories || 0,
+        protein: entry.protein || 0,
+        carbs: entry.carbs || 0,
+        fat: entry.fat || 0,
         quantity: 1,
         unit: 'phần'
       })
@@ -172,61 +198,127 @@ export function Nutrition() {
     })
   }, [entries, entriesLoading, isAuthenticated, userTargetCalories])
 
-  // Auto-fetch AI nutrition suggestion when page loads
+  // Auto-fetch AI nutrition suggestion when data changes (with strict rate limiting)
   useEffect(() => {
-    const fetchAISuggestion = async () => {
-      // Don't fetch if already showing or already loading
-      if (showAISuggestion || aiLoading) return
+    // Don't fetch if not authenticated or still loading entries
+    if (!isAuthenticated || entriesLoading) {
+      return
+    }
 
+    // Create a unique key for current nutrition data state
+    const dataKey = `${nutritionData.consumedCalories}-${nutritionData.targetCalories}-${nutritionData.meals.breakfast.length}-${nutritionData.meals.lunch.length}-${nutritionData.meals.dinner.length}-${nutritionData.meals.snacks.length}`
+    
+    // Skip if we've already fetched for this exact data state
+    if (dataKey === lastNutritionDataRef.current) {
+      return
+    }
+    
+    // Rate limiting: minimum 30 seconds between API calls (increased to prevent 429)
+    const now = Date.now()
+    const timeSinceLastCall = now - lastApiCallRef.current
+    const MIN_DELAY_MS = 30000 // 30 seconds
+    
+    // Don't fetch if already loading or showing
+    if (aiLoading || showAISuggestion) {
+      return
+    }
+    
+    if (timeSinceLastCall < MIN_DELAY_MS && lastApiCallRef.current > 0) {
+      // Skip this call - too soon since last request
+      console.log(`[AI] Rate limit: skipping request (${Math.round((MIN_DELAY_MS - timeSinceLastCall) / 1000)}s remaining)`)
+      return
+    }
+
+    const fetchAISuggestion = async () => {
+      // Final check before making the call
+      const now = Date.now()
+      if (now - lastApiCallRef.current < MIN_DELAY_MS && lastApiCallRef.current > 0) {
+        console.log('[AI] Rate limit: final check failed, skipping')
+        return
+      }
+      
+      // Check again if already loading (race condition protection)
+      if (aiLoading) {
+        return
+      }
+      
       setAiLoading(true)
+      lastApiCallRef.current = now
+      lastNutritionDataRef.current = dataKey
       
       try {
         // Check if user has consumed any calories
         if (nutritionData.consumedCalories > 0) {
-          // Call AI with nutrition data to analyze
-          const prompt = `Tôi là AI Coach dinh dưỡng. Phân tích dữ liệu dinh dưỡng hôm nay của người dùng:
+          const progress = nutritionData.targetCalories > 0 
+            ? (nutritionData.consumedCalories / nutritionData.targetCalories) * 100 
+            : 0
+          const prompt = `
+Bạn là AI Coach dinh dưỡng của T-Zone. Hãy phân tích dữ liệu hôm nay:
+- Calo đã nạp: ${nutritionData.consumedCalories}/${nutritionData.targetCalories} cal (còn lại ${nutritionData.remainingCalories} cal, ~${progress.toFixed(1)}%)
+- Protein: ${nutritionData.macros.protein.consumed}/${nutritionData.macros.protein.target} g
+- Carbs: ${nutritionData.macros.carbs.consumed}/${nutritionData.macros.carbs.target} g
+- Fat: ${nutritionData.macros.fat.consumed}/${nutritionData.macros.fat.target} g
+- Bữa sáng: ${nutritionData.meals.breakfast.map((m: MealItem) => m.name).join(', ') || 'chưa ghi'}
+- Bữa trưa: ${nutritionData.meals.lunch.map((m: MealItem) => m.name).join(', ') || 'chưa ghi'}
+- Bữa tối: ${nutritionData.meals.dinner.map((m: MealItem) => m.name).join(', ') || 'chưa ghi'}
+- Ăn vặt: ${nutritionData.meals.snacks.map((m: MealItem) => m.name).join(', ') || 'chưa ghi'}
 
-DỮ LIỆU:
-- Đã nạp: ${nutritionData.consumedCalories} cal
-- Mục tiêu: ${nutritionData.targetCalories} cal
-- Còn lại: ${nutritionData.remainingCalories} cal
-- Protein: ${nutritionData.macros.protein.consumed}/${nutritionData.macros.protein.target}g
-- Carbs: ${nutritionData.macros.carbs.consumed}/${nutritionData.macros.carbs.target}g
-- Fat: ${nutritionData.macros.fat.consumed}/${nutritionData.macros.fat.target}g
+Trả lời tiếng Việt, tối đa 3 câu:
+1. Đánh giá tiến độ theo % hoặc lượng cal còn thiếu.
+2. Gợi ý cụ thể cho bữa ăn kế tiếp (nói rõ nên bổ sung nhóm chất hoặc món gợi ý).
+3. Một câu động viên, thân thiện.
+          `.trim()
 
-Hãy phân tích và đưa ra 1 gợi ý ngắn gọn (2-3 câu) về:
-- Đánh giá tiến độ (đã đạt bao nhiêu % mục tiêu)
-- Gợi ý cho bữa ăn tiếp theo (cần bổ sung gì)
-Viết thân thiện, động viên.`
-
-          const response = await sendAIMessage(prompt)
+          const response = await sendAIMessage(prompt, 'Dinh dưỡng - tiến độ trong ngày')
           const aiText = response.message?.text || response.messages?.[0]?.text
           
           if (aiText) {
             setAiSuggestionText(aiText)
             setShowAISuggestion(true)
+            if (hideAiTimerRef.current) {
+              clearTimeout(hideAiTimerRef.current)
+            }
+            hideAiTimerRef.current = window.setTimeout(() => {
+              setShowAISuggestion(false)
+              hideAiTimerRef.current = null
+            }, 8000)
           }
         } else {
-          // Call AI to motivate user to start tracking
-          const prompt = `Tôi là AI Coach dinh dưỡng. Người dùng CHƯA GHI NHẬN BỮA ĂN NÀO hôm nay (0 calo đã nạp). Mục tiêu của họ là ${nutritionData.targetCalories} calo/ngày.
+          const prompt = `
+Người dùng chưa ghi nhận bữa ăn nào hôm nay (0/${nutritionData.targetCalories} cal). Bạn là AI dinh dưỡng T-Zone, hãy khuyến khích họ bắt đầu tracking.
+Yêu cầu:
+- KHÔNG được khen đã đạt mục tiêu.
+- Nêu lý do nên ghi lại bữa ăn đầu tiên (ví dụ: giúp AI tư vấn chính xác).
+- Gợi ý nhanh một món nhẹ, dễ ghi nhận để bắt đầu.
+- 2-3 câu, thân thiện.
+          `.trim()
 
-QUAN TRỌNG: 
-- Người dùng CHƯA ĂN GÌ CẢ (0 cal)
-- KHÔNG ĐƯỢC khen "đã đạt mục tiêu" hay "tuyệt vời"
-- HÃY ĐỘNG VIÊN họ BẮT ĐẦU TRACKING ngay
-
-Hãy viết 2-3 câu ngắn gọn, thân thiện để khuyến khích họ bắt đầu ghi nhận bữa ăn đầu tiên.`
-
-          const response = await sendAIMessage(prompt)
+          const response = await sendAIMessage(prompt, 'Dinh dưỡng - nhắc ghi nhận bữa ăn')
           const aiText = response.message?.text || response.messages?.[0]?.text
           
           if (aiText) {
             setAiSuggestionText(aiText)
             setShowAISuggestion(true)
+            if (hideAiTimerRef.current) {
+              clearTimeout(hideAiTimerRef.current)
+            }
+            hideAiTimerRef.current = window.setTimeout(() => {
+              setShowAISuggestion(false)
+              hideAiTimerRef.current = null
+            }, 8000)
           }
         }
-      } catch (error) {
+      } catch (error: any) {
         console.error('Failed to fetch AI suggestion:', error)
+        // If 429 error, wait longer before retry
+        if (error?.status === 429 || error?.message?.includes('429')) {
+          console.warn('[AI] Rate limited (429), extending delay to 60s')
+          lastApiCallRef.current = now + 30000 // Add extra 30s penalty
+        } else {
+          // For other errors, reset after shorter delay
+          lastApiCallRef.current = now - (MIN_DELAY_MS - 5000) // Allow retry after 5s
+        }
+        lastNutritionDataRef.current = '' // Allow retry for same data
         // Don't show banner on error - let user interact naturally
         setShowAISuggestion(false)
       } finally {
@@ -234,11 +326,20 @@ Hãy viết 2-3 câu ngắn gọn, thân thiện để khuyến khích họ bắ
       }
     }
 
-    // Show banner quickly (500ms delay)
-    const timer = setTimeout(fetchAISuggestion, 500)
-    return () => clearTimeout(timer)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+    // Debounce: wait 3 seconds before fetching (increased from 2s)
+    const timer = setTimeout(fetchAISuggestion, 3000)
+    return () => {
+      clearTimeout(timer)
+      if (fetchTimerRef.current) {
+        clearTimeout(fetchTimerRef.current)
+        fetchTimerRef.current = null
+      }
+      if (hideAiTimerRef.current) {
+        clearTimeout(hideAiTimerRef.current)
+        hideAiTimerRef.current = null
+      }
+    }
+  }, [nutritionData.consumedCalories, nutritionData.targetCalories, nutritionData.meals.breakfast.length, nutritionData.meals.lunch.length, nutritionData.meals.dinner.length, nutritionData.meals.snacks.length, isAuthenticated, entriesLoading])
 
   // Get filtered foods based on search query (không dùng nữa - dùng mock data)
   // const filteredFoods = searchQuery ? searchFoods(searchQuery) : foods
@@ -447,9 +548,9 @@ Hãy viết 2-3 câu ngắn gọn, thân thiện để khuyến khích họ bắ
   }
 
   // Handle delete food item
-  const handleDeleteFoodItem = (mealType: string, itemId: number) => {
+  const handleDeleteFoodItem = (mealType: keyof NutritionData['meals'], itemId: number) => {
     setNutritionData(prev => {
-      const mealItems = prev.meals[mealType as keyof typeof prev.meals]
+      const mealItems = prev.meals[mealType]
       const itemToDelete = mealItems.find(item => item.id === itemId)
       const updatedMeals = mealItems.filter(item => item.id !== itemId)
       
@@ -1129,7 +1230,7 @@ Hãy viết 2-3 câu ngắn gọn, thân thiện để khuyến khích họ bắ
                                 </Typography>
                                 <IconButton 
                                   size="small" 
-                                  onClick={() => handleDeleteFoodItem(mealType, item.id)}
+                                  onClick={() => handleDeleteFoodItem(mealType as keyof NutritionData['meals'], item.id)}
                                   sx={{ 
                                     color: '#ef4444',
                                     padding: '4px',

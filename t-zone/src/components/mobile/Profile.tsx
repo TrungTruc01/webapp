@@ -1,4 +1,5 @@
 import { Avatar, Box, Button, Chip, Container, IconButton, Paper, Stack, Typography, Collapse, Tooltip, Dialog, DialogTitle, DialogContent, DialogActions, TextField, FormControl, InputLabel, Select, MenuItem } from '@mui/material'
+import { alpha } from '@mui/material/styles'
 import { LocalizationProvider, MobileDatePicker } from '@mui/x-date-pickers'
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns'
 import { vi as viLocale } from 'date-fns/locale'
@@ -97,6 +98,13 @@ export function Profile() {
     startDate: new Date().toISOString().split('T')[0],
     endDate: ''
   })
+
+  const levelColor = currentLevel?.color || '#10b981'
+  const avatarBorderColor = alpha(levelColor, 0.5)
+  const avatarShadowColor = alpha(levelColor, 0.55)
+  const avatarBackground = userData?.avatarUrl
+    ? 'transparent'
+    : `linear-gradient(135deg, ${alpha(levelColor, 0.45)}, ${alpha(levelColor, 0.75)})`
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -573,11 +581,11 @@ export function Profile() {
                   sx={{ 
                     width: 80, 
                     height: 80,
-                    border: '4px solid rgba(16, 185, 129, 0.5)',
-                    boxShadow: '0 0 30px rgba(16, 185, 129, 0.6), 0 8px 24px rgba(0,0,0,0.4)',
+                    border: `4px solid ${avatarBorderColor}`,
+                    boxShadow: `0 0 30px ${avatarShadowColor}, 0 8px 24px rgba(0,0,0,0.4)`,
                     fontSize: '32px',
                     fontWeight: 900,
-                    background: userData?.avatarUrl ? 'transparent' : 'linear-gradient(135deg, #10b981, #14b8a6)'
+                    background: avatarBackground
                   }}
                 >
                   {userData?.avatarUrl ? null : displayInitial}
@@ -591,7 +599,7 @@ export function Profile() {
                   borderRadius: '50%',
                   bgcolor: '#10b981',
                   border: '3px solid rgba(10, 14, 20, 0.9)',
-                  boxShadow: '0 0 12px rgba(16, 185, 129, 0.8)'
+                  boxShadow: `0 0 12px ${avatarShadowColor}`
                 }} />
               </Box>
               

@@ -924,7 +924,6 @@ export const createUser = async (req: Request, res: Response) => {
     const adminDb = getAdminFirestore();
     const adminApp = getAdminApp();
     const auth = adminApp.auth();
-    const authIdentifiers = await resolveAuthIdentifiers(adminDb, userId);
     
     // Generate user ID from username with "user_" prefix
     const baseUserId = createUserDocumentId(username || email.split('@')[0]);
@@ -1211,98 +1210,6 @@ async function cleanupMysqlUserData(userId: string) {
       await query(`DELETE FROM ${table} WHERE user_id = ?`, [userId])
     } catch (err) {
       console.warn(`[deleteUser] Failed to delete rows from ${table}:`, err)
-    }
-  }
-}
-
-type AuthIdentifiers = {
-  firebaseUid?: string | null
-  email?: string | null
-}
-
-async function resolveAuthIdentifiers(db: FirestoreInstance, userId: string): Promise<AuthIdentifiers> {
-  let firebaseUid: string | null | undefined
-  let email: string | null | undefined
-
-  try {
-    const [rows] = await query<import('mysql2/promise').RowDataPacket[]>(
-      `SELECT firebase_uid, email FROM users WHERE id = ? LIMIT 1`,
-      [userId]
-    )
-    firebaseUid = rows?.[0]?.firebase_uid ?? null
-    email = rows?.[0]?.email ?? null
-  } catch (err) {
-    console.warn('[deleteUser] Unable to read firebase_uid/email from MySQL:', err)
-  }
-
-  if (!firebaseUid || !email) {
-    try {
-      const docSnap = await db.collection('users').doc(userId).get()
-      if (docSnap.exists) {
-        const data = docSnap.data() as Record<string, any> | undefined
-        if (!firebaseUid) {
-          const candidates = [
-            data?.firebaseUid,
-            data?.firebase_uid,
-            data?.authUid,
-            data?.auth_uid,
-            data?.uid,
-            data?.userId
-          ]
-          for (const candidate of candidates) {
-            if (candidate && typeof candidate === 'string' && candidate.trim()) {
-              firebaseUid = candidate.trim()
-              break
-            }
-          }
-        }
-        if (!email) {
-          const emailCandidate = data?.email ?? data?.mail ?? null
-          if (emailCandidate && typeof emailCandidate === 'string' && emailCandidate.trim()) {
-            email = emailCandidate.trim()
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[deleteUser] Unable to read Firestore user document when resolving auth identifiers:', err)
-    }
-  }
-
-  return { firebaseUid: firebaseUid ?? null, email: email ?? null }
-}
-
-async function deleteAuthAccount(auth: import('firebase-admin').auth.Auth, identifiers: AuthIdentifiers) {
-  const attempted = new Set<string>()
-
-  if (identifiers.firebaseUid && identifiers.firebaseUid.trim()) {
-    const uid = identifiers.firebaseUid.trim()
-    attempted.add(uid)
-    try {
-      await auth.deleteUser(uid)
-      console.log(`[deleteUser] Deleted Firebase Auth user ${uid}`)
-      return
-    } catch (err: any) {
-      if (err?.code === 'auth/user-not-found') {
-        console.info(`[deleteUser] Firebase Auth user ${uid} already removed`)
-      } else {
-        console.warn(`[deleteUser] Failed to delete Firebase Auth user ${uid}:`, err)
-      }
-    }
-  }
-
-  if (identifiers.email && identifiers.email.trim()) {
-    try {
-      const userRecord = await auth.getUserByEmail(identifiers.email.trim())
-      if (userRecord?.uid && !attempted.has(userRecord.uid)) {
-        await auth.deleteUser(userRecord.uid)
-        console.log(`[deleteUser] Deleted Firebase Auth user ${userRecord.uid} (resolved via email ${identifiers.email})`)
-      }
-    } catch (err: any) {
-      if (err?.code === 'auth/user-not-found') {
-        console.info(`[deleteUser] Firebase Auth email ${identifiers.email} already removed`)
-      } else {
-        console.warn(`[deleteUser] Failed to delete Firebase Auth user via email ${identifiers.email}:`, err)
-      }
     }
   }
 }
@@ -2118,6 +2025,7 @@ export const getNotifications = async (req: Request, res: Response) => {
 export const createNotification = async (req: Request, res: Response) => {
   try {
     const { title, message, type = 'info', target = 'all', targetUsers = [], link = null, icon = '🔔' } = req.body || {};
+    const adminDb = getAdminFirestore();
 
     async function doInsert() {
       const [result] = await query<import('mysql2/promise').ResultSetHeader>(
@@ -2169,7 +2077,6 @@ export const createNotification = async (req: Request, res: Response) => {
       id: `notification:${insertedId}`,
       firestore: {
         op: async () => {
-          const adminDb = getAdminFirestore();
           await adminDb.collection('admin_notifications').doc(String(insertedId)).set({
             title: title || '',
             message: message || '',
@@ -2196,7 +2103,46 @@ export const createNotification = async (req: Request, res: Response) => {
       mysql: { op: async () => {}, description: 'Notification already inserted in MySQL', serialize: { type: 'mysql.query', sql: '/* inserted */', params: [] } }
     });
 
-    res.json({ ok: true, id: String(insertedId) });
+    const dispatchResult = await dispatchNotificationToUsers({
+      title: String(title || ''),
+      message: String(message || ''),
+      icon: String(icon || '🔔'),
+      link: link ? String(link) : '/',
+      target: String(target || 'all'),
+      targetUsers: Array.isArray(targetUsers) ? targetUsers : []
+    });
+
+    if (dispatchResult.totalSent !== undefined) {
+      try {
+        await query(`UPDATE admin_notifications SET total_sent = ?, sent_at = NOW() WHERE id = ?`, [dispatchResult.totalSent, insertedId]);
+      } catch (err) {
+        console.warn('[createNotification] Unable to update total_sent:', err);
+      }
+      try {
+        await adminDb.collection('admin_notifications').doc(String(insertedId)).set(
+          { totalSent: dispatchResult.totalSent, sentAt: new Date() },
+          { merge: true }
+        );
+      } catch (err) {
+        console.warn('[createNotification] Unable to update Firestore totalSent:', err);
+      }
+    }
+
+    try {
+      await fanoutUserNotificationFeed(adminDb, {
+        title: String(title || ''),
+        message: String(message || ''),
+        type: String(type || 'info'),
+        target: String(target || 'all'),
+        targetUsers: Array.isArray(targetUsers) ? targetUsers : [],
+        icon: String(icon || '🔔'),
+        link: link ? String(link) : '/',
+      });
+    } catch (feedError) {
+      console.warn('[createNotification] Unable to fanout per-user notifications:', feedError);
+    }
+
+    res.json({ ok: true, id: String(insertedId), totalSent: dispatchResult.totalSent ?? 0 });
   } catch (error) {
     console.error('Error creating notification:', error);
     res.status(500).json({ error: 'Internal server error' });
@@ -2217,6 +2163,231 @@ export const deleteNotification = async (req: Request, res: Response) => {
     res.status(500).json({ error: 'Internal server error' });
   }
 };
+
+type DispatchNotificationParams = {
+  title: string;
+  message: string;
+  icon: string;
+  link: string;
+  target: string;
+  targetUsers: string[];
+}
+
+async function dispatchNotificationToUsers(params: DispatchNotificationParams): Promise<{ totalSent: number }> {
+  try {
+    const adminApp = getAdminApp();
+    const messaging = adminApp.messaging();
+    const adminDb = getAdminFirestore();
+
+    const tokens = await collectFCMTokens(adminDb, params.target, params.targetUsers);
+    if (tokens.length === 0) {
+      return { totalSent: 0 };
+    }
+
+    let successCount = 0;
+    const chunkSize = 500;
+
+    for (let i = 0; i < tokens.length; i += chunkSize) {
+      const chunk = tokens.slice(i, i + chunkSize);
+      const response = await messaging.sendEachForMulticast({
+        tokens: chunk,
+        notification: {
+          title: params.title,
+          body: params.message
+        },
+        webpush: {
+          headers: {
+            Urgency: 'high'
+          },
+          notification: {
+            icon: '/icon-192.png',
+            badge: '/icon-192.png'
+          },
+          fcmOptions: {
+            link: params.link || '/'
+          }
+        },
+        data: {
+          link: params.link || '/',
+          type: params.target || 'all'
+        }
+      });
+
+      successCount += response.successCount;
+
+      const tokensToRemove: string[] = [];
+      response.responses.forEach((resp, idx) => {
+        if (resp.error) {
+          const errorCode = resp.error.code;
+          if (
+            errorCode === 'messaging/registration-token-not-registered' ||
+            errorCode === 'messaging/invalid-registration-token'
+          ) {
+            tokensToRemove.push(chunk[idx]);
+          } else {
+            console.warn('[dispatchNotification] Error sending to token:', errorCode);
+          }
+        }
+      });
+
+      if (tokensToRemove.length > 0) {
+        await Promise.all(
+          tokensToRemove.map(token =>
+            adminDb.collection('fcm_tokens').doc(token).delete().catch(err => {
+              console.warn('[dispatchNotification] Failed to remove invalid token', err);
+            })
+          )
+        );
+      }
+    }
+
+    return { totalSent: successCount };
+  } catch (error) {
+    console.error('[dispatchNotification] Failed to send notifications:', error);
+    return { totalSent: 0 };
+  }
+}
+
+async function collectFCMTokens(
+  adminDb: FirestoreInstance,
+  target: string,
+  targetUsers: string[]
+): Promise<string[]> {
+  try {
+    if (target === 'specific' && Array.isArray(targetUsers) && targetUsers.length > 0) {
+      const tokens: string[] = [];
+      for (const userId of targetUsers) {
+        const snap = await adminDb.collection('fcm_tokens').where('userId', '==', userId).get();
+        snap.docs.forEach(doc => {
+          const data = doc.data();
+          if (typeof data.token === 'string' && data.token.trim()) {
+            tokens.push(data.token.trim());
+          }
+        });
+      }
+      return tokens;
+    }
+
+    const snapshot = await adminDb.collection('fcm_tokens').get();
+    return snapshot.docs
+      .map(doc => {
+        const data = doc.data();
+        return typeof data.token === 'string' ? data.token.trim() : null;
+      })
+      .filter((token): token is string => !!token);
+  } catch (error) {
+    console.error('[collectFCMTokens] Error collecting tokens:', error);
+    return [];
+  }
+}
+
+type FanoutPayload = {
+  title: string;
+  message: string;
+  type: string;
+  target: string;
+  targetUsers: string[];
+  icon: string;
+  link: string;
+};
+
+async function fanoutUserNotificationFeed(adminDb: FirestoreInstance, payload: FanoutPayload) {
+  const recipientIds = await resolveNotificationRecipients(adminDb, payload.target, payload.targetUsers);
+  if (recipientIds.length === 0) {
+    console.log('[fanoutUserNotificationFeed] No recipients resolved, skipping feed write');
+    return;
+  }
+
+  await writeNotificationDocs(adminDb, recipientIds, payload);
+}
+
+async function resolveNotificationRecipients(
+  adminDb: FirestoreInstance,
+  target: string,
+  targetUsers: string[]
+): Promise<string[]> {
+  if (target === 'specific' && Array.isArray(targetUsers) && targetUsers.length > 0) {
+    const deduped = Array.from(
+      new Set(
+        targetUsers
+          .filter((id) => typeof id === 'string')
+          .map((id) => id.trim())
+          .filter((id) => id.length > 0)
+      )
+    );
+    if (deduped.length > 0) {
+      return deduped;
+    }
+  }
+
+  const snapshot = await adminDb.collection('users').get();
+  let recipients = snapshot.docs
+    .map((doc) => {
+      const data = doc.data();
+      const role = String(data?.role || 'user').toLowerCase();
+      if (role === 'admin') return null;
+      const uid =
+        typeof data?.uid === 'string' && data.uid.trim().length > 0
+          ? data.uid.trim()
+          : doc.id;
+      return uid;
+    })
+    .filter((uid): uid is string => !!uid && uid.length > 0);
+
+  if (target === 'active' || target === 'inactive') {
+    try {
+      const presenceSnap = await adminDb.collection('online_users').get();
+      const activeSet = new Set(
+        presenceSnap.docs
+          .map((doc) => {
+            const data = doc.data();
+            return typeof data?.uid === 'string' ? data.uid.trim() : null;
+          })
+          .filter((uid): uid is string => !!uid && uid.length > 0)
+      );
+      recipients =
+        target === 'active'
+          ? recipients.filter((id) => activeSet.has(id))
+          : recipients.filter((id) => !activeSet.has(id));
+    } catch (error) {
+      console.warn('[resolveNotificationRecipients] Unable to read online_users:', error);
+    }
+  }
+
+  return recipients;
+}
+
+async function writeNotificationDocs(
+  adminDb: FirestoreInstance,
+  userIds: string[],
+  payload: FanoutPayload
+) {
+  const batchSize = 400;
+  for (let i = 0; i < userIds.length; i += batchSize) {
+    const batch = adminDb.batch();
+    const slice = userIds.slice(i, i + batchSize);
+    slice.forEach((userId) => {
+      const docRef = adminDb.collection('notifications').doc();
+      batch.set(docRef, {
+        userId,
+        type: 'system',
+        title: payload.title,
+        body: payload.message,
+        priority: payload.type === 'warning' ? 'high' : 'normal',
+        read: false,
+        source: 'admin_dashboard',
+        target: payload.target,
+        icon: payload.icon || '🔔',
+        link: payload.link || '/',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    });
+    await batch.commit();
+  }
+
+  console.log(`[fanoutUserNotificationFeed] Created ${userIds.length} user notification documents`);
+}
 
 // Get support tickets (hybrid: MySQL primary, Firebase fallback)
 export const getSupportTickets = async (req: Request, res: Response) => {

@@ -5,7 +5,11 @@ import CloseIcon from '@mui/icons-material/Close'
 import RemoveIcon from '@mui/icons-material/Remove'
 import AIChat from './mobile/AIChat'
 
-const GlobalAIChat: React.FC = () => {
+type GlobalAIChatProps = {
+  activeContext?: string
+}
+
+const GlobalAIChat: React.FC<GlobalAIChatProps> = ({ activeContext }) => {
   const [open, setOpen] = useState<boolean>(() => {
     try { return window.localStorage.getItem('ai_chat_open') === '1' } catch { return false }
   })
@@ -19,13 +23,17 @@ const GlobalAIChat: React.FC = () => {
   // Hide chat bubble while survey modal is open (to avoid covering actions)
   useEffect(() => {
     const check = () => {
-      const hasSurvey = typeof document !== 'undefined' && !!document.querySelector('[data-survey-modal="true"]')
-      setBlocked(hasSurvey)
-      if (hasSurvey && open) setOpen(false)
+      if (typeof document === 'undefined') return
+      const hasSurvey = !!document.querySelector('[data-survey-modal="true"]')
+      const hideAttr = document.body?.dataset?.hideAiChat === '1'
+      const shouldBlock = hasSurvey || hideAttr
+      setBlocked(shouldBlock)
+      if (shouldBlock && open) setOpen(false)
     }
     check()
+    if (typeof MutationObserver === 'undefined' || !document.body) return
     const observer = new MutationObserver(() => check())
-    observer.observe(document.body, { childList: true, subtree: true })
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-hide-ai-chat'] })
     return () => observer.disconnect()
   }, [open])
 
@@ -103,7 +111,7 @@ const GlobalAIChat: React.FC = () => {
               </Box>
             </Box>
             <Box sx={{ flex: 1, minHeight: 0 }}>
-              <AIChat onAIReply={handleAIReply} />
+              <AIChat onAIReply={handleAIReply} activeContext={activeContext} />
             </Box>
           </Box>
         </Slide>
