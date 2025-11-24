@@ -193,12 +193,6 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
     
-    // Exercises - users can read all, only admins can write
-    match /exercises/{exerciseId} {
-      allow read: if isAuthenticated();
-      allow write: if isAdmin();
-    }
-    
     // Challenges - users can read all, only admins can write
     match /challenges/{challengeId} {
       allow read: if isAuthenticated();

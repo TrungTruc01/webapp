@@ -46,6 +46,13 @@ const ACTIVITY_META: ActivityMeta[] = [
 
 const DEFAULT_ACTIVITY_META: ActivityMeta = { key: 'activity', label: 'Hoạt động', icon: '⚡' }
 
+const normalizeUserId = (value?: string | null) => {
+  if (value === null || value === undefined) return ''
+  const str = String(value).trim()
+  if (!str) return ''
+  return str.includes('__') ? str.split('__')[0] : str
+}
+
 const toDate = (value: any): Date | null => {
   if (value === null || value === undefined) return null
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
@@ -169,6 +176,27 @@ export default function Reports() {
       }
       
       console.log('👤 Current user:', { uid: auth.currentUser.uid, email: auth.currentUser.email })
+      const adminUid = normalizeUserId(auth.currentUser.uid)
+      const adminEmail = auth.currentUser.email?.trim().toLowerCase() ?? ''
+      const adminIds = new Set<string>()
+      const adminEmails = new Set<string>()
+      const adminUsernames = new Set<string>()
+      if (adminUid) adminIds.add(adminUid)
+      if (adminEmail) adminEmails.add(adminEmail)
+
+      const isAdminUserId = (id?: string | null) => {
+        if (!id) return false
+        return adminIds.has(normalizeUserId(id))
+      }
+      const isAdminEmail = (email?: string | null) => {
+        if (!email) return false
+        return adminEmails.has(email.trim().toLowerCase())
+      }
+      const isAdminUsername = (username?: string | null) => {
+        if (!username) return false
+        const normalized = username.trim().toLowerCase()
+        return adminUsernames.has(normalized) || normalized.includes('admin')
+      }
 
       const env = (import.meta as any)?.env ?? {}
       const API_BASE = env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
@@ -207,14 +235,26 @@ export default function Reports() {
       // Load users (including admin)
       const usersSnap = await getDocs(collection(db, 'users'))
       console.log('✅ Loaded users collection:', usersSnap.size)
-      const regularUserDocs = usersSnap.docs.filter(doc => {
-        const roleValue = (doc.data()?.role || 'user').toString().toLowerCase()
-        if (roleValue === 'admin') {
-          console.log('⚠️ Skipping admin account in users collection for reports:', doc.id)
-          return false
+      usersSnap.docs.forEach(docSnap => {
+        const data = docSnap.data() as any
+        const docId = normalizeUserId(docSnap.id)
+        const uidValue = normalizeUserId(data?.uid ?? docSnap.id)
+        const roleValue = String(data?.role ?? data?.userRole ?? 'user').toLowerCase()
+        const emailValue = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : ''
+        const usernameValue = typeof data?.username === 'string' ? data.username.trim().toLowerCase() : ''
+        const isAdminRole = roleValue.includes('admin')
+        const isAdminEmail = emailValue.includes('admin@') || emailValue.endsWith('@tzone.app')
+        const isAdminName = usernameValue.includes('admin')
+        if (isAdminRole || isAdminEmail || isAdminName) {
+          if (docId) adminIds.add(docId)
+          if (uidValue) adminIds.add(uidValue)
+          if (emailValue) adminEmails.add(emailValue)
+          if (usernameValue) adminUsernames.add(usernameValue)
         }
-        return true
       })
+      if (adminEmail) adminEmails.add(adminEmail)
+
+      const regularUserDocs = usersSnap.docs.filter(doc => !adminIds.has(normalizeUserId(doc.id)))
       console.log('👥 Regular users counted for reports:', regularUserDocs.length)
       
       // Try to load activities from multiple possible collections
@@ -451,8 +491,14 @@ export default function Reports() {
               data?.connectedAt
             )
             if (!lastSeen) return
-            const uidValue = String(data?.uid ?? data?.userId ?? docSnap.id)
+            const uidValue = normalizeUserId(data?.uid ?? data?.userId ?? docSnap.id)
             const status = String(data?.status ?? 'online').toLowerCase()
+            const emailValue = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : ''
+            const usernameValue = typeof data?.username === 'string' ? data.username.trim().toLowerCase() : ''
+
+            if (isAdminUserId(uidValue) || (emailValue && isAdminEmail(emailValue)) || (usernameValue && isAdminUsername(usernameValue))) {
+              return
+            }
 
             if (status !== 'offline' && (now.getTime() - lastSeen.getTime()) <= ONLINE_TIMEOUT_MS) {
               activeSet.add(uidValue)

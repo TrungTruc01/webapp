@@ -7,6 +7,57 @@ import { getFirebase } from '../lib/firebase'
 import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { scheduleNotification, getFCMToken, saveFCMToken } from './notificationService'
 
+// Get AI mode from user preferences
+function getAIMode(): 'friendly' | 'strict' | 'cold' {
+  try {
+    const prefs = localStorage.getItem('tz-preferences')
+    if (prefs) {
+      const parsed = JSON.parse(prefs)
+      return parsed.aiMode || 'friendly'
+    }
+  } catch {}
+  return 'friendly'
+}
+
+// Generate reminder message based on AI mode
+function getReminderMessage(type: 'workout' | 'meditation' | 'water', aiMode: 'friendly' | 'strict' | 'cold'): string {
+  switch (type) {
+    case 'workout':
+      switch (aiMode) {
+        case 'friendly':
+          return 'Đã đến giờ tập luyện rồi! Hãy bắt đầu ngay nhé 💪'
+        case 'strict':
+          return 'Đã đến giờ tập luyện! Không có lý do để trì hoãn, hãy bắt đầu ngay! 💪'
+        case 'cold':
+          return 'Nhắc nhở: Đã đến giờ tập luyện theo lịch.'
+        default:
+          return 'Đã đến giờ tập luyện rồi! Hãy bắt đầu ngay nhé 💪'
+      }
+    case 'meditation':
+      switch (aiMode) {
+        case 'friendly':
+          return 'Đã đến giờ thiền và giãn cơ rồi! Hãy dành vài phút để thư giãn 🧘'
+        case 'strict':
+          return 'Đã đến giờ thiền! Duy trì kỷ luật, hãy bắt đầu ngay! 🧘'
+        case 'cold':
+          return 'Nhắc nhở: Đã đến giờ thiền và giãn cơ theo lịch.'
+        default:
+          return 'Đã đến giờ thiền và giãn cơ rồi! Hãy dành vài phút để thư giãn 🧘'
+      }
+    case 'water':
+      switch (aiMode) {
+        case 'friendly':
+          return 'Đã đến lúc uống nước rồi! Hãy uống một ly nước để giữ cơ thể khỏe mạnh 💧'
+        case 'strict':
+          return 'Uống nước ngay! Đây là thói quen quan trọng, không được bỏ qua! 💧'
+        case 'cold':
+          return 'Nhắc nhở: Đã đến lúc uống nước theo lịch.'
+        default:
+          return 'Đã đến lúc uống nước rồi! Hãy uống một ly nước để giữ cơ thể khỏe mạnh 💧'
+      }
+  }
+}
+
 export type ReminderFrequency = 'daily' | 'weekdays' | 'custom'
 
 export interface WorkoutReminder {
@@ -527,7 +578,9 @@ async function checkAndTriggerReminders(userId: string): Promise<void> {
 
       // Only trigger once per day
       if (lastTriggered !== today) {
-        showNotification('⏰ Nhắc nhở tập luyện', 'Đã đến giờ tập luyện rồi! Hãy bắt đầu ngay nhé 💪')
+        const aiMode = getAIMode()
+        const message = getReminderMessage('workout', aiMode)
+        showNotification('⏰ Nhắc nhở tập luyện', message)
         localStorage.setItem(workoutKey, today)
         console.log('[Reminder] Triggered workout reminder')
       }
@@ -540,7 +593,9 @@ async function checkAndTriggerReminders(userId: string): Promise<void> {
       const today = currentTime.toDateString()
 
       if (lastTriggered !== today) {
-        showNotification('🧘 Nhắc nhở thiền/giãn cơ', 'Đã đến giờ thiền và giãn cơ rồi! Hãy dành vài phút để thư giãn 🧘')
+        const aiMode = getAIMode()
+        const message = getReminderMessage('meditation', aiMode)
+        showNotification('🧘 Nhắc nhở thiền/giãn cơ', message)
         localStorage.setItem(meditationKey, today)
         console.log('[Reminder] Triggered meditation reminder')
       }
@@ -555,7 +610,9 @@ async function checkAndTriggerReminders(userId: string): Promise<void> {
       const intervalMs = settings.water.interval * 60 * 60 * 1000
 
       if (timeSinceLastReminder >= intervalMs) {
-        showNotification('💧 Nhắc nhở uống nước', 'Đã đến lúc uống nước rồi! Hãy uống một ly nước để giữ cơ thể khỏe mạnh 💧')
+        const aiMode = getAIMode()
+        const message = getReminderMessage('water', aiMode)
+        showNotification('💧 Nhắc nhở uống nước', message)
         localStorage.setItem(waterKey, Date.now().toString())
         console.log('[Reminder] Triggered water reminder')
       }

@@ -27,6 +27,18 @@ import {
 import { User } from 'firebase/auth'
 import { sendAIMessage } from './aiChat'
 
+// Get AI mode from user preferences
+function getAIMode(): 'friendly' | 'strict' | 'cold' {
+  try {
+    const prefs = localStorage.getItem('tz-preferences')
+    if (prefs) {
+      const parsed = JSON.parse(prefs)
+      return parsed.aiMode || 'friendly'
+    }
+  } catch {}
+  return 'friendly'
+}
+
 // ==================== INTERFACES ====================
 
 export interface Challenge {
@@ -571,8 +583,8 @@ class FirebaseService {
     )
     // Query running sessions - filter isCompleted in code to avoid index requirement
     let runsQuery = query(
-      collection(db, 'running_sessions'),
-      where('userId', '==', userId),
+          collection(db, 'running_sessions'),
+          where('userId', '==', userId),
       orderBy('startTime', 'desc'),
       limit(Math.max(limitCount * 2, 100))
     )
@@ -767,7 +779,23 @@ class FirebaseService {
     // Fire-and-forget: create AI praise document
     try {
       const compact = { durationMin: newSession.duration, title: newSession.title }
-      const prompt = `Khen người dùng sau khi hoàn thành bài thiền bằng tiếng Việt, tối đa 24 từ, êm dịu và tích cực. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
+      const aiMode = getAIMode()
+      let prompt = ''
+      
+      switch (aiMode) {
+        case 'friendly':
+          prompt = `Khen người dùng sau khi hoàn thành bài thiền bằng tiếng Việt, tối đa 24 từ, êm dịu, tích cực và thân thiện. Sử dụng giọng điệu ấm áp và vui vẻ. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
+          break
+        case 'strict':
+          prompt = `Khen người dùng sau khi hoàn thành bài thiền bằng tiếng Việt, tối đa 24 từ, mạnh mẽ và quyết đoán. Tập trung vào kỷ luật và thành tích. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
+          break
+        case 'cold':
+          prompt = `Khen người dùng sau khi hoàn thành bài thiền bằng tiếng Việt, tối đa 24 từ, chuyên nghiệp và khách quan. Tập trung vào dữ liệu, tránh cảm xúc quá mức. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
+          break
+        default:
+          prompt = `Khen người dùng sau khi hoàn thành bài thiền bằng tiếng Việt, tối đa 24 từ, êm dịu và tích cực. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
+      }
+      
       let message = 'Tuyệt vời! Bạn vừa hoàn thành một bài thiền rất tốt 🧘'
       try {
         const res = await sendAIMessage(prompt)
@@ -826,6 +854,10 @@ class FirebaseService {
     }
     const docRef = await addDoc(collection(db, 'nutrition_entries'), newEntry)
     return { ...newEntry, id: docRef.id }
+  }
+
+  async deleteNutritionEntry(entryId: string): Promise<void> {
+    await deleteDoc(doc(db, 'nutrition_entries', entryId))
   }
 
   // Workout Session methods

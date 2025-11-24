@@ -71,6 +71,42 @@ export function Meditation() {
   const [favorites, setFavorites] = useState<string[]>([])
   const [showAIChat, setShowAIChat] = useState(true)
   const [aiMessage, setAiMessage] = useState<string>('')
+
+  const getAIModePreference = (): 'friendly' | 'strict' | 'cold' => {
+    try {
+      const prefs = localStorage.getItem('tz-preferences')
+      if (prefs) {
+        const parsed = JSON.parse(prefs)
+        return parsed.aiMode || 'friendly'
+      }
+    } catch {}
+    return 'friendly'
+  }
+
+  const buildMessageByMode = (options: { friendly: string; strict: string; cold: string }) => {
+    const mode = getAIModePreference()
+    if (mode === 'strict') return options.strict
+    if (mode === 'cold') return options.cold
+    return options.friendly
+  }
+
+  const getDefaultMeditationMessage = () =>
+    buildMessageByMode({
+      friendly: '🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên.',
+      strict: '🧘 Bạn chưa thiền tuần này. Đặt lịch và khởi động một phiên 10 phút ngay.',
+      cold: '🧘 Tuần này chưa ghi nhận phiên thiền. Bắt đầu phiên đầu tiên để cập nhật dữ liệu.'
+    })
+  
+  const getCurrentWeekRange = () => {
+    const now = new Date()
+    const weekday = (now.getDay() + 6) % 7 // Monday = 0
+    const start = new Date(now)
+    start.setDate(now.getDate() - weekday)
+    start.setHours(0, 0, 0, 0)
+    const end = new Date(start)
+    end.setDate(end.getDate() + 7)
+    return { start, end }
+  }
   
   // Load favorites from localStorage
   useEffect(() => {
@@ -106,53 +142,98 @@ export function Meditation() {
   const analyzeAndGenerateMessage = useCallback((sessions: any[], _profile: any) => {
     const meditationCount = sessions.length
     
-    // Nếu chưa thiền lần nào trong 7 ngày
+    const countMessage = (count: number, level: 'low' | 'medium' | 'high') => {
+      if (level === 'low') {
+        return buildMessageByMode({
+          friendly: `🧘 Hãy bắt đầu hành trình thiền ngay hôm nay! Chỉ cần 10 phút để thấy nhẹ nhàng hơn.`,
+          strict: `🧘 Bạn chưa thiền tuần này. Thiết lập lịch và bắt đầu ngay để không bỏ lỡ kế hoạch.`,
+          cold: `🧘 Tuần này chưa có buổi thiền nào. Bắt đầu phiên đầu tiên để duy trì kế hoạch dữ liệu.`
+        })
+      }
+      if (level === 'medium') {
+        return buildMessageByMode({
+          friendly: `👏 Tuyệt vời! Bạn đã thiền ${count} buổi tuần này. Cứ thế duy trì nhé!`,
+          strict: `👏 ${count} buổi thiền chưa đủ để bứt phá. Hãy tăng thêm ít nhất 1 phiên nữa.`,
+          cold: `👏 ${count} phiên thiền đã ghi nhận. Duy trì tần suất để đảm bảo tiến độ.`
+        })
+      }
+      return buildMessageByMode({
+        friendly: `🏆 ${count} buổi thiền trong tuần! Bạn đang rất kiên trì, tiếp tục nuôi dưỡng tâm trí nhé!`,
+        strict: `🏆 ${count} phiên thiền – thành tích tốt, nhưng vẫn có thể tăng thời lượng để vượt ngưỡng.`,
+        cold: `🏆 ${count} phiên thiền đã hoàn tất. Tiếp tục giữ nhịp để bảo toàn chuỗi.`
+      })
+    }
+
     if (meditationCount === 0) {
-      return '🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!'
+      return countMessage(0, 'low')
     }
 
-    // Nếu đã thiền trong tuần
     if (meditationCount >= 1 && meditationCount <= 2) {
-      return '👏 Tuyệt vời! Bạn đã thiền ' + meditationCount + ' buổi tuần này. Hãy duy trì thói quen này để cảm nhận sự thay đổi tích cực nhé!'
+      return countMessage(meditationCount, 'medium')
     } else if (meditationCount >= 3 && meditationCount <= 4) {
-      return '🔥 Xuất sắc! ' + meditationCount + ' buổi thiền rồi! Bạn đang trên đà hoàn thành mục tiêu tuần này! Tiếp tục phát huy nhé!'
+      return buildMessageByMode({
+        friendly: `🔥 Xuất sắc! ${meditationCount} buổi thiền rồi. Bạn đang trên đà hoàn thành mục tiêu!`,
+        strict: `🔥 ${meditationCount} buổi thiền – còn thiếu vài phiên để đạt chuẩn tuần. Tiếp tục thôi!`,
+        cold: `🔥 ${meditationCount} phiên đã ghi nhận. Hoàn tất thêm để đạt ngưỡng mục tiêu tuần.`
+      })
     } else if (meditationCount >= 5) {
-      return '🏆 Wow! ' + meditationCount + ' buổi thiền trong tuần! Bạn thật kiên trì và tận tâm! Hãy tiếp tục nuôi dưỡng tâm trí mỗi ngày!'
+      return countMessage(meditationCount, 'high')
     }
 
-    // Phân tích thời lượng thiền trung bình
     const totalDuration = sessions.reduce((sum, s) => sum + (s.completedDuration || s.duration || 0), 0)
     const avgDuration = meditationCount > 0 ? totalDuration / meditationCount : 0
 
     if (avgDuration >= 20) {
-      return '🌟 Bạn đang thiền với thời lượng rất tốt! Hãy tiếp tục duy trì để đạt được những lợi ích sâu sắc hơn!'
+      return buildMessageByMode({
+        friendly: '🌟 Bạn đang thiền với thời lượng rất tốt! Tiếp tục duy trì để nhận nhiều lợi ích sâu sắc nhé!',
+        strict: '🌟 Thời lượng mỗi phiên đã ấn tượng. Giữ nhịp này và tăng thêm cường độ thở để bứt phá.',
+        cold: '🌟 Thời lượng trung bình ≥20 phút/phiên. Duy trì để giữ hiệu suất ổn định.'
+      })
     } else if (avgDuration >= 10) {
-      return '✨ Thời lượng thiền của bạn đang ổn định! Hãy thử tăng dần thời gian để có trải nghiệm tốt hơn!'
+      return buildMessageByMode({
+        friendly: '✨ Thời lượng thiền của bạn đã ổn định! Hãy thử tăng thêm vài phút để cảm nhận sâu hơn.',
+        strict: '✨ 10-20 phút/phiên là ổn, nhưng hãy nâng dần lên để đạt chuẩn tập trung cao hơn.',
+        cold: '✨ Thời lượng trung bình 10-20 phút. Có thể tăng thêm 5 phút để cải thiện số liệu.'
+      })
     }
 
-    return '🧘 Tuyệt vời! Hãy tiếp tục hành trình thiền định của bạn để tìm thấy sự bình yên và cân bằng trong cuộc sống!'
+    return buildMessageByMode({
+      friendly: '🧘 Tuyệt vời! Duy trì thêm vài phút mỗi phiên để cơ thể và tâm trí thư giãn trọn vẹn.',
+      strict: '🧘 Thời lượng còn thấp. Hãy đặt đồng hồ ít nhất 10 phút để đạt hiệu quả tối thiểu.',
+      cold: '🧘 Thời lượng trung bình dưới 10 phút. Điều chỉnh lịch để đạt mức chuẩn.'
+    })
   }, [])
 
   // Generate AI message based on user meditation data
   useEffect(() => {
     async function generateAIMessage() {
       if (!user?.uid) {
-        setAiMessage('🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!')
+        setAiMessage(getDefaultMeditationMessage())
         return
       }
 
       try {
-        // Lấy dữ liệu thiền gần đây (7 ngày gần nhất)
-        const sevenDaysAgo = new Date()
-        sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7)
+        // Lấy dữ liệu thiền của tuần hiện tại (tính từ thứ 2)
+        const { start: weekStart, end: weekEnd } = getCurrentWeekRange()
         
         const recentSessionsQuery = query(
           collection(db, 'meditation_sessions'),
           where('userId', '==', user.uid),
-          where('date', '>=', sevenDaysAgo)
+          where('date', '>=', weekStart)
         )
         const sessionsSnapshot = await getDocs(recentSessionsQuery)
-        const recentSessions = sessionsSnapshot.docs.map(doc => doc.data())
+        const recentSessions = sessionsSnapshot.docs
+          .map(doc => doc.data())
+          .filter(session => {
+            const rawDate = (session as any)?.date
+            const sessionDate = rawDate?.toDate
+              ? rawDate.toDate()
+              : rawDate
+                ? new Date(rawDate)
+                : null
+            if (!sessionDate) return false
+            return sessionDate >= weekStart && sessionDate < weekEnd
+          })
 
         // Lấy dữ liệu khảo sát/profile người dùng
         const userProfileDoc = await getDoc(doc(db, 'users', user.uid))
@@ -163,7 +244,7 @@ export function Meditation() {
         setAiMessage(message)
       } catch (error) {
         console.error('Error generating AI message:', error)
-        setAiMessage('🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!')
+        setAiMessage(getDefaultMeditationMessage())
       }
     }
 
@@ -647,7 +728,7 @@ export function Meditation() {
                         pr: 4
                       }}
                     >
-                      {aiMessage || '🧘 Hãy bắt đầu hành trình thiền định của bạn ngay hôm nay! Chỉ cần 10 phút mỗi ngày để tìm thấy sự bình yên và cân bằng trong cuộc sống!'}
+                      {aiMessage || getDefaultMeditationMessage()}
                     </Typography>
                   </Stack>
 
@@ -755,7 +836,7 @@ export function Meditation() {
               variant="outlined"
               startIcon={<FilterList />}
               onClick={(e) => setDurationMenuAnchor(e.currentTarget)}
-              sx={{
+                sx={{
                 flex: 1,
                 py: 1.2,
                 px: 1.5,
@@ -810,7 +891,7 @@ export function Meditation() {
               variant="outlined"
               startIcon={<FilterList />}
               onClick={(e) => setGoalMenuAnchor(e.currentTarget)}
-              sx={{
+                sx={{
                 flex: 1,
                 py: 1.2,
                 px: 1.5,

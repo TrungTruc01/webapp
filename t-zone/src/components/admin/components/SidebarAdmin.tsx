@@ -17,7 +17,6 @@ const MENU_SECTIONS = [
       { label: 'Người dùng', path: '/admin/users', icon: '👥' },
       { label: 'Bài tập', path: '/admin/exercises', icon: '🏋️' },
       { label: 'Hoạt động', path: '/admin/activities', icon: '🏃' },
-      { label: 'Dinh dưỡng', path: '/admin/nutrition', icon: '🥗' },
       { label: 'Thiền', path: '/admin/meditation', icon: '🧘' },
     ]
   },
@@ -32,17 +31,10 @@ const MENU_SECTIONS = [
   {
     title: 'Hỗ trợ',
     items: [
-      { label: 'Hướng dẫn', path: '/admin/guide', icon: '🧭' },
       { label: 'Thông báo', path: '/admin/notifications', icon: '🔔' },
       { label: 'Hỗ trợ', path: '/admin/support', icon: '💬' },
     ]
   },
-  {
-    title: 'Hệ thống',
-    items: [
-      { label: 'Cài đặt', path: '/admin/settings', icon: '⚙️' },
-    ]
-  }
 ]
 
 export function SidebarAdmin() {
@@ -170,7 +162,7 @@ export function SidebarAdmin() {
               const created = toDate(data?.createdAt ?? docSnap.id)
               if (!created || created < startOfDay) return false
               return !isAdminUser(docSnap.id)
-            }).length
+        }).length
           : 0
       }
 

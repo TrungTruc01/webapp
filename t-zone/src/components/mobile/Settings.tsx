@@ -1,4 +1,4 @@
-import { Box, Button, Container, IconButton, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Divider, FormControlLabel, Switch, TextField, List, ListItem, ListItemText, FormControl, InputLabel, Select, MenuItem, RadioGroup, Radio, FormLabel, Accordion, AccordionSummary, AccordionDetails, FormGroup, Checkbox, Snackbar, Alert, InputAdornment } from '@mui/material'
+import { Box, Button, Container, IconButton, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Divider, FormControlLabel, Switch, TextField, List, ListItem, ListItemText, FormControl, InputLabel, Select, MenuItem, RadioGroup, Radio, FormLabel, Accordion, AccordionSummary, AccordionDetails, FormGroup, Checkbox, Snackbar, Alert, InputAdornment, Tooltip } from '@mui/material'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import SecurityIcon from '@mui/icons-material/Security'
@@ -19,6 +19,8 @@ import LockIcon from '@mui/icons-material/Lock'
 import VpnKeyIcon from '@mui/icons-material/VpnKey'
 import Visibility from '@mui/icons-material/Visibility'
 import VisibilityOff from '@mui/icons-material/VisibilityOff'
+import SmartToyIcon from '@mui/icons-material/SmartToy'
+import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useUserData } from '../../services/userData.tsx'
 import { signOut, signInWithEmailAndPassword } from 'firebase/auth'
@@ -61,6 +63,7 @@ export function Settings() {
     const prefs = data.preferences as UserPreferences & {
       distanceUnit?: string
       energyUnit?: string
+      aiMode?: 'friendly' | 'strict' | 'cold'
       notifications?: {
         all?: boolean
         challenge?: boolean
@@ -71,6 +74,14 @@ export function Settings() {
     if (prefs.darkMode !== undefined) setDarkMode(!!prefs.darkMode)
     if (prefs.fontSize) setFontSize(prefs.fontSize)
     if (prefs.language) setLanguage(prefs.language)
+    if (prefs.aiMode) {
+      setAiMode(prefs.aiMode)
+      // Sync aiMode to localStorage for immediate use by AI chat
+      try {
+        const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+        localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiMode: prefs.aiMode }))
+      } catch {}
+    }
     applyUserPreferences(prefs)
     if (prefs.distanceUnit) setDistanceUnit(prefs.distanceUnit)
     if (prefs.energyUnit) setEnergyUnit(prefs.energyUnit)
@@ -94,6 +105,7 @@ export function Settings() {
     { key: 'security', icon: <SecurityIcon />, title: 'Bảo mật đăng nhập' },
     { key: 'reminders', icon: <NotificationsActiveIcon />, title: 'Cài đặt nhắc nhở' },
     { key: 'notifications', icon: <NotificationsIcon />, title: 'Cài đặt thông báo' },
+    { key: 'ai', icon: <SmartToyIcon />, title: 'Cài đặt AI' },
     { key: 'support', icon: <HelpCenterIcon />, title: 'Trung tâm hỗ trợ' },
   ]
 
@@ -316,6 +328,7 @@ export function Settings() {
   const [notifWeekly, setNotifWeekly] = useState(true)
   const [notifGoals, setNotifGoals] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
+  const [aiMode, setAiMode] = useState<'friendly' | 'strict' | 'cold'>('friendly')
 
   const persistNotificationSettings = async (next: { all: boolean; challenge: boolean; weekly: boolean; goals: boolean }, showSuccess = false) => {
     const prefs = {
@@ -334,16 +347,10 @@ export function Settings() {
 
   useEffect(() => {
     if (typeof document === 'undefined') return
-    if (!sub) {
-      const previousOverflow = document.body.style.overflow
-      const previousHtmlOverflow = document.documentElement.style.overflow
-      document.body.style.overflow = 'hidden'
-      document.documentElement.style.overflow = 'hidden'
-      return () => {
-        document.body.style.overflow = previousOverflow
-        document.documentElement.style.overflow = previousHtmlOverflow
-      }
-    } else {
+    // Allow scrolling on Settings page
+    document.body.style.overflow = ''
+    document.documentElement.style.overflow = ''
+    return () => {
       document.body.style.overflow = ''
       document.documentElement.style.overflow = ''
     }
@@ -422,8 +429,17 @@ export function Settings() {
     <Box sx={{ 
       bgcolor: '#0F1115', 
       minHeight: '100dvh',
-      overflow: 'hidden',
+      height: '100dvh',
+      width: '100vw',
+      maxWidth: '100vw',
+      margin: 0,
+      padding: 0,
+      boxSizing: 'border-box',
+      overflowY: 'auto',
+      overflowX: 'hidden',
       position: 'relative',
+      left: 0,
+      right: 0,
       '&::before': {
         content: '""',
         position: 'fixed',
@@ -446,9 +462,28 @@ export function Settings() {
         }
       }
     }}>
-      <Container sx={{ px: 2.5, py: 3, pb: sub ? 10 : 4, position: 'relative', zIndex: 1 }}>
+      <Container 
+        maxWidth={false}
+        disableGutters
+        sx={{ 
+          px: 0, 
+          py: 0, 
+          pb: sub ? 14 : 8, 
+          position: 'relative', 
+          zIndex: 1,
+          width: '100%',
+          margin: 0,
+          marginLeft: 0,
+          marginRight: 0,
+          marginTop: 0,
+          marginBottom: 0,
+          paddingLeft: 0,
+          paddingRight: 0,
+          paddingTop: 0
+        }}
+      >
         {/* Header */}
-        <Stack direction="row" alignItems="center" spacing={2} sx={{ mb: 4 }}>
+        <Stack direction="row" alignItems="center" spacing={2} sx={{ mb: 4, px: 2, pt: 2 }}>
           <IconButton 
             onClick={() => navigate(-1)}
             sx={{
@@ -486,7 +521,7 @@ export function Settings() {
           </Stack>
 
         {!sub ? (
-          <Stack spacing={2.5}>
+          <Stack spacing={2.5} sx={{ px: 2 }}>
             {items.map((it, index) => {
               return (
                 <Paper 
@@ -577,6 +612,7 @@ export function Settings() {
               onClick={()=>setLogoutOpen(true)}
               sx={{ 
                 mt: 3,
+                mb: 2,
                 py: 2.5,
                 borderRadius: '20px',
                 background: 'rgba(239, 68, 68, 0.08)',
@@ -603,7 +639,7 @@ export function Settings() {
           </Stack>
         ) : (
           sub === 'security' ? (
-            <Stack spacing={3}>
+            <Stack spacing={3} sx={{ px: 2 }}>
               <Typography 
                 variant="h6" 
                 sx={{ 
@@ -1284,7 +1320,7 @@ export function Settings() {
               </Paper>
             </Stack>
           ) : sub === 'reminders' ? (
-            <Stack spacing={3}>
+            <Stack spacing={3} sx={{ px: 2 }}>
               <Typography 
                 variant="h6" 
                 sx={{ 
@@ -1650,7 +1686,7 @@ export function Settings() {
             </Paper>
             </Stack>
           ) : sub === 'appearance' ? (
-            <Stack spacing={3}>
+            <Stack spacing={3} sx={{ px: 2 }}>
               <Typography 
                 variant="h6" 
                 sx={{ 
@@ -1815,7 +1851,7 @@ export function Settings() {
             </Paper>
             </Stack>
           ) : sub === 'workout' ? (
-            <Stack spacing={3}>
+            <Stack spacing={3} sx={{ px: 2 }}>
               <Typography 
                 variant="h6" 
                 sx={{ 
@@ -1972,7 +2008,7 @@ export function Settings() {
             </Paper>
             </Stack>
           ) : sub === 'notifications' ? (
-            <Stack spacing={3}>
+            <Stack spacing={3} sx={{ px: 2 }}>
               <Typography 
                 variant="h6" 
                 sx={{ 
@@ -2168,8 +2204,263 @@ export function Settings() {
               </Stack>
         </Paper>
             </Stack>
+          ) : sub === 'ai' ? (
+            <Stack spacing={3} sx={{ px: 2 }}>
+              <Typography 
+                variant="h6" 
+                sx={{ 
+                  fontWeight: 700, 
+                  fontSize: '20px',
+                  fontFamily: 'Poppins, Inter, sans-serif',
+                  color: '#EAEAEA',
+                  mb: 1
+                }}
+              >
+                🤖 Cài đặt AI
+              </Typography>
+
+              <Paper 
+                elevation={0}
+                sx={{ 
+                  p: 3, 
+                  background: 'rgba(43, 43, 43, 0.4)', 
+                  backdropFilter: 'blur(25px)',
+                  border: '1px solid rgba(255,255,255,0.1)', 
+                  borderRadius: '20px',
+                  transition: 'all 0.3s ease',
+                  '&:hover': {
+                    border: '1px solid rgba(0, 255, 198, 0.3)',
+                    boxShadow: '0 4px 20px rgba(0, 255, 198, 0.1)'
+                  }
+                }}
+              >
+                <Stack spacing={3}>
+                  <Stack direction="row" alignItems="center" spacing={2}>
+                    <Box sx={{
+                      width: 40,
+                      height: 40,
+                      borderRadius: '12px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: 'rgba(255,255,255,0.08)',
+                      border: '1px solid rgba(255,255,255,0.12)',
+                    }}>
+                      <SmartToyIcon sx={{ fontSize: 20, color: '#EAEAEA' }} />
+                    </Box>
+                    <Typography variant="subtitle2" fontWeight={600} fontSize="15px" fontFamily="Poppins, Inter, sans-serif" color="#EAEAEA">
+                      Chế độ AI
+                    </Typography>
+                    <Tooltip 
+                      title="Chọn phong cách giao tiếp của AI. Dễ thương: thân thiện, động viên. Nghiêm khắc: tập trung vào kỷ luật. Lạnh lùng: ngắn gọn, chuyên nghiệp."
+                      arrow
+                      placement="top"
+                    >
+                      <InfoOutlinedIcon sx={{ fontSize: 18, color: 'rgba(255,255,255,0.5)', cursor: 'help' }} />
+                    </Tooltip>
+                  </Stack>
+
+                  <FormControl>
+                    <FormLabel sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '13px', mb: 1.5 }}>
+                      Chọn phong cách AI
+                    </FormLabel>
+                    <RadioGroup 
+                      value={aiMode} 
+                      onChange={async (e) => {
+                        const val = e.target.value as 'friendly' | 'strict' | 'cold'
+                        setAiMode(val)
+                        const prefs = { ...(data?.preferences || {}), aiMode: val }
+                        await save({ preferences: prefs })
+                        // Sync to localStorage for immediate use
+                        try {
+                          const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+                          localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiMode: val }))
+                        } catch {}
+                        setAlertMessage({ type: 'success', text: 'Đã cập nhật chế độ AI!' })
+                      }}
+                    >
+                      <Stack spacing={2}>
+                        <Paper
+                          elevation={0}
+                          sx={{
+                            p: 2,
+                            background: aiMode === 'friendly' ? 'rgba(0, 255, 198, 0.1)' : 'rgba(255,255,255,0.05)',
+                            border: aiMode === 'friendly' ? '1px solid rgba(0, 255, 198, 0.4)' : '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: '12px',
+                            transition: 'all 0.3s ease',
+                            cursor: 'pointer',
+                            '&:hover': {
+                              background: aiMode === 'friendly' ? 'rgba(0, 255, 198, 0.15)' : 'rgba(255,255,255,0.08)',
+                              border: '1px solid rgba(0, 255, 198, 0.4)',
+                            }
+                          }}
+                          onClick={async () => {
+                            setAiMode('friendly')
+                            const prefs = { ...(data?.preferences || {}), aiMode: 'friendly' as const }
+                            await save({ preferences: prefs })
+                            // Sync to localStorage for immediate use
+                            try {
+                              const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+                              localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiMode: 'friendly' }))
+                            } catch {}
+                            setAlertMessage({ type: 'success', text: 'Đã cập nhật chế độ AI!' })
+                          }}
+                        >
+                          <FormControlLabel 
+                            value="friendly" 
+                            control={
+                              <Radio 
+                                sx={{
+                                  color: 'rgba(255,255,255,0.3)',
+                                  '&.Mui-checked': { color: '#00FFC6' }
+                                }}
+                              />
+                            } 
+                            label={
+                              <Stack spacing={0.5}>
+                                <Typography sx={{ color: '#EAEAEA', fontSize: '15px', fontWeight: 600 }}>
+                                  😊 Dễ thương
+                                </Typography>
+                                <Typography sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '12px' }}>
+                                  AI sẽ giao tiếp thân thiện, động viên và sử dụng emoji
+                                </Typography>
+                              </Stack>
+                            }
+                            sx={{ m: 0 }}
+                          />
+                        </Paper>
+
+                        <Paper
+                          elevation={0}
+                          sx={{
+                            p: 2,
+                            background: aiMode === 'strict' ? 'rgba(0, 255, 198, 0.1)' : 'rgba(255,255,255,0.05)',
+                            border: aiMode === 'strict' ? '1px solid rgba(0, 255, 198, 0.4)' : '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: '12px',
+                            transition: 'all 0.3s ease',
+                            cursor: 'pointer',
+                            '&:hover': {
+                              background: aiMode === 'strict' ? 'rgba(0, 255, 198, 0.15)' : 'rgba(255,255,255,0.08)',
+                              border: '1px solid rgba(0, 255, 198, 0.4)',
+                            }
+                          }}
+                          onClick={async () => {
+                            setAiMode('strict')
+                            const prefs = { ...(data?.preferences || {}), aiMode: 'strict' as const }
+                            await save({ preferences: prefs })
+                            // Sync to localStorage for immediate use
+                            try {
+                              const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+                              localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiMode: 'strict' }))
+                            } catch {}
+                            setAlertMessage({ type: 'success', text: 'Đã cập nhật chế độ AI!' })
+                          }}
+                        >
+                          <FormControlLabel 
+                            value="strict" 
+                            control={
+                              <Radio 
+                                sx={{
+                                  color: 'rgba(255,255,255,0.3)',
+                                  '&.Mui-checked': { color: '#00FFC6' }
+                                }}
+                              />
+                            } 
+                            label={
+                              <Stack spacing={0.5}>
+                                <Typography sx={{ color: '#EAEAEA', fontSize: '15px', fontWeight: 600 }}>
+                                  💪 Nghiêm khắc
+                                </Typography>
+                                <Typography sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '12px' }}>
+                                  AI sẽ tập trung vào kỷ luật, thách thức và động lực mạnh mẽ
+                                </Typography>
+                              </Stack>
+                            }
+                            sx={{ m: 0 }}
+                          />
+                        </Paper>
+
+                        <Paper
+                          elevation={0}
+                          sx={{
+                            p: 2,
+                            background: aiMode === 'cold' ? 'rgba(0, 255, 198, 0.1)' : 'rgba(255,255,255,0.05)',
+                            border: aiMode === 'cold' ? '1px solid rgba(0, 255, 198, 0.4)' : '1px solid rgba(255,255,255,0.1)',
+                            borderRadius: '12px',
+                            transition: 'all 0.3s ease',
+                            cursor: 'pointer',
+                            '&:hover': {
+                              background: aiMode === 'cold' ? 'rgba(0, 255, 198, 0.15)' : 'rgba(255,255,255,0.08)',
+                              border: '1px solid rgba(0, 255, 198, 0.4)',
+                            }
+                          }}
+                          onClick={async () => {
+                            setAiMode('cold')
+                            const prefs = { ...(data?.preferences || {}), aiMode: 'cold' as const }
+                            await save({ preferences: prefs })
+                            // Sync to localStorage for immediate use
+                            try {
+                              const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+                              localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiMode: 'cold' }))
+                            } catch {}
+                            setAlertMessage({ type: 'success', text: 'Đã cập nhật chế độ AI!' })
+                          }}
+                        >
+                          <FormControlLabel 
+                            value="cold" 
+                            control={
+                              <Radio 
+                                sx={{
+                                  color: 'rgba(255,255,255,0.3)',
+                                  '&.Mui-checked': { color: '#00FFC6' }
+                                }}
+                              />
+                            } 
+                            label={
+                              <Stack spacing={0.5}>
+                                <Typography sx={{ color: '#EAEAEA', fontSize: '15px', fontWeight: 600 }}>
+                                  🧊 Lạnh lùng
+                                </Typography>
+                                <Typography sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '12px' }}>
+                                  AI sẽ trả lời ngắn gọn, chuyên nghiệp và tập trung vào dữ liệu
+                                </Typography>
+                              </Stack>
+                            }
+                            sx={{ m: 0 }}
+                          />
+                        </Paper>
+                      </Stack>
+                    </RadioGroup>
+                  </FormControl>
+
+                  <Box
+                    sx={{
+                      mt: 2,
+                      p: 2,
+                      background: 'rgba(0, 255, 198, 0.05)',
+                      border: '1px solid rgba(0, 255, 198, 0.2)',
+                      borderRadius: '12px',
+                    }}
+                  >
+                    <Stack direction="row" spacing={1} alignItems="flex-start">
+                      <InfoOutlinedIcon sx={{ fontSize: 18, color: '#00FFC6', mt: 0.5 }} />
+                      <Stack spacing={0.5}>
+                        <Typography sx={{ color: '#EAEAEA', fontSize: '13px', fontWeight: 600 }}>
+                          💡 Gợi ý
+                        </Typography>
+                        <Typography sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px', lineHeight: 1.6 }}>
+                          • <strong>Dễ thương:</strong> Phù hợp cho người mới bắt đầu, cần động viên và hỗ trợ tích cực<br/>
+                          • <strong>Nghiêm khắc:</strong> Phù hợp cho người có kinh nghiệm, muốn thách thức và kỷ luật cao<br/>
+                          • <strong>Lạnh lùng:</strong> Phù hợp cho người muốn thông tin nhanh, không cần động viên nhiều
+                        </Typography>
+                      </Stack>
+                    </Stack>
+                  </Box>
+                </Stack>
+              </Paper>
+            </Stack>
           ) : (
-            <Stack spacing={3}>
+            <Stack spacing={3} sx={{ px: 2 }}>
               <Typography 
                 variant="h6" 
                 sx={{ 

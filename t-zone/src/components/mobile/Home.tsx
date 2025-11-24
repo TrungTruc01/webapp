@@ -311,9 +311,9 @@ export function Home() {
         <Container
           maxWidth={false}
           sx={{
-            px: isRunHistory ? 0 : 2,
-            py: isRunHistory ? 0 : 2,
-            pb: isRunHistory ? 0 : 12,
+            px: (isRunHistory || isSettings) ? 0 : 2,
+            py: (isRunHistory || isSettings) ? 0 : 2,
+            pb: (isRunHistory || isSettings) ? 0 : 12,
             bgcolor: isRunHistory ? '#050507' : 'transparent',
             minHeight: isRunHistory ? '100vh' : 'auto'
           }}
@@ -406,57 +406,57 @@ export function Home() {
                           onClick={() => navigate('/challenges')}
                           sx={{
                             minWidth: '100%',
-                            background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)',
-                            backdropFilter: 'blur(16px)',
-                            borderRadius: '20px',
-                            border: '1px solid rgba(16, 185, 129, 0.3)',
-                            p: 2,
-                            boxShadow: '0 8px 24px rgba(16, 185, 129, 0.15), 0 0 40px rgba(16, 185, 129, 0.1)',
-                            position: 'relative',
-                            overflow: 'hidden',
-                            cursor: 'pointer',
-                            transition: 'transform 0.2s ease',
-                            '&:hover': { transform: 'translateY(-2px)' }
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)',
+                backdropFilter: 'blur(16px)',
+                borderRadius: '20px',
+                border: '1px solid rgba(16, 185, 129, 0.3)',
+                p: 2,
+                boxShadow: '0 8px 24px rgba(16, 185, 129, 0.15), 0 0 40px rgba(16, 185, 129, 0.1)',
+                position: 'relative',
+                overflow: 'hidden',
+                cursor: 'pointer',
+                transition: 'transform 0.2s ease',
+                '&:hover': { transform: 'translateY(-2px)' }
                           }}
                         >
-                          <Box sx={{
-                            position: 'absolute',
-                            top: -50,
-                            right: -50,
-                            width: 150,
-                            height: 150,
-                            borderRadius: '50%',
-                            background: 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 70%)',
-                            filter: 'blur(40px)'
-                          }} />
-                          <Stack direction="row" alignItems="center" spacing={1.5} sx={{ position: 'relative' }}>
-                            <Box sx={{
-                              width: 48,
-                              height: 48,
-                              borderRadius: '16px',
-                              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
-                              display: 'flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              fontSize: '24px',
-                              boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
-                            }}>
+                <Box sx={{
+                  position: 'absolute',
+                  top: -50,
+                  right: -50,
+                  width: 150,
+                  height: 150,
+                  borderRadius: '50%',
+                  background: 'radial-gradient(circle, rgba(16, 185, 129, 0.2) 0%, transparent 70%)',
+                  filter: 'blur(40px)'
+                }} />
+                <Stack direction="row" alignItems="center" spacing={1.5} sx={{ position: 'relative' }}>
+                  <Box sx={{
+                    width: 48,
+                    height: 48,
+                    borderRadius: '16px',
+                    background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontSize: '24px',
+                    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.3)'
+                  }}>
                               {challenge.type === 'running' ? '🏃' : 
                                challenge.type === 'meditation' ? '🧘' : 
                                challenge.type === 'workout' ? '💪' : 
                                challenge.type === 'nutrition' ? '🥗' : 
                                challenge.type === 'cardio' ? '🔥' : '🏆'}
-                            </Box>
+                  </Box>
                             <Box sx={{ flex: 1, minWidth: 0 }}>
                               <Typography variant="subtitle1" fontWeight={800} sx={{ fontSize: '15px', lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {challenge.title}
-                              </Typography>
+                    </Typography>
                               <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontSize: '12px', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {challenge.description || `Hoàn thành nhận ${challenge.reward || 'phần thưởng'} 🎁`}
-                              </Typography>
-                            </Box>
-                          </Stack>
-                        </Box>
+                    </Typography>
+                  </Box>
+                </Stack>
+              </Box>
                       ))}
                     </Box>
                   </Box>

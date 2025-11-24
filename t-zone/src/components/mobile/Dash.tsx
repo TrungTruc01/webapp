@@ -183,7 +183,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     const [todayGoalPercent, setTodayGoalPercent] = useState<number>(0)
     const [goalMessage, setGoalMessage] = useState<string>('')
     const [activePlans, setActivePlans] = useState<Plan[]>([])
-    const [todayCalories, setTodayCalories] = useState<number>(0)
+    const [todayCaloriesBurned, setTodayCaloriesBurned] = useState<number>(0)
     const [todayDuration, setTodayDuration] = useState<number>(0) // in minutes
 
     // Fetch user stats and today's activities
@@ -219,13 +219,17 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                 })
                 setTodaySessions(sessions)
                 
-                // Tính tổng thời gian tập hôm nay từ tất cả các sessions
+                // Tính tổng thời gian tập + calo tiêu thụ hôm nay
                 let totalDuration = 0
+                let totalCaloriesBurned = 0
                 
-                // Thời gian từ running sessions
+                // Thời gian + calo từ running sessions
                 sessions.forEach((s: any) => {
                     if (s.duration && typeof s.duration === 'number') {
                         totalDuration += Math.round(s.duration / 60) // convert seconds to minutes
+                    }
+                    if (typeof s.calories === 'number') {
+                        totalCaloriesBurned += s.calories
                     }
                 })
                 
@@ -241,6 +245,8 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                         const data = doc.data()
                         const duration = data.totalDuration || data.duration || 0
                         totalDuration += Math.round(duration / 60) // convert seconds to minutes
+                        const calories = typeof data.calories === 'number' ? data.calories : 0
+                        totalCaloriesBurned += calories
                     })
                 } catch (err) {
                     console.error('Error fetching workout sessions:', err)
@@ -258,12 +264,15 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
                         const data = doc.data()
                         const duration = data.duration || 0
                         totalDuration += duration // already in minutes
+                        const calories = typeof data.calories === 'number' ? data.calories : 0
+                        totalCaloriesBurned += calories
                     })
                 } catch (err) {
                     console.error('Error fetching meditation sessions:', err)
                 }
                 
                 setTodayDuration(totalDuration)
+                setTodayCaloriesBurned(Math.round(totalCaloriesBurned))
                 
                 // Tính toán mục tiêu hôm nay từ cả Plans và Personal Goals
                 
@@ -378,48 +387,6 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
         fetchData()
     }, [uid])
 
-    // Fetch today's nutrition data (calories consumed)
-    useEffect(() => {
-        async function fetchNutritionData() {
-            if (!uid) return
-            
-            try {
-                // Get today's date range
-                const today = new Date()
-                today.setHours(0, 0, 0, 0)
-                const todayEnd = new Date()
-                todayEnd.setHours(23, 59, 59, 999)
-                
-                // Query nutrition entries for today
-                const nutritionQuery = query(
-                    collection(db, 'nutrition_entries'),
-                    where('userId', '==', uid),
-                    where('date', '>=', today),
-                    where('date', '<=', todayEnd)
-                )
-                
-                const nutritionSnapshot = await getDocs(nutritionQuery)
-                
-                // Calculate total calories consumed today
-                let totalCalories = 0
-                nutritionSnapshot.forEach((doc) => {
-                    const data = doc.data()
-                    const calories = typeof data.calories === 'number' ? data.calories : 0
-                    totalCalories += calories
-                })
-                
-                console.log('📊 Today\'s nutrition calories:', totalCalories)
-                setTodayCalories(Math.round(totalCalories))
-                
-            } catch (error) {
-                console.error('Error fetching nutrition data:', error)
-                setTodayCalories(0)
-            }
-        }
-        
-        fetchNutritionData()
-    }, [uid])
-
     // Calculate today's stats
     const todayDistance = todaySessions
         .filter(s => typeof s.distance === 'number')
@@ -431,7 +398,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
             const steps = hasSteps ? s.steps : Math.round((s.distance || 0) * 1300)
             return sum + (steps || 0)
         }, 0)
-    
+
     // Weekly progress percentage (fallback)
     const weeklyPercent = userStats?.weeklyPercentage || 0
 
@@ -450,7 +417,7 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
             <div className="grid grid-cols-2 gap-3">
                 <MiniCard title="Số bước" value={String(Math.max(0, Math.round(todaySteps)))} icon="👣" />
                 <MiniCard title="Quãng đường" value={`${Math.round(parseFloat(todayDistance)).toString()} km`} icon="🏃" />
-                <MiniCard title="Calo" value={`${todayCalories} kcal`} icon="🔥" />
+                <MiniCard title="Calo tiêu thụ" value={`${todayCaloriesBurned} kcal`} icon="🔥" />
                 <MiniCard title="Thời gian" value={`${todayDuration} phút`} icon="⏱️" />
             </div>
             <Stack direction="row" alignItems="center" justifyContent="space-between">

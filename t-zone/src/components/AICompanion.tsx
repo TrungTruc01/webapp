@@ -6,6 +6,18 @@ import { db } from '../lib/firebase'
 import { useUserData } from '../services/userData.tsx'
 import { sendAIMessage } from '../services/aiChat'
 
+// Get AI mode from user preferences
+function getAIMode(): 'friendly' | 'strict' | 'cold' {
+  try {
+    const prefs = localStorage.getItem('tz-preferences')
+    if (prefs) {
+      const parsed = JSON.parse(prefs)
+      return parsed.aiMode || 'friendly'
+    }
+  } catch {}
+  return 'friendly'
+}
+
 type CompanionMessage = {
   type: 'khen' | 'nhacnho' | 'goiy'
   message: string
@@ -86,7 +98,25 @@ export default function AICompanion() {
             goals: stats?.goals || {},
             name: userDoc?.displayName || userDoc?.name || ''
           }
-          const prompt = `Tạo một câu ngắn (tối đa 28 từ), lịch sự và tích cực bằng tiếng Việt, phù hợp cho bóng thoại khen/nhắc nhở trong app sức khỏe. Dựa trên dữ liệu: ${JSON.stringify(compact)}. Không dùng ký tự lạ, chỉ trả về câu văn.`
+          
+          // Get AI mode and create appropriate prompt
+          const aiMode = getAIMode()
+          let prompt = ''
+          
+          switch (aiMode) {
+            case 'friendly':
+              prompt = `Tạo một câu ngắn (tối đa 28 từ), lịch sự, tích cực và thân thiện bằng tiếng Việt, phù hợp cho bóng thoại khen/nhắc nhở trong app sức khỏe. Sử dụng giọng điệu ấm áp, động viên và vui vẻ. Dựa trên dữ liệu: ${JSON.stringify(compact)}. Không dùng ký tự lạ, chỉ trả về câu văn.`
+              break
+            case 'strict':
+              prompt = `Tạo một câu ngắn (tối đa 28 từ), mạnh mẽ và quyết đoán bằng tiếng Việt, phù hợp cho bóng thoại khen/nhắc nhở trong app sức khỏe. Tập trung vào kỷ luật, thách thức và động lực mạnh mẽ. Sử dụng giọng điệu quyết đoán. Dựa trên dữ liệu: ${JSON.stringify(compact)}. Không dùng ký tự lạ, chỉ trả về câu văn.`
+              break
+            case 'cold':
+              prompt = `Tạo một câu ngắn (tối đa 28 từ), chuyên nghiệp và khách quan bằng tiếng Việt, phù hợp cho bóng thoại khen/nhắc nhở trong app sức khỏe. Tập trung vào dữ liệu và sự kiện, tránh cảm xúc quá mức. Sử dụng giọng điệu trực tiếp và hiệu quả. Dựa trên dữ liệu: ${JSON.stringify(compact)}. Không dùng ký tự lạ, chỉ trả về câu văn.`
+              break
+            default:
+              prompt = `Tạo một câu ngắn (tối đa 28 từ), lịch sự và tích cực bằng tiếng Việt, phù hợp cho bóng thoại khen/nhắc nhở trong app sức khỏe. Dựa trên dữ liệu: ${JSON.stringify(compact)}. Không dùng ký tự lạ, chỉ trả về câu văn.`
+          }
+          
           const ai = await sendAIMessage(prompt)
           const last = (ai.messages && ai.messages.length ? ai.messages : [ai.message]).slice(-1)[0]
           const aiText = last?.text?.trim() || ''

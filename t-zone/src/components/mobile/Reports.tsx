@@ -22,6 +22,63 @@ export function Reports() {
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
 
+  const getAIModePreference = (): 'friendly' | 'strict' | 'cold' => {
+    try {
+      const prefs = localStorage.getItem('tz-preferences')
+      if (prefs) {
+        const parsed = JSON.parse(prefs)
+        return parsed.aiMode || 'friendly'
+      }
+    } catch {}
+    return 'friendly'
+  }
+
+  const buildMessageByMode = (options: { friendly: string; strict: string; cold: string }) => {
+    const mode = getAIModePreference()
+    if (mode === 'strict') return options.strict
+    if (mode === 'cold') return options.cold
+    return options.friendly
+  }
+
+  const getToneDirective = (mode: 'friendly' | 'strict' | 'cold') => {
+    switch (mode) {
+      case 'strict':
+        return 'Giọng nghiêm khắc, quyết đoán, đưa yêu cầu rõ ràng, không dùng emoji.'
+      case 'cold':
+        return 'Giọng trung lập, bám dữ liệu, ngắn gọn, không cảm xúc, không emoji.'
+      default:
+        return 'Giọng ấm áp, động viên tích cực, có thể dùng emoji nhẹ nhàng.'
+    }
+  }
+
+  const getNoDataAdvice = () =>
+    buildMessageByMode({
+      friendly: 'AI cần ít nhất một hoạt động gần đây để phân tích. Thử ghi lại một buổi nhé!',
+      strict: 'Không có dữ liệu nên AI không phân tích được. Hoàn tất ngay một buổi tập để nhận gợi ý.',
+      cold: 'Thiếu bản ghi vận động. Ghi nhận tối thiểu một hoạt động để kích hoạt gợi ý AI.'
+    })
+
+  const getEmptyActivityPrompt = () =>
+    buildMessageByMode({
+      friendly: 'Hãy thêm một vài hoạt động để AI có thể gợi ý chính xác hơn.',
+      strict: 'Chưa đủ dữ liệu. Hoàn thành thêm hoạt động rồi bấm “Làm mới”.',
+      cold: 'Không có dữ liệu phù hợp. Cần thêm hoạt động để tiếp tục phân tích.'
+    })
+
+  const getAiUnavailableMessage = () =>
+    buildMessageByMode({
+      friendly: 'AI chưa phản hồi, thử lại sau ít phút nhé.',
+      strict: 'AI chưa trả lời. Đợi ổn định rồi bấm lại để nhận chỉ dẫn.',
+      cold: 'AI không phản hồi. Hãy thử lại khi hệ thống sẵn sàng.'
+    })
+
+  const getAiErrorMessage = () =>
+    buildMessageByMode({
+      friendly: 'AI gặp sự cố kết nối. Thử lại sau một chút nhé.',
+      strict: 'Không lấy được dữ liệu từ AI. Kiểm tra mạng và thử lại.',
+      cold: 'AI không thể phản hồi lúc này. Vui lòng thử lại sau.'
+    })
+
   // Scroll to top when component mounts
   useEffect(() => {
     window.scrollTo(0, 0)
@@ -169,7 +226,7 @@ export function Reports() {
 
   const generateAiAdvice = useCallback(async () => {
     if (!activityLogs.length) {
-      setAiAdvice('Chưa có dữ liệu để AI phân tích.')
+      setAiAdvice(getNoDataAdvice())
       return
     }
 
@@ -181,6 +238,8 @@ export function Reports() {
     const typeSummary = activitiesByType
       .map(type => `${type.label}: ${type.formatter(type.value)} (mục tiêu ${type.goal})`)
       .join('\n')
+    const aiMode = getAIModePreference()
+    const toneDirective = getToneDirective(aiMode)
 
     const prompt = `
 Bạn là AI huấn luyện viên cá nhân của ứng dụng T-Zone. Phân tích dữ liệu ${scope === 'week' ? 'tuần' : 'tháng'} mới nhất của tôi bên dưới và trả lời bằng tiếng Việt, tối đa 3 gợi ý dạng gạch đầu dòng, mỗi gợi ý 1 câu ngắn (≤25 từ).
@@ -190,6 +249,7 @@ Bạn là AI huấn luyện viên cá nhân của ứng dụng T-Zone. Phân tí
 - Phân bổ theo loại:
 ${typeSummary}
 
+Giọng điệu yêu cầu: ${toneDirective}
 Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất một ý về vận động và một ý về phục hồi/dinh dưỡng/ngủ nghỉ. Luôn nhắc “AI đề xuất” trong câu kết.
     `.trim()
 
@@ -197,10 +257,10 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
       setAiLoading(true)
       setAiError(null)
       const { message } = await sendAIMessage(prompt)
-      setAiAdvice(message?.text?.trim() || 'AI chưa tạo được gợi ý. Hãy thử lại.')
+      setAiAdvice(message?.text?.trim() || getAiUnavailableMessage())
     } catch (err) {
       console.error('AI advice error:', err)
-      setAiError('Không thể lấy gợi ý từ AI. Vui lòng thử lại sau.')
+      setAiError(getAiErrorMessage())
     } finally {
       setAiLoading(false)
     }
@@ -208,7 +268,7 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
 
   useEffect(() => {
     if (!activityLogs.length) {
-      setAiAdvice('Chưa có dữ liệu để AI phân tích.')
+      setAiAdvice(getNoDataAdvice())
       return
     }
     generateAiAdvice()
@@ -580,7 +640,20 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
               </ToggleButtonGroup>
             </Stack>
           </Stack>
-          <Box sx={{ height: 220, overflow: 'hidden', overscrollBehavior: 'contain', touchAction: 'none' }} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}>
+          <Box
+            sx={{
+              height: 220,
+              width: '100%',
+              minWidth: 0,
+              overflow: 'hidden',
+              overscrollBehavior: 'contain',
+              touchAction: 'none'
+            }}
+            onWheel={onWheel}
+            onTouchStart={onTouchStart}
+            onTouchMove={onTouchMove}
+            onTouchEnd={onTouchEnd}
+          >
             <ResponsiveContainer width="100%" height="100%">
               {chartType === 'line' ? (
                 <LineChart data={currentData} margin={{ top: 8, right: 4, left: 0, bottom: 0 }}>
@@ -703,7 +776,7 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
         <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.85)', whiteSpace: 'pre-line' }}>
           {aiLoading
             ? 'AI đang phân tích dữ liệu của bạn...'
-            : aiAdvice || 'Hãy thêm một vài hoạt động để AI có thể gợi ý chính xác hơn.'}
+            : aiAdvice || getEmptyActivityPrompt()}
         </Typography>
         <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', display: 'block', mt: 1 }}>
           🤖 Gợi ý được tạo tự động bởi AI dựa trên báo cáo của bạn.

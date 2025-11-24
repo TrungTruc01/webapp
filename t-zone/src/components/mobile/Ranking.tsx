@@ -198,8 +198,8 @@ export function Ranking() {
         }
 
         // Thêm user vào ranking (kể cả 0 điểm)
-        byUser.set(userId, {
-          id: userId,
+          byUser.set(userId, {
+            id: userId,
           username: userInfo.username,
           name: userInfo.name,
           points: totalPoints,

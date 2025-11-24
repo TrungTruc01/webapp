@@ -21,6 +21,13 @@ type DashboardStats = {
   completedChallenges: number
 }
 
+const normalizeUserId = (value?: string | null) => {
+  if (value === null || value === undefined) return ''
+  const str = String(value).trim()
+  if (!str) return ''
+  return str.includes('__') ? str.split('__')[0] : str
+}
+
 export default function Dashboard() {
   const navigate = useNavigate()
   const { uid, loading: authLoading } = useUserData()
@@ -219,6 +226,8 @@ export default function Dashboard() {
         userId: string
         username: string
         fullName?: string | null
+        emailHint?: string | null
+        roleHint?: string | null
         duration: number
         calories: number
         distance?: number
@@ -229,8 +238,9 @@ export default function Dashboard() {
 
       userDocs.forEach(docSnap => {
         const data = docSnap.data() as any
-        const docId = docSnap.id
-        const uidValue = String(data?.uid ?? docId)
+        const docId = normalizeUserId(docSnap.id)
+        const rawUidValue = data?.uid ?? docSnap.id
+        const uidValue = normalizeUserId(rawUidValue)
         const role = String(data?.role ?? data?.userRole ?? '').toLowerCase()
         const email = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : ''
         if (docId) {
@@ -242,12 +252,30 @@ export default function Dashboard() {
       })
 
       const adminUid = currentUser.uid
+      const adminEmail = currentUser.email?.toLowerCase() ?? ''
 
-      const isAdminUser = (userId?: string | null) => {
+      const isAdminUser = (
+        userId?: string | null,
+        fallback?: { role?: string; email?: string | null; username?: string | null }
+      ) => {
         if (!userId) return false
         const normalized = String(userId).trim()
         if (!normalized) return false
         if (normalized === adminUid) return true
+        if (fallback?.role && String(fallback.role).toLowerCase().includes('admin')) {
+          return true
+        }
+        const fallbackEmail = fallback?.email?.toLowerCase().trim()
+        if (fallbackEmail) {
+          if (fallbackEmail === adminEmail) return true
+          if (fallbackEmail.includes('admin@') || fallbackEmail.endsWith('@tzone.app')) {
+            return true
+          }
+        }
+        const fallbackUsername = fallback?.username?.toLowerCase().trim()
+        if (fallbackUsername && fallbackUsername.includes('admin')) {
+          return true
+        }
         const entry = userRoleMap.get(normalized)
         if (!entry) return false
         const role = entry.role || ''
@@ -278,7 +306,8 @@ export default function Dashboard() {
       const runningRecords: ActivityRecord[] = (runningSnap?.docs ?? []).map(docSnap => {
         const payload = docSnap.data() as any
         const createdAt = getCreatedAt(payload, docSnap.id) ?? startOfDay
-        const userId = String(payload?.userId ?? payload?.uid ?? payload?.user_id ?? payload?.ownerId ?? docSnap.id)
+        const rawUserId = payload?.userId ?? payload?.uid ?? payload?.user_id ?? payload?.ownerId ?? docSnap.id
+        const userId = normalizeUserId(rawUserId)
         const username = String(payload?.userName ?? payload?.username ?? payload?.user ?? payload?.runnerName ?? userId)
         return {
           id: docSnap.id,
@@ -287,6 +316,8 @@ export default function Dashboard() {
           userId,
           username,
           fullName: payload?.fullName ?? payload?.name ?? payload?.displayName ?? null,
+          emailHint: payload?.email ?? payload?.userEmail ?? null,
+          roleHint: payload?.role ?? payload?.userRole ?? null,
           duration: toNumber(payload?.duration ?? payload?.totalDuration ?? payload?.summary?.duration ?? payload?.stats?.duration ?? 0),
           calories: toNumber(payload?.calories ?? payload?.summary?.calories ?? payload?.stats?.calories ?? 0),
           distance: toNumber(payload?.distance ?? payload?.totalDistance ?? payload?.summary?.distance ?? payload?.stats?.distance ?? 0)
@@ -296,7 +327,8 @@ export default function Dashboard() {
       const meditationRecords: ActivityRecord[] = (meditationSnap?.docs ?? []).map(docSnap => {
         const payload = docSnap.data() as any
         const createdAt = getCreatedAt(payload, docSnap.id) ?? startOfDay
-        const userId = String(payload?.userId ?? payload?.uid ?? payload?.user_id ?? docSnap.id)
+        const rawUserId = payload?.userId ?? payload?.uid ?? payload?.user_id ?? docSnap.id
+        const userId = normalizeUserId(rawUserId)
         const username = String(payload?.userName ?? payload?.username ?? payload?.user ?? userId)
         return {
           id: docSnap.id,
@@ -305,6 +337,8 @@ export default function Dashboard() {
           userId,
           username,
           fullName: payload?.fullName ?? payload?.name ?? payload?.displayName ?? null,
+          emailHint: payload?.email ?? payload?.userEmail ?? null,
+          roleHint: payload?.role ?? payload?.userRole ?? null,
           duration: toNumber(payload?.duration ?? payload?.minutes ?? payload?.length ?? payload?.sessionDuration ?? 0),
           calories: toNumber(payload?.calories ?? payload?.burnedCalories ?? payload?.energy ?? 0)
         }
@@ -315,7 +349,8 @@ export default function Dashboard() {
           const payload = docSnap.data() as any
           const createdAt = getCreatedAt(payload, docSnap.id)
           if (!createdAt) return null
-          const userId = String(payload?.userId ?? payload?.uid ?? payload?.user_id ?? docSnap.id)
+          const rawUserId = payload?.userId ?? payload?.uid ?? payload?.user_id ?? docSnap.id
+          const userId = normalizeUserId(rawUserId)
           const username = String(payload?.userName ?? payload?.username ?? payload?.user ?? userId)
           return {
             id: docSnap.id,
@@ -324,6 +359,8 @@ export default function Dashboard() {
             userId,
             username,
             fullName: payload?.fullName ?? payload?.name ?? null,
+          emailHint: payload?.email ?? payload?.userEmail ?? null,
+          roleHint: payload?.role ?? payload?.userRole ?? null,
             duration: toNumber(payload?.duration ?? payload?.minutes ?? 0),
             calories: toNumber(payload?.calories ?? payload?.totalCalories ?? payload?.energy ?? 0)
           } as ActivityRecord
@@ -342,7 +379,7 @@ export default function Dashboard() {
       const distinctActiveThisWeek = new Set<string>()
       const distinctActivePrevWeek = new Set<string>()
       combinedActivities.forEach(record => {
-        if (isAdminUser(record.userId)) {
+        if (isAdminUser(record.userId, { role: record.roleHint ?? undefined, email: record.emailHint ?? undefined, username: record.username })) {
           return
         }
         if (record.createdAt >= startOfWeek) {
@@ -385,6 +422,9 @@ export default function Dashboard() {
 
       const userAggregates = new Map<string, { name: string; totalMinutes: number; totalDistance: number; totalCalories: number; count: number }>()
       combinedActivities.forEach(record => {
+        if (isAdminUser(record.userId, { role: record.roleHint ?? undefined, email: record.emailHint ?? undefined, username: record.username })) {
+          return
+        }
         const key = record.userId
         const current = userAggregates.get(key) ?? {
           name: record.fullName || record.username || key,
@@ -449,12 +489,13 @@ export default function Dashboard() {
         const payload = docSnap.data() as any
         const lastSeen = toDate(payload?.lastSeen ?? payload?.updatedAt ?? payload?.timestamp ?? payload?.connectedAt)
         const status = String(payload?.status ?? 'online').toLowerCase()
-        const uidValue = String(payload?.uid ?? payload?.userId ?? (docSnap.id.includes('__') ? docSnap.id.split('__')[0] : docSnap.id))
+        const rawUid = payload?.uid ?? payload?.userId ?? docSnap.id
+        const uidValue = normalizeUserId(rawUid)
         if (status === 'offline' || !lastSeen || (now.getTime() - lastSeen.getTime()) > ONLINE_TIMEOUT_MS) {
           staleOnlineIds.push(docSnap.id)
           continue
         }
-        if (isAdminUser(uidValue)) {
+        if (isAdminUser(uidValue, { role: payload?.role ?? payload?.userRole, email: payload?.email ?? payload?.userEmail, username: payload?.username ?? payload?.userName })) {
           continue
         }
         onlineRecords.push({
@@ -475,7 +516,7 @@ export default function Dashboard() {
       onlineRecords.forEach(entry => uniqueOnlineUsers.add(entry.uid))
       const activeUsersOnline = uniqueOnlineUsers.size
 
-      const activeUsersDisplay = activeUsersOnline > 0 ? activeUsersOnline : distinctActiveThisWeek.size
+      const activeUsersDisplay = activeUsersOnline
 
       const totalUsersTrend = percentChange(newUsersThisWeek, newUsersPrevWeek)
       const activeUsersTrend = percentChange(distinctActiveThisWeek.size, distinctActivePrevWeek.size)

@@ -105,6 +105,31 @@ export function Workout() {
   const [showFavorites, setShowFavorites] = useState(false)
   const [favoriteWorkoutIds, setFavoriteWorkoutIds] = useState<Set<string>>(new Set())
 
+  const getAIModePreference = (): 'friendly' | 'strict' | 'cold' => {
+    try {
+      const prefs = localStorage.getItem('tz-preferences')
+      if (prefs) {
+        const parsed = JSON.parse(prefs)
+        return parsed.aiMode || 'friendly'
+      }
+    } catch {}
+    return 'friendly'
+  }
+
+  const buildMessageByMode = (options: { friendly: string; strict: string; cold: string }) => {
+    const mode = getAIModePreference()
+    if (mode === 'strict') return options.strict
+    if (mode === 'cold') return options.cold
+    return options.friendly
+  }
+
+  const getDefaultWorkoutMessage = () =>
+    buildMessageByMode({
+      friendly: '🌟 Khởi động nhẹ 20 phút sẽ giúp bạn lấy lại nhịp tập ngay hôm nay!',
+      strict: '⚠️ Bạn đang bỏ lỡ buổi tập. Lên lịch và hoàn thành một bài 20 phút ngay.',
+      cold: 'ℹ️ Không có dữ liệu tập luyện. Thực hiện và ghi nhận một phiên để cập nhật thống kê.'
+    })
+
   useEffect(() => {
     if (typeof document === 'undefined') return
     const shouldHide = showDetail || showSession
@@ -151,48 +176,91 @@ export function Workout() {
   // Function to analyze data and generate personalized message
   const analyzeAndGenerateMessage = useCallback((sessions: any[], profile: any) => {
     const workoutCount = sessions.length
-    
-    // Nếu chưa tập lần nào trong 7 ngày
+    const goals: any[] = Array.isArray(profile?.fitnessGoals)
+      ? profile.fitnessGoals
+      : (Array.isArray(profile?.goals) ? profile.goals : [])
+    const matchGoal = (keywords: string[]) =>
+      goals.some((goal: any) => {
+        const normalized = String(goal || '').toLowerCase()
+        return keywords.some(word => normalized.includes(word))
+      })
+
     if (workoutCount === 0) {
-      const goals = profile?.fitnessGoals || profile?.goals || []
-      if (goals.includes('lose_weight') || goals.includes('Giảm cân')) {
-        return '💪 Hãy bắt đầu với bài tập Cardio để đốt cháy calo và giảm cân hiệu quả! Chỉ 20 phút mỗi ngày thôi!'
-      } else if (goals.includes('build_muscle') || goals.includes('Tăng cơ')) {
-        return '🏋️ Bạn cần tập Strength Training để xây dựng cơ bắp! Hãy bắt đầu với các bài tập cơ bản nhé!'
-      } else if (goals.includes('flexibility') || goals.includes('Tăng sự linh hoạt')) {
-        return '🧘 Yoga sẽ giúp bạn tăng sự linh hoạt và thư giãn. Hãy thử ngay hôm nay!'
+      if (matchGoal(['lose_weight', 'giảm cân', 'weight'])) {
+        return buildMessageByMode({
+          friendly: '💪 Mục tiêu giảm cân đang chờ bạn! Cardio 20 phút sẽ giúp bạn lấy lại nhịp nhanh thôi.',
+          strict: '💪 Bạn muốn giảm cân? Bắt đầu ngay một phiên cardio 20 phút, không trì hoãn.',
+          cold: '💪 Chưa có dữ liệu giảm cân. Ghi nhận một phiên cardio 20 phút để khởi động.'
+        })
       }
-      return '🌟 Đã 7 ngày bạn chưa tập! Hãy bắt đầu lại hành trình khỏe mạnh ngay hôm nay để có một tuần trải nghiệm tuyệt vời!'
+      if (matchGoal(['build_muscle', 'tăng cơ', 'muscle'])) {
+        return buildMessageByMode({
+          friendly: '🏋️ Thử ngay 3 hiệp strength cơ bản để đánh thức nhóm cơ nhé!',
+          strict: '🏋️ Mục tiêu tăng cơ không thể trống. Lên tạ và hoàn tất 3 hiệp ngay.',
+          cold: '🏋️ Thiếu phiên strength. Thực hiện một bài tập tạ 3 hiệp để cập nhật dữ liệu.'
+        })
+      }
+      if (matchGoal(['flexibility', 'linh hoạt', 'flex'])) {
+        return buildMessageByMode({
+          friendly: '🧘 15 phút yoga nhẹ sẽ giúp cơ thể mềm mại và thư giãn hơn đó!',
+          strict: '🧘 Bạn cần kéo giãn. Lên thảm yoga và hoàn thành 15 phút ngay.',
+          cold: '🧘 Không có dữ liệu linh hoạt. Thêm một phiên yoga 15 phút để cân bằng.'
+        })
+      }
+      return buildMessageByMode({
+        friendly: '🌟 Đã 7 ngày bạn chưa tập. Thử cardio 20 phút để lấy lại cảm hứng nhé!',
+        strict: '⚠️ Một tuần chưa có buổi tập. Chạy 20 phút ngay để tái khởi động.',
+        cold: 'ℹ️ Tuần này chưa ghi nhận buổi tập. Hoàn tất một phiên cardio 20 phút để cập nhật.'
+      })
     }
 
-    // Nếu đã tập trong tuần
     if (workoutCount >= 1 && workoutCount <= 2) {
-      return '👏 Tuyệt vời! Bạn đã tập ' + workoutCount + ' buổi tuần này. Hãy duy trì đều đặn để đạt mục tiêu nhé!'
+      return buildMessageByMode({
+        friendly: `👏 Tuyệt vời! Bạn đã tập ${workoutCount} buổi tuần này. Giữ nhịp nhé!`,
+        strict: `👏 ${workoutCount} buổi vẫn thiếu. Thêm ít nhất một phiên nữa để đạt chuẩn.`,
+        cold: `👏 ${workoutCount} buổi đã ghi nhận. Cần thêm hoạt động để đạt mục tiêu.`
+      })
     } else if (workoutCount >= 3 && workoutCount <= 4) {
-      return '🔥 Xuất sắc! ' + workoutCount + ' buổi tập rồi! Bạn đang trên đà hoàn thành mục tiêu tuần này!'
+      return buildMessageByMode({
+        friendly: `🔥 Xuất sắc! ${workoutCount} buổi rồi, bạn gần chạm mục tiêu tuần.`,
+        strict: `🔥 ${workoutCount} buổi – đẩy thêm một phiên cường độ cao để bứt phá.`,
+        cold: `🔥 ${workoutCount} buổi được ghi lại. Giữ nhịp để đạt quota tuần.`
+      })
     } else if (workoutCount >= 5) {
-      return '🏆 Wow! ' + workoutCount + ' buổi tập trong tuần! Bạn thật kiên trì! Đừng quên nghỉ ngơi hợp lý nhé!'
+      return buildMessageByMode({
+        friendly: `🏆 ${workoutCount} buổi trong tuần! Đừng quên xen kẽ ngày hồi phục nhẹ.`,
+        strict: `🏆 ${workoutCount} buổi. Tiếp tục duy trì kỷ luật và kiểm soát kỹ thuật.`,
+        cold: `🏆 ${workoutCount} buổi đã hoàn tất. Theo dõi tải để tránh quá sức.`
+      })
     }
 
-    // Phân tích loại bài tập
-    const workoutTypes = sessions.map(s => s.workoutType).filter(Boolean)
+    const workoutTypes = sessions.map(s => String(s.workoutType || '')).filter(Boolean)
     const hasCardio = workoutTypes.some(t => t.toLowerCase().includes('cardio'))
     const hasStrength = workoutTypes.some(t => t.toLowerCase().includes('strength'))
-    
+
     if (!hasCardio && hasStrength) {
-      return '💓 Bạn đã tập Strength tốt rồi! Hãy thử thêm Cardio để cân bằng và tăng sức bền nhé!'
-    } else if (hasCardio && !hasStrength) {
-      return '💪 Cardio tuyệt vời! Đừng quên bổ sung Strength Training để xây dựng cơ bắp và tăng cường sức mạnh!'
+      return buildMessageByMode({
+        friendly: '💓 Bạn tập strength rất ổn! Thêm 15 phút cardio để cân bằng sức bền nhé!',
+        strict: '💓 Thiếu cardio. Thực hiện 15 phút chạy hoặc đạp xe ngay.',
+        cold: '💓 Dữ liệu cardio đang trống. Ghi nhận một phiên 15 phút để cân bằng.'
+      })
+    }
+    if (hasCardio && !hasStrength) {
+      return buildMessageByMode({
+        friendly: '💪 Cardio tuyệt vời! Bổ sung 2 hiệp tạ để cơ bắp phát triển đều.',
+        strict: '💪 Chỉ cardio là chưa đủ. Lên tạ ngay để hoàn thiện sức mạnh.',
+        cold: '💪 Thiếu phiên strength. Thêm một bài tạ ngắn để đa dạng dữ liệu.'
+      })
     }
 
-    return 'Tuyệt vời! Hãy bắt đầu hành trình khỏe mạnh của bạn ngay hôm nay và cùng nhau tạo nên những thói quen tốt nhé!'
-  }, [])
+    return getDefaultWorkoutMessage()
+  }, [buildMessageByMode])
 
   // Generate AI message based on user data
   useEffect(() => {
     async function generateAIMessage() {
       if (!user?.uid) {
-        setAiMessage('Tuyệt vời! Hãy bắt đầu hành trình khỏe mạnh của bạn ngay hôm nay và cùng nhau tạo nên những thói quen tốt nhé!')
+        setAiMessage(getDefaultWorkoutMessage())
         return
       }
 
@@ -218,7 +286,7 @@ export function Workout() {
         setAiMessage(message)
       } catch (error) {
         console.error('Error generating AI message:', error)
-        setAiMessage('Tuyệt vời! Hãy bắt đầu hành trình khỏe mạnh của bạn ngay hôm nay và cùng nhau tạo nên những thói quen tốt nhé!')
+        setAiMessage(getDefaultWorkoutMessage())
       }
     }
 
@@ -817,14 +885,14 @@ export function Workout() {
         console.log('❤️ Attempting to add favorite:', { id: idString, userId, favoriteRef: favoriteRef.path, type: isExercise ? 'exercise' : 'workout', currentFavorites: Array.from(favoriteWorkoutIds) })
         if (isExercise) {
           // For exercises, use the favoritesService format
-          await setDoc(favoriteRef, {
+        await setDoc(favoriteRef, {
             userId: userId,
             exerciseId: idString,
             // Note: We need exercise details, but for now just save the ID
             // The full exercise data should be passed separately if available
-            createdAt: new Date(),
-            updatedAt: new Date()
-          })
+          createdAt: new Date(),
+          updatedAt: new Date()
+        })
         } else {
           // For workouts, save workoutId with userId
           await setDoc(favoriteRef, {

@@ -25,16 +25,13 @@ import AdminDashboard from './components/admin/pages/Dashboard'
 import AdminUsers from './components/admin/pages/Users'
 import AdminActivities from './components/admin/pages/Activities'
 import AdminExercises from './components/admin/pages/Exercises'
-import AdminNutrition from './components/admin/pages/Nutrition'
 import AdminMeditation from './components/admin/pages/Meditation'
 import AdminChallenges from './components/admin/pages/Challenges'
 import AdminAchievements from './components/admin/pages/Achievements'
 import AdminRanking from './components/admin/pages/Ranking'
-import AdminGuide from './components/admin/pages/Guide'
 import AdminNotifications from './components/admin/pages/Notifications'
 import AdminSupport from './components/admin/pages/Support'
 import AdminReports from './components/admin/pages/Reports'
-import AdminSettings from './components/admin/pages/Settings'
 import AdminLogin from './components/admin/pages/Login'
 // Desktop uses dedicated pages; keep mobile-only components unimported here
 import { RunHistory } from './components/mobile/RunHistory'
@@ -159,16 +156,13 @@ function AppShell() {
             <Route path="/admin/users" element={<AdminUsers />} />
             <Route path="/admin/exercises" element={<AdminExercises />} />
             <Route path="/admin/activities" element={<AdminActivities />} />
-            <Route path="/admin/nutrition" element={<AdminNutrition />} />
             <Route path="/admin/meditation" element={<AdminMeditation />} />
             <Route path="/admin/challenges" element={<AdminChallenges />} />
             <Route path="/admin/achievements" element={<AdminAchievements />} />
             <Route path="/admin/ranking" element={<AdminRanking />} />
-            <Route path="/admin/guide" element={<AdminGuide />} />
             <Route path="/admin/notifications" element={<AdminNotifications />} />
             <Route path="/admin/support" element={<AdminSupport />} />
             <Route path="/admin/reports" element={<AdminReports />} />
-            <Route path="/admin/settings" element={<AdminSettings />} />
           </Route>
 
           {isMobile ? (

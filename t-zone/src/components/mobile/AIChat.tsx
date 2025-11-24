@@ -24,6 +24,19 @@ const CONTEXT_HINTS: Record<string, string> = {
 export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
   const { auth, db } = getFirebase()
   const { data: userData, username } = useUserData()
+  
+  // Get AI mode from user preferences and sync to localStorage
+  useEffect(() => {
+    if (userData?.preferences && (userData.preferences as any).aiMode) {
+      try {
+        const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+        localStorage.setItem('tz-preferences', JSON.stringify({
+          ...currentPrefs,
+          aiMode: (userData.preferences as any).aiMode
+        }))
+      } catch {}
+    }
+  }, [userData?.preferences])
   const [messages, setMessages] = useState<AIMessage[]>([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -31,6 +44,9 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
   const [uid, setUid] = useState<string | null>(auth.currentUser?.uid || null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const [isAtBottom, setIsAtBottom] = useState(true)
+  const [isListening, setIsListening] = useState(false)
+  const recognitionRef = useRef<any>(null)
+  const [interimTranscript, setInterimTranscript] = useState('')
 
   // Track auth state
   useEffect(() => {
@@ -170,6 +186,128 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
   }, [])
 
   const contextHint = activeContext ? (CONTEXT_HINTS[activeContext] || activeContext) : undefined
+
+  // Initialize Speech Recognition
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    
+    // Check for browser support
+    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    if (!SpeechRecognition) {
+      console.warn('Speech Recognition not supported in this browser')
+      return
+    }
+
+    const recognition = new SpeechRecognition()
+    recognition.continuous = false
+    recognition.interimResults = true
+    recognition.lang = 'vi-VN' // Vietnamese language
+
+    recognition.onstart = () => {
+      setIsListening(true)
+      setInterimTranscript('')
+      console.log('🎤 Voice recognition started')
+    }
+
+    recognition.onresult = (event: any) => {
+      let interim = ''
+      let final = ''
+
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0].transcript
+        if (event.results[i].isFinal) {
+          final += transcript
+        } else {
+          interim += transcript
+        }
+      }
+
+      setInterimTranscript(interim)
+      if (final.trim()) {
+        setInput(prev => {
+          const newValue = prev ? `${prev} ${final.trim()}` : final.trim()
+          return newValue
+        })
+        setInterimTranscript('')
+        // Auto stop recognition after getting final result
+        setTimeout(() => {
+          if (recognitionRef.current) {
+            try {
+              recognitionRef.current.stop()
+            } catch {}
+          }
+        }, 100)
+      }
+    }
+
+    recognition.onerror = (event: any) => {
+      console.error('Speech recognition error:', event.error)
+      setIsListening(false)
+      setInterimTranscript('')
+      
+      if (event.error === 'no-speech') {
+        console.log('No speech detected')
+      } else if (event.error === 'not-allowed') {
+        alert('Vui lòng cho phép quyền microphone để sử dụng tính năng voice')
+      }
+    }
+
+    recognition.onend = () => {
+      setIsListening(false)
+      setInterimTranscript('')
+      console.log('🎤 Voice recognition ended')
+    }
+
+    recognitionRef.current = recognition
+
+    return () => {
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop()
+        } catch {}
+      }
+    }
+  }, [])
+
+  const handleVoiceToggle = () => {
+    if (!recognitionRef.current) {
+      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      if (!SpeechRecognition) {
+        alert('Trình duyệt của bạn không hỗ trợ nhận diện giọng nói. Vui lòng sử dụng Chrome, Edge hoặc Safari.')
+        return
+      }
+      return
+    }
+
+    if (isListening) {
+      try {
+        recognitionRef.current.stop()
+        setIsListening(false)
+        setInterimTranscript('')
+      } catch (error) {
+        console.error('Error stopping recognition:', error)
+        setIsListening(false)
+        setInterimTranscript('')
+      }
+    } else {
+      try {
+        // Clear input if starting new recognition
+        if (!input.trim()) {
+          setInput('')
+        }
+        recognitionRef.current.start()
+      } catch (error: any) {
+        console.error('Error starting recognition:', error)
+        setIsListening(false)
+        if (error.message?.includes('already started')) {
+          // Recognition already running, just update state
+          setIsListening(true)
+        } else {
+          alert('Không thể bắt đầu nhận diện giọng nói. Vui lòng kiểm tra quyền microphone.')
+        }
+      }
+    }
+  }
 
   // Smart auto-scroll on new messages only if already near bottom
   useEffect(() => {
@@ -330,42 +468,89 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
         <Box sx={{ 
           width: '100%', 
           display: 'flex', 
-          alignItems: 'center', 
-          gap: 1
+          flexDirection: 'column',
+          gap: 0.5
         }}>
+          {interimTranscript && (
+            <Box sx={{
+              px: 1.5,
+              py: 0.5,
+              bgcolor: 'rgba(0, 255, 200, 0.2)',
+              border: '1px solid rgba(0, 255, 200, 0.4)',
+              borderRadius: 2,
+              fontSize: '12px',
+              color: '#00ffc8',
+              maxWidth: '100%',
+              wordBreak: 'break-word',
+              alignSelf: 'flex-start'
+            }}>
+              🎤 {interimTranscript}
+            </Box>
+          )}
           <Box sx={{ 
-            flex: 1, 
+            width: '100%', 
             display: 'flex', 
             alignItems: 'center', 
-            bgcolor: 'rgba(255,255,255,0.06)', 
-            border: '1px solid rgba(255,255,255,0.12)', 
-            borderRadius: 999, 
-            px: 1.5,
-            py: 0.5
+            gap: 1
           }}>
-            <InputBase
-              placeholder="Nhập tin nhắn..."
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') handleSend() }}
-              sx={{ color: 'white', flex: 1 }}
-            />
-            <IconButton size="small" sx={{ color: 'white' }} aria-label="voice">
-              <MicNoneIcon fontSize="small" />
+            <Box sx={{ 
+              flex: 1, 
+              display: 'flex', 
+              alignItems: 'center', 
+              bgcolor: 'rgba(255,255,255,0.06)', 
+              border: isListening ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255,255,255,0.12)', 
+              borderRadius: 999, 
+              px: 1.5,
+              py: 0.5,
+              transition: 'all 0.3s ease'
+            }}>
+              <InputBase
+                placeholder={isListening ? "Đang nghe..." : "Nhập tin nhắn..."}
+                value={input}
+                onChange={(e) => {
+                  if (!isListening) {
+                    setInput(e.target.value)
+                  }
+                }}
+                onKeyDown={(e) => { 
+                  if (e.key === 'Enter' && !isListening) {
+                    handleSend()
+                  }
+                }}
+                sx={{ 
+                  color: 'white', 
+                  flex: 1
+                }}
+              />
+              <IconButton 
+                size="small" 
+                onClick={handleVoiceToggle}
+                sx={{ 
+                  color: isListening ? '#ef4444' : 'white',
+                  animation: isListening ? 'pulse 1.5s infinite' : 'none',
+                  '@keyframes pulse': {
+                    '0%, 100%': { opacity: 1 },
+                    '50%': { opacity: 0.5 }
+                  }
+                }} 
+                aria-label="voice"
+              >
+                <MicNoneIcon fontSize="small" />
+              </IconButton>
+            </Box>
+            <IconButton 
+              onClick={() => handleSend()} 
+              disabled={loading} 
+              sx={{ 
+                background: 'linear-gradient(135deg, #00ffc8, #8a2be2)', 
+                '&:hover': { background: 'linear-gradient(135deg, #00e6b4, #7a24d8)' },
+                '&:disabled': { background: 'rgba(255,255,255,0.1)' }
+              }} 
+              aria-label="send"
+            >
+              {loading ? <CircularProgress size={18} sx={{ color: '#121212' }} /> : <SendIcon sx={{ color: '#121212' }} />}
             </IconButton>
           </Box>
-          <IconButton 
-            onClick={() => handleSend()} 
-            disabled={loading} 
-            sx={{ 
-              background: 'linear-gradient(135deg, #00ffc8, #8a2be2)', 
-              '&:hover': { background: 'linear-gradient(135deg, #00e6b4, #7a24d8)' },
-              '&:disabled': { background: 'rgba(255,255,255,0.1)' }
-            }} 
-            aria-label="send"
-          >
-            {loading ? <CircularProgress size={18} sx={{ color: '#121212' }} /> : <SendIcon sx={{ color: '#121212' }} />}
-          </IconButton>
         </Box>
       </Box>
       {/* Scroll to bottom helper */}

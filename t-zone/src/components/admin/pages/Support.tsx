@@ -55,6 +55,10 @@ const priorityColors = {
   urgent: 'from-purple-500/20 to-red-600/20'
 }
 
+const env = (import.meta as any)?.env ?? {}
+const API_BASE = env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+const ENABLE_ADMIN_API = String(env?.VITE_ENABLE_ADMIN_API ?? 'false').toLowerCase() === 'true'
+
 export default function Support() {
   const { uid, loading: authLoading } = useUserData()
   const [tickets, setTickets] = useState<SupportTicket[]>([])
@@ -73,15 +77,16 @@ export default function Support() {
       setLoading(true)
       // Try backend API first (MySQL primary)
       try {
-        const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
         let response: Response | undefined
-        if (API_BASE) {
+        if (API_BASE && ENABLE_ADMIN_API) {
           const { auth } = getFirebase()
           const token = await auth.currentUser?.getIdToken()
           response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets`, {
             mode: 'cors',
             headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           })
+        } else if (!ENABLE_ADMIN_API) {
+          console.info('[Support] Admin API disabled; skipping remote fetch')
         }
         if (response && response.ok) {
           const data = await response.json()

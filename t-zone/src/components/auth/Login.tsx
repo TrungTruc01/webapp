@@ -6,6 +6,7 @@ import { normalizePhoneVN } from '../../services/phone'
 import { getFirebase } from '../../lib/firebase'
 import { GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult } from 'firebase/auth'
 import { AuthLayout } from './AuthLayout'
+import { InstallGuide } from './InstallGuide'
 
 export function Login() {
   const [email, setEmail] = useState('')
@@ -15,6 +16,7 @@ export function Login() {
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({})
   const [serverErr, setServerErr] = useState<string>('')
   const [showBiometricPrompt, setShowBiometricPrompt] = useState(false)
+  const [showInstallGuide, setShowInstallGuide] = useState(false)
   const navigate = useNavigate()
 
   // Load saved email from localStorage on mount
@@ -25,6 +27,49 @@ export function Login() {
       setRememberMe(true)
     }
   }, [])
+  
+  // Auto-show install guide after intro finishes
+  useEffect(() => {
+    const checkAndShowGuide = () => {
+      const introSeen = localStorage.getItem('tz-intro-seen')
+      const installGuideSeen = localStorage.getItem('tz-install-guide-seen')
+      
+      // Only show if intro has been seen (finished) and guide hasn't been seen
+      if (introSeen === '1' && !installGuideSeen) {
+        // Small delay to ensure smooth transition after intro
+        const timer = setTimeout(() => {
+          setShowInstallGuide(true)
+        }, 500)
+        return () => clearTimeout(timer)
+      }
+    }
+    
+    // Check immediately
+    checkAndShowGuide()
+    
+    // Also listen for storage changes (in case intro finishes while on login page)
+    const handleStorageChange = (e: StorageEvent) => {
+      if (e.key === 'tz-intro-seen' && e.newValue === '1') {
+        checkAndShowGuide()
+      }
+    }
+    
+    window.addEventListener('storage', handleStorageChange)
+    
+    // Also check periodically (fallback for same-tab changes)
+    const interval = setInterval(() => {
+      const introSeen = localStorage.getItem('tz-intro-seen')
+      const installGuideSeen = localStorage.getItem('tz-install-guide-seen')
+      if (introSeen === '1' && !installGuideSeen && !showInstallGuide) {
+        setShowInstallGuide(true)
+      }
+    }, 500)
+    
+    return () => {
+      window.removeEventListener('storage', handleStorageChange)
+      clearInterval(interval)
+    }
+  }, [showInstallGuide])
 
   // Biometric login function
   const handleBiometricLogin = async () => {
@@ -444,6 +489,11 @@ export function Login() {
           animation: scan 2s linear infinite;
         }
       `}</style>
+      
+      {/* Install Guide Modal */}
+      {showInstallGuide && (
+        <InstallGuide onClose={() => setShowInstallGuide(false)} />
+      )}
     </AuthLayout>
   )
 }

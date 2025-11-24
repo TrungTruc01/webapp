@@ -4,6 +4,18 @@
 
 import { sendAIMessage } from '../services/aiChat'
 
+// Get AI mode from user preferences
+function getAIMode(): 'friendly' | 'strict' | 'cold' {
+  try {
+    const prefs = localStorage.getItem('tz-preferences')
+    if (prefs) {
+      const parsed = JSON.parse(prefs)
+      return parsed.aiMode || 'friendly'
+    }
+  } catch {}
+  return 'friendly'
+}
+
 /**
  * Plays a celebration sound using Web Audio API
  */
@@ -76,12 +88,13 @@ export const playSuccessBeep = () => {
  * Get a random congratulation message
  */
 export const getRandomCongratulation = (): string => {
-  const congratulations = [
+  const mode = getAIMode()
+  const friendlyMessages = [
     '🎉 Tuyệt vời! Bạn đã hoàn thành bài tập!',
     '💪 Xuất sắc! Bạn thật kiên trì!',
     '🌟 Làm tốt lắm! Tiếp tục phát huy nhé!',
     '🔥 Quá đỉnh! Bạn ngày càng mạnh mẽ hơn!',
-    '⭐ Tuyệt vời! Một bước tiến tuyệt vời!',
+    '⭐ Một bước tiến tuyệt vời, bạn đang tỏa sáng!',
     '🏆 Xuất sắc! Bạn đang trên đà chinh phục mục tiêu!',
     '💯 Hoàn hảo! Bạn thật tuyệt vời!',
     '🎯 Chính xác! Bạn đang làm rất tốt!',
@@ -91,10 +104,37 @@ export const getRandomCongratulation = (): string => {
     '🌈 Tuyệt vời! Một ngày tràn đầy năng lượng!',
     '⚡ Nhanh như tia chớp! Bạn thật phi thường!',
     '🎊 Chúc mừng! Bạn đã vượt qua thử thách!',
-    '🥇 Bạn là số 1! Tiếp tục phát huy!',
+    '🥇 Bạn là số 1! Tiếp tục phát huy!'
   ]
-  
-  return congratulations[Math.floor(Math.random() * congratulations.length)]
+
+  const strictMessages = [
+    '🔥 Hoàn thành rồi, nhưng đừng dừng lại. Tiếp tục giữ nhịp độ này!',
+    '💪 Tốt! Giờ hãy nâng mục tiêu lên thêm chút nữa.',
+    '⚡ Đạt yêu cầu. Bật chế độ tập trung cho buổi tiếp theo.',
+    '🏁 Hoàn thành. Hít thở sâu và chuẩn bị vòng kế tiếp.',
+    '🎯 Bạn đã làm được. Giờ hãy thử thêm một hiệp nữa?',
+    '📈 Thành tích ổn, nhưng còn nhiều dư địa để bứt phá.',
+    '🔁 Lặp lại thành công này trong phiên sau, đừng bỏ lỡ.',
+    '🚀 Kết quả tốt, nhưng đừng tự mãn. Tiến lên!',
+    '🧠 Kỷ luật chính là sức mạnh. Duy trì nhịp này!',
+    '🔥 Không có lý do để chậm lại. Tiếp tục thôi!'
+  ]
+
+  const coldMessages = [
+    '📊 Phiên tập đã hoàn tất. Dữ liệu đã được ghi nhận.',
+    '✅ Hoàn thành buổi tập. Tiếp tục duy trì chuỗi hiệu suất.',
+    'ℹ️ Mục tiêu đã đạt trong phiên này. Chuẩn bị cho lần kế tiếp.',
+    '📈 Tiến trình cập nhật thành công. Tiếp tục thực thi kế hoạch.',
+    '💡 Hoạt động hoàn tất, thông số đã lưu.',
+    '🔍 Dữ liệu buổi tập đã đồng bộ. Thực hiện lại khi đến lịch.',
+    '🗂️ Phiên tập kết thúc. Giữ ổn định nhịp độ.',
+    '🧾 Kết quả ghi nhận. Tiếp tục lịch trình để duy trì chuỗi.',
+    '📌 Hoạt động đóng dấu hoàn thành. Sẵn sàng cho bước tiếp theo.',
+    '🛰️ Thống kê cập nhật thành công. Giữ độ chính xác trong mỗi phiên.'
+  ]
+
+  const list = mode === 'strict' ? strictMessages : mode === 'cold' ? coldMessages : friendlyMessages
+  return list[Math.floor(Math.random() * list.length)]
 }
 
 /**
@@ -273,13 +313,48 @@ export const generateAICongratulation = async (context: {
         break
     }
     
-    // Create AI prompt
-    const prompt = `Tạo một câu khen ngắn gọn, nhiệt tình và tích cực bằng tiếng Việt (tối đa 20 từ) để chúc mừng người dùng vừa hoàn thành ${contextDesc}. Câu khen phải:
+    // Get AI mode and create appropriate prompt
+    const aiMode = getAIMode()
+    let prompt = ''
+    
+    switch (aiMode) {
+      case 'friendly':
+        prompt = `Tạo một câu khen ngắn gọn, nhiệt tình và tích cực bằng tiếng Việt (tối đa 20 từ) để chúc mừng người dùng vừa hoàn thành ${contextDesc}. Câu khen phải:
+- Ngắn gọn, rõ ràng, dễ hiểu
+- Nhiệt tình, tích cực, động viên, thân thiện
+- Sử dụng giọng điệu ấm áp và vui vẻ
+- Phù hợp với văn hóa Việt Nam
+- Không dùng emoji (sẽ thêm sau)
+- Chỉ trả về 1 câu duy nhất, không giải thích thêm`
+        break
+      case 'strict':
+        prompt = `Tạo một câu khen ngắn gọn, mạnh mẽ và quyết đoán bằng tiếng Việt (tối đa 20 từ) để chúc mừng người dùng vừa hoàn thành ${contextDesc}. Câu khen phải:
+- Ngắn gọn, rõ ràng, dễ hiểu
+- Tập trung vào kỷ luật và thành tích
+- Sử dụng giọng điệu quyết đoán, thách thức để tiếp tục
+- Động viên thông qua thách thức và kỷ luật
+- Phù hợp với văn hóa Việt Nam
+- Không dùng emoji (sẽ thêm sau)
+- Chỉ trả về 1 câu duy nhất, không giải thích thêm`
+        break
+      case 'cold':
+        prompt = `Tạo một câu khen ngắn gọn, chuyên nghiệp và khách quan bằng tiếng Việt (tối đa 20 từ) để chúc mừng người dùng vừa hoàn thành ${contextDesc}. Câu khen phải:
+- Ngắn gọn, rõ ràng, dễ hiểu
+- Tập trung vào dữ liệu và sự kiện
+- Sử dụng giọng điệu khách quan, chuyên nghiệp
+- Tránh cảm xúc quá mức, trực tiếp và hiệu quả
+- Phù hợp với văn hóa Việt Nam
+- Không dùng emoji (sẽ thêm sau)
+- Chỉ trả về 1 câu duy nhất, không giải thích thêm`
+        break
+      default:
+        prompt = `Tạo một câu khen ngắn gọn, nhiệt tình và tích cực bằng tiếng Việt (tối đa 20 từ) để chúc mừng người dùng vừa hoàn thành ${contextDesc}. Câu khen phải:
 - Ngắn gọn, rõ ràng, dễ hiểu
 - Nhiệt tình, tích cực, động viên
 - Phù hợp với văn hóa Việt Nam
 - Không dùng emoji (sẽ thêm sau)
 - Chỉ trả về 1 câu duy nhất, không giải thích thêm`
+    }
 
     console.log('🤖 Generating AI congratulation for:', context)
     
@@ -334,30 +409,81 @@ export const generateAICongratulation = async (context: {
  * Get fallback congratulation message when AI fails
  */
 const getFallbackCongratulation = (activityType: 'workout' | 'running' | 'meditation' | 'challenge'): string => {
-  const fallbacks = {
+  const mode = getAIMode()
+  const friendly = {
     workout: [
       '💪 Tuyệt vời! Bạn đã hoàn thành bài tập!',
       '🔥 Xuất sắc! Bạn thật kiên trì!',
       '⭐ Làm tốt lắm! Tiếp tục phát huy nhé!',
+      '🎯 Bạn đang tiến bộ rõ rệt, cố lên!',
+      '🌈 Ngập tràn năng lượng! Giữ nhịp nhé!'
     ],
     running: [
       '🏃 Tuyệt vời! Bạn đã hoàn thành buổi chạy!',
       '🔥 Xuất sắc! Bạn ngày càng nhanh hơn!',
+      '⭐ Pace hôm nay rất ổn, tiếp tục nhé!'
     ],
     challenge: [
       '🏆 Chúc mừng! Bạn đã hoàn thành thử thách!',
       '🎉 Tuyệt vời! Bạn đang tiến bộ rất tốt!',
       '⭐ Xuất sắc! Tiếp tục chinh phục nhé!',
-      '⚡ Tuyệt vời! Sức bền của bạn đang tăng lên!',
+      '⚡ Tuyệt vời! Sức bền của bạn đang tăng lên!'
     ],
     meditation: [
       '🧘 Tuyệt vời! Tâm trí bạn thật tĩnh lặng!',
       '✨ Xuất sắc! Bạn đã tìm được sự bình yên!',
-      '🌟 Tuyệt vời! Năng lượng tích cực tràn đầy!',
+      '🌟 Tuyệt vời! Năng lượng tích cực tràn đầy!'
     ]
   }
-  
-  const messages = fallbacks[activityType]
-  return messages[Math.floor(Math.random() * messages.length)]
+
+  const strict = {
+    workout: [
+      '🔥 Phiên tập hoàn thành. Đừng xả hơi quá lâu.',
+      '💪 Tốt! Chuẩn bị tăng độ khó ở buổi kế tiếp.',
+      '⚡ Giữ kỷ luật này, không cho phép chùn bước.'
+    ],
+    running: [
+      '🏃 Phiên chạy kết thúc. Giữ pace này cho lần sau.',
+      '🔥 Đạt mục tiêu chạy. Nghỉ ngắn rồi nâng thêm km.',
+      '⚡ Đừng thư giãn quá lâu, lặp lại thành tích vào ngày mai.'
+    ],
+    challenge: [
+      '🏆 Thử thách hoàn thành. Chọn mục tiêu mới ngay.',
+      '⚔️ Xong thử thách, tăng mức khó tiếp theo.',
+      '📈 Chuỗi thử thách phải tiếp tục, đừng ngắt đoạn.'
+    ],
+    meditation: [
+      '🧘 Phiên thiền xong. Nhắc bản thân duy trì chuỗi hằng ngày.',
+      '⌛ Thời gian tĩnh tâm hoàn tất. Đặt báo thức cho phiên tiếp.',
+      '🎯 Tập trung tốt. Đừng bỏ mất hơi thở chánh niệm cả ngày.'
+    ]
+  }
+
+  const cold = {
+    workout: [
+      '📊 Phiên tập đã ghi nhận. Tiếp tục duy trì lịch.',
+      '✅ Hoạt động hoàn thành. Dữ liệu đã cập nhật.',
+      'ℹ️ Bài tập kết thúc. Kiểm tra tải trước buổi sau.'
+    ],
+    running: [
+      '📈 Buổi chạy ghi nhận thành công. Theo dõi pace trên dashboard.',
+      '🛰️ Dữ liệu quãng đường đã lưu. Lên lịch chạy tiếp theo.',
+      '✅ Phiên chạy hoàn tất. Giữ chu kỳ luyện tập ổn định.'
+    ],
+    challenge: [
+      '📊 Thử thách đánh dấu hoàn thành. Xem lộ trình tiếp theo.',
+      '🧾 Dữ liệu thử thách đã cập nhật. Tiếp tục chuỗi.',
+      'ℹ️ Mục tiêu thử thách hoàn tất. Chuẩn bị nhiệm vụ mới.'
+    ],
+    meditation: [
+      '📘 Phiên thiền ghi nhận. Duy trì tần suất hiện tại.',
+      '🧾 Thời gian thiền đã cập nhật. Theo dõi độ đều đặn.',
+      'ℹ️ Thiền hoàn tất. Giữ lịch trình để ổn định.'
+    ]
+  }
+
+  const pools = mode === 'strict' ? strict : mode === 'cold' ? cold : friendly
+  const list = pools[activityType] || pools.workout
+  return list[Math.floor(Math.random() * list.length)]
 }
 

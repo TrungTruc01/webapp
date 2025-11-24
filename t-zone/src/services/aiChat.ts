@@ -15,6 +15,37 @@ export interface QuickAction {
   order: number
 }
 
+// Get AI mode from user preferences
+function getAIMode(): 'friendly' | 'strict' | 'cold' {
+  try {
+    const prefs = localStorage.getItem('tz-preferences')
+    if (prefs) {
+      const parsed = JSON.parse(prefs)
+      return parsed.aiMode || 'friendly'
+    }
+  } catch {}
+  return 'friendly'
+}
+
+// Get system prompt based on AI mode
+function getSystemPrompt(mode: 'friendly' | 'strict' | 'cold', contextHint?: string): string {
+  const baseContext = contextHint ? ` Hiện người dùng đang ở "${contextHint}", hãy ưu tiên dữ liệu và ngữ cảnh phù hợp với khu vực này.` : ''
+  
+  switch (mode) {
+    case 'friendly':
+      return `Bạn là AI Huấn Luyện cá nhân dễ thương và thân thiện của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Sử dụng emoji phù hợp, động viên tích cực, và giọng điệu ấm áp. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.${baseContext}`
+    
+    case 'strict':
+      return `Bạn là AI Huấn Luyện cá nhân nghiêm khắc và kỷ luật của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Tập trung vào kỷ luật, thách thức người dùng, và đưa ra lời khuyên mạnh mẽ. Sử dụng giọng điệu quyết đoán và động viên thông qua thách thức. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.${baseContext}`
+    
+    case 'cold':
+      return `Bạn là AI Huấn Luyện cá nhân chuyên nghiệp của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Giữ giọng điệu khách quan, tập trung vào dữ liệu và sự kiện, tránh cảm xúc. Trả lời trực tiếp và hiệu quả. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.${baseContext}`
+    
+    default:
+      return `Bạn là AI Huấn Luyện cá nhân của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.${baseContext}`
+  }
+}
+
 export async function sendAIMessage(input: string, contextHint?: string): Promise<{ message: AIMessage; messages: AIMessage[] }> {
   const trimmed = (input || '').trim()
   if (!trimmed) {
@@ -32,8 +63,9 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
     return { message: aiMsg, messages: [aiMsg] }
   }
 
-  const systemBase = 'Bạn là AI Huấn Luyện cá nhân của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.'
-  const system = contextHint ? `${systemBase} Hiện người dùng đang ở "${contextHint}", hãy ưu tiên dữ liệu và ngữ cảnh phù hợp với khu vực này.` : systemBase
+  // Get AI mode from preferences
+  const aiMode = getAIMode()
+  const system = getSystemPrompt(aiMode, contextHint)
   const body = {
     systemInstruction: { role: 'system', parts: [{ text: system }] },
     contents: [

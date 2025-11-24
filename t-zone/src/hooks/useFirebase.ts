@@ -116,25 +116,41 @@ export function useUserProfile() {
 // ==================== CHALLENGES HOOKS ====================
 
 export const useChallenges = () => {
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const [challenges, setChallenges] = useState<Challenge[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // Wait for auth to finish loading first
+    if (authLoading) {
+      setLoading(true);
+      return;
+    }
+    
     const fetchChallenges = async () => {
+      // Only fetch if authenticated
+      if (!isAuthenticated || !user) {
+        setChallenges([]);
+        setLoading(false);
+        return;
+      }
+      
       try {
         setLoading(true);
         const fetchedChallenges = await firebaseService.getChallenges();
         setChallenges(fetchedChallenges);
+        setError(null);
       } catch (err) {
         setError('Failed to fetch challenges');
         console.error('Error fetching challenges:', err);
+        setChallenges([]);
       } finally {
         setLoading(false);
       }
     };
     fetchChallenges();
-  }, []);
+  }, [isAuthenticated, user, authLoading]);
 
   return { challenges, loading, error };
 };
@@ -356,50 +372,82 @@ export const useMeditationSessions = (limitCount: number = 10) => {
 // ==================== MEDITATIONS (CATALOG) HOOK ====================
 
 export const useMeditations = () => {
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const [items, setItems] = useState<MeditationItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    // Wait for auth to finish loading first
+    if (authLoading) {
+      setLoading(true);
+      return;
+    }
+    
     const load = async () => {
+      // Only fetch if authenticated
+      if (!isAuthenticated || !user) {
+        setItems([]);
+        setLoading(false);
+        return;
+      }
+      
       try {
         setLoading(true)
         const list = await firebaseService.getMeditations()
         setItems(list)
+        setError(null)
       } catch (err) {
         setError('Không tải được danh sách thiền')
         console.error('getMeditations error:', err)
+        setItems([])
       } finally {
         setLoading(false)
       }
     }
     load()
-  }, [])
+  }, [isAuthenticated, user, authLoading])
 
   return { items, loading, error }
 }
 
 // ==================== EXERCISES (WORKOUT CATALOG) HOOK ====================
 export const useExercises = () => {
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const [items, setItems] = useState<ExerciseItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
+    // Wait for auth to finish loading first
+    if (authLoading) {
+      setLoading(true);
+      return;
+    }
+    
     const load = async () => {
+      // Only fetch if authenticated
+      if (!isAuthenticated || !user) {
+        setItems([]);
+        setLoading(false);
+        return;
+      }
+      
       try {
         setLoading(true)
         const list = await firebaseService.getExercises()
         setItems(list)
+        setError(null)
       } catch (err) {
         setError('Không tải được danh sách bài tập')
         console.error('getExercises error:', err)
+        setItems([])
       } finally {
         setLoading(false)
       }
     }
     load()
-  }, [])
+  }, [isAuthenticated, user, authLoading])
 
   return { items, loading, error }
 }
@@ -469,13 +517,24 @@ export const useNutritionEntries = (limitCount: number = 10) => {
     try {
       const newEntry = await firebaseService.addNutritionEntry({ ...data, userId: user.uid });
       setEntries(prev => [newEntry, ...prev]);
+      return newEntry;
     } catch (err) {
       console.error('Error adding nutrition entry:', err);
       throw err;
     }
   }, [user]);
 
-  return { entries, loading, error, addEntry };
+  const deleteEntry = useCallback(async (entryId: string) => {
+    try {
+      await firebaseService.deleteNutritionEntry(entryId);
+      setEntries(prev => prev.filter(entry => entry.id !== entryId));
+    } catch (err) {
+      console.error('Error deleting nutrition entry:', err);
+      throw err;
+    }
+  }, []);
+
+  return { entries, loading, error, addEntry, deleteEntry };
 };
 
 // ==================== WORKOUT SESSIONS HOOKS ====================

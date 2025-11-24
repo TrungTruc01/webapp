@@ -33,14 +33,18 @@ import {
   Close
 } from '@mui/icons-material'
 import { useNavigate } from 'react-router-dom'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useNutritionEntries, useAuth, type FoodItem } from '../../hooks/useFirebase'
 import { sendAIMessage } from '../../services/aiChat'
 // import { useFoodDatabase } from '../../hooks/useFirebase' // Tạm không dùng
+import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts'
+import { collection, query, where, getDocs } from 'firebase/firestore'
+import { db } from '../../lib/firebase'
 
 // Type definitions
 type MealItem = {
   id: number
+  sourceId?: string
   name: string
   calories: number
   protein: number
@@ -89,7 +93,7 @@ const createEmptyNutritionData = (target: number): NutritionData => ({
 export function Nutrition() {
   const navigate = useNavigate()
   const { user, isAuthenticated } = useAuth()
-  const { entries, loading: entriesLoading, addEntry } = useNutritionEntries()
+  const { entries, loading: entriesLoading, addEntry, deleteEntry } = useNutritionEntries()
   // const { foods, searchFoods, loading: foodsLoading } = useFoodDatabase()
   // Tạm thời không dùng hook - sẽ dùng mock data bên dưới
   const foods: FoodItem[] = []
@@ -130,6 +134,29 @@ export function Nutrition() {
     const saved = localStorage.getItem('userTargetCalories')
     return saved ? parseInt(saved) : 2000
   })
+  const [todayCaloriesBurned, setTodayCaloriesBurned] = useState(0)
+
+  const getAIModePreference = (): 'friendly' | 'strict' | 'cold' => {
+    try {
+      const prefs = localStorage.getItem('tz-preferences')
+      if (prefs) {
+        const parsed = JSON.parse(prefs)
+        return parsed.aiMode || 'friendly'
+      }
+    } catch {}
+    return 'friendly'
+  }
+
+  const getNutritionToneHint = (mode: 'friendly' | 'strict' | 'cold') => {
+    switch (mode) {
+      case 'strict':
+        return 'Giọng kỷ luật, thẳng thắn, không dùng emoji, đưa yêu cầu rõ ràng.'
+      case 'cold':
+        return 'Giọng trung lập, dựa số liệu, ngắn gọn và không biểu cảm.'
+      default:
+        return 'Giọng ấm áp, động viên tích cực, có thể dùng emoji nhẹ nhàng.'
+    }
+  }
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -159,14 +186,25 @@ export function Nutrition() {
       snacks: []
     }
 
-    todayEntries.forEach(entry => {
+    todayEntries.forEach((entry, index) => {
+      const entryStringId = typeof entry.id === 'string' ? entry.id : undefined
+      const numericId = typeof entry.id === 'number'
+        ? entry.id
+        : (() => {
+            if (entryStringId) {
+              const parsed = parseInt(entryStringId.replace(/\D/g, ''), 10)
+              if (!isNaN(parsed)) return parsed
+            }
+            return Number(`${today.getTime()}${index}`)
+          })()
       let mealType: string = String(entry.mealType || 'snacks')
       // Normalize meal type to match our type definition
       if (mealType === 'snack') mealType = 'snacks'
       if (!['breakfast', 'lunch', 'dinner', 'snacks'].includes(mealType)) mealType = 'snacks'
       const normalizedMealType = mealType as keyof NutritionData['meals']
       mealGroups[normalizedMealType].push({
-        id: typeof entry.id === 'number' ? entry.id : (typeof entry.id === 'string' ? parseInt(entry.id) || Date.now() : Date.now()),
+        id: numericId,
+        sourceId: entryStringId,
         name: entry.foodName || '',
         calories: entry.calories || 0,
         protein: entry.protein || 0,
@@ -197,6 +235,76 @@ export function Nutrition() {
       meals: mealGroups
     })
   }, [entries, entriesLoading, isAuthenticated, userTargetCalories])
+
+  useEffect(() => {
+    async function fetchBurnedToday() {
+      if (!isAuthenticated || !user?.uid) {
+        setTodayCaloriesBurned(0)
+        return
+      }
+
+      const today = new Date()
+      today.setHours(0, 0, 0, 0)
+      const todayEnd = new Date()
+      todayEnd.setHours(23, 59, 59, 999)
+      let total = 0
+
+      try {
+        const runningQuery = query(
+          collection(db, 'running_sessions'),
+          where('userId', '==', user.uid),
+          where('isCompleted', '==', true)
+        )
+        const runningSnapshot = await getDocs(runningQuery)
+        runningSnapshot.forEach((doc) => {
+          const data = doc.data()
+          const ts = (data as any)?.startTime
+          const sessionDate = ts?.toDate ? ts.toDate() : (ts ? new Date(ts) : null)
+          if (sessionDate && sessionDate >= today && sessionDate <= todayEnd) {
+            total += typeof data.calories === 'number' ? data.calories : 0
+          }
+        })
+      } catch (err) {
+        console.error('Error fetching running calories:', err)
+      }
+
+      try {
+        const workoutQuery = query(
+          collection(db, 'workout_sessions'),
+          where('userId', '==', user.uid),
+          where('date', '>=', today)
+        )
+        const workoutSnapshot = await getDocs(workoutQuery)
+        workoutSnapshot.forEach((doc) => {
+          const data = doc.data()
+          const calories = typeof data.calories === 'number' ? data.calories : 0
+          total += calories
+        })
+      } catch (err) {
+        console.error('Error fetching workout calories:', err)
+      }
+
+      try {
+        const meditationQuery = query(
+          collection(db, 'meditation_sessions'),
+          where('userId', '==', user.uid),
+          where('date', '>=', today)
+        )
+        const meditationSnapshot = await getDocs(meditationQuery)
+        meditationSnapshot.forEach((doc) => {
+          const data = doc.data()
+          const calories = typeof data.calories === 'number' ? data.calories : 0
+          total += calories
+        })
+      } catch (err) {
+        console.error('Error fetching meditation calories:', err)
+      }
+
+      setTodayCaloriesBurned(Math.round(total))
+    }
+
+    fetchBurnedToday()
+  }, [isAuthenticated, user?.uid])
 
   // Auto-fetch AI nutrition suggestion when data changes (with strict rate limiting)
   useEffect(() => {
@@ -241,7 +349,7 @@ export function Nutrition() {
       if (aiLoading) {
         return
       }
-      
+
       setAiLoading(true)
       lastApiCallRef.current = now
       lastNutritionDataRef.current = dataKey
@@ -249,6 +357,8 @@ export function Nutrition() {
       try {
         // Check if user has consumed any calories
         if (nutritionData.consumedCalories > 0) {
+          const aiMode = getAIModePreference()
+          const toneHint = getNutritionToneHint(aiMode)
           const progress = nutritionData.targetCalories > 0 
             ? (nutritionData.consumedCalories / nutritionData.targetCalories) * 100 
             : 0
@@ -263,6 +373,7 @@ Bạn là AI Coach dinh dưỡng của T-Zone. Hãy phân tích dữ liệu hôm
 - Bữa tối: ${nutritionData.meals.dinner.map((m: MealItem) => m.name).join(', ') || 'chưa ghi'}
 - Ăn vặt: ${nutritionData.meals.snacks.map((m: MealItem) => m.name).join(', ') || 'chưa ghi'}
 
+Giọng điệu yêu cầu: ${toneHint}
 Trả lời tiếng Việt, tối đa 3 câu:
 1. Đánh giá tiến độ theo % hoặc lượng cal còn thiếu.
 2. Gợi ý cụ thể cho bữa ăn kế tiếp (nói rõ nên bổ sung nhóm chất hoặc món gợi ý).
@@ -284,13 +395,15 @@ Trả lời tiếng Việt, tối đa 3 câu:
             }, 8000)
           }
         } else {
+          const aiMode = getAIModePreference()
+          const toneHint = getNutritionToneHint(aiMode)
           const prompt = `
 Người dùng chưa ghi nhận bữa ăn nào hôm nay (0/${nutritionData.targetCalories} cal). Bạn là AI dinh dưỡng T-Zone, hãy khuyến khích họ bắt đầu tracking.
 Yêu cầu:
 - KHÔNG được khen đã đạt mục tiêu.
 - Nêu lý do nên ghi lại bữa ăn đầu tiên (ví dụ: giúp AI tư vấn chính xác).
 - Gợi ý nhanh một món nhẹ, dễ ghi nhận để bắt đầu.
-- 2-3 câu, thân thiện.
+- 2-3 câu, giọng điệu theo yêu cầu: ${toneHint}
           `.trim()
 
           const response = await sendAIMessage(prompt, 'Dinh dưỡng - nhắc ghi nhận bữa ăn')
@@ -301,12 +414,12 @@ Yêu cầu:
             setShowAISuggestion(true)
             if (hideAiTimerRef.current) {
               clearTimeout(hideAiTimerRef.current)
-            }
+          }
             hideAiTimerRef.current = window.setTimeout(() => {
               setShowAISuggestion(false)
               hideAiTimerRef.current = null
             }, 8000)
-          }
+        }
         }
       } catch (error: any) {
         console.error('Failed to fetch AI suggestion:', error)
@@ -396,6 +509,70 @@ Yêu cầu:
   }
   
   const mealTypeFoods = selectedMeal ? getMealTypeFoods(selectedMeal) : []
+  const netCalories = nutritionData.consumedCalories - todayCaloriesBurned
+  const netLabel = netCalories >= 0 ? 'Calo dư (+)' : 'Calo thiếu (-)'
+
+  const normalizeEntryDate = (value: any) => {
+    if (!value) return null
+    if (value instanceof Date) return value
+    if (typeof value?.toDate === 'function') return value.toDate()
+    return new Date(value)
+  }
+
+  const historyData = useMemo(() => {
+    const days: { label: string; key: string; calories: number }[] = []
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+
+    for (let i = 6; i >= 0; i--) {
+      const date = new Date(today)
+      date.setDate(today.getDate() - i)
+      const key = date.toISOString().split('T')[0]
+      const label = date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })
+
+      const total = entries.reduce((sum, entry) => {
+        const entryDate = normalizeEntryDate(entry.date)
+        if (!entryDate) return sum
+        entryDate.setHours(0, 0, 0, 0)
+        if (entryDate.toISOString().split('T')[0] === key) {
+          return sum + (entry.calories || 0)
+        }
+        return sum
+      }, 0)
+
+      days.push({
+        label,
+        key,
+        calories: Math.round(total)
+      })
+    }
+
+    return days
+  }, [entries])
+
+  const renderHistoryTooltip = ({ active, payload }: any) => {
+    if (!active || !payload || !payload.length) return null
+    const item = payload[0]
+    return (
+      <Stack
+        spacing={0.5}
+        sx={{
+          bgcolor: '#111827',
+          borderRadius: 1,
+          px: 1.5,
+          py: 1,
+          border: '1px solid rgba(255,255,255,0.1)'
+        }}
+      >
+        <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)' }}>
+          Ngày {item.payload.label}
+        </Typography>
+        <Typography variant="body2" sx={{ color: '#22c55e', fontWeight: 600 }}>
+          {item.value} cal
+        </Typography>
+      </Stack>
+    )
+  }
 
   // Handle opening food search from Quick Log
   const handleOpenFoodSearch = (mealType: string) => {
@@ -422,9 +599,10 @@ Yêu cầu:
     const totalFat = selectedFood.fat * foodQuantity
 
     // Save to Firestore if authenticated
+    let createdEntryId: string | undefined
     if (isAuthenticated && user) {
       try {
-        await addEntry({
+        const saved = await addEntry({
           foodName: selectedFood.name,
           calories: totalCalories,
           protein: totalProtein,
@@ -435,6 +613,7 @@ Yêu cầu:
           mealType: selectedMeal as any,
           date: new Date()
         })
+        createdEntryId = saved?.id
         console.log('✅ Saved to Firestore successfully!')
       } catch (error) {
         console.error('❌ Error saving to Firestore:', error)
@@ -442,8 +621,9 @@ Yêu cầu:
     }
 
     // Update local state
-    const newItem = {
+    const newItem: MealItem = {
       id: Date.now(),
+      sourceId: createdEntryId,
       name: selectedFood.name,
       calories: totalCalories,
       protein: totalProtein,
@@ -548,11 +728,11 @@ Yêu cầu:
   }
 
   // Handle delete food item
-  const handleDeleteFoodItem = (mealType: keyof NutritionData['meals'], itemId: number) => {
+  const handleDeleteFoodItem = async (mealType: keyof NutritionData['meals'], item: MealItem) => {
     setNutritionData(prev => {
       const mealItems = prev.meals[mealType]
-      const itemToDelete = mealItems.find(item => item.id === itemId)
-      const updatedMeals = mealItems.filter(item => item.id !== itemId)
+      const itemToDelete = mealItems.find(existing => existing.id === item.id)
+      const updatedMeals = mealItems.filter(existing => existing.id !== item.id)
       
       return {
         ...prev,
@@ -564,6 +744,14 @@ Yêu cầu:
         remainingCalories: prev.targetCalories - (prev.consumedCalories - (itemToDelete?.calories || 0))
       }
     })
+
+    if (item.sourceId) {
+      try {
+        await deleteEntry(item.sourceId)
+      } catch (error) {
+        console.error('❌ Error deleting nutrition entry:', error)
+      }
+    }
   }
 
   // Handle edit target calories
@@ -908,6 +1096,38 @@ Yêu cầu:
                 </Typography>
               </Box>
             </Stack>
+
+            <Box
+              sx={{
+                mt: 2.5,
+                display: 'grid',
+                gap: 1.25,
+                gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }
+              }}
+            >
+              {[
+                { label: 'Calo nạp', value: `${nutritionData.consumedCalories} cal`, color: '#22c55e' },
+                { label: 'Calo tiêu thụ', value: `${todayCaloriesBurned} cal`, color: '#f97316' },
+                { label: netLabel, value: `${netCalories > 0 ? '+' : ''}${netCalories} cal`, color: netCalories >= 0 ? '#f97316' : '#10b981' }
+              ].map((stat) => (
+                <Box
+                  key={stat.label}
+                  sx={{
+                    p: 1.5,
+                    borderRadius: 1.5,
+                    background: 'rgba(255,255,255,0.03)',
+                    border: '1px solid rgba(255,255,255,0.08)'
+                  }}
+                >
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '0.75rem' }}>
+                    {stat.label}
+                  </Typography>
+                  <Typography variant="h6" fontWeight={700} sx={{ color: stat.color, mt: 0.5 }}>
+                    {stat.value}
+                  </Typography>
+                </Box>
+              ))}
+            </Box>
           </Box>
           
           {/* Divider */}
@@ -1230,7 +1450,7 @@ Yêu cầu:
                                 </Typography>
                                 <IconButton 
                                   size="small" 
-                                  onClick={() => handleDeleteFoodItem(mealType as keyof NutritionData['meals'], item.id)}
+                                  onClick={() => handleDeleteFoodItem(mealType as keyof NutritionData['meals'], item)}
                                   sx={{ 
                                     color: '#ef4444',
                                     padding: '4px',
@@ -2167,17 +2387,66 @@ Yêu cầu:
         </Box>
         
         <DialogContent>
-          <Box sx={{ height: 400, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Stack alignItems="center" spacing={2}>
-              <TrendingUp sx={{ fontSize: 64, color: '#22c55e', opacity: 0.3 }} />
-              <Typography variant="h6" sx={{ color: 'white' }}>
-                Biểu đồ calo theo ngày
-              </Typography>
-              <Typography variant="body2" sx={{ color: '#9ca3af' }}>
-                Tính năng đang phát triển
-              </Typography>
+          <Stack spacing={2}>
+            <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.7)' }}>
+              Lượng calo đã nạp trong 7 ngày gần nhất
+            </Typography>
+            <Box sx={{ height: 320 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={historyData} margin={{ top: 8, right: 8, left: -20, bottom: 8 }}>
+                  <defs>
+                    <linearGradient id="caloGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#4ade80" />
+                      <stop offset="100%" stopColor="#22c55e" />
+                    </linearGradient>
+                    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+                      <feGaussianBlur stdDeviation="6" result="coloredBlur" />
+                      <feMerge>
+                        <feMergeNode in="coloredBlur" />
+                        <feMergeNode in="SourceGraphic" />
+                      </feMerge>
+                    </filter>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.08)" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    tick={{ fill: 'rgba(255,255,255,0.7)', fontSize: 12 }}
+                    axisLine={{ stroke: 'rgba(255,255,255,0.2)' }}
+                    tickLine={{ stroke: 'rgba(255,255,255,0.2)' }}
+                  />
+                  <YAxis
+                    tick={{ fill: 'rgba(255,255,255,0.6)', fontSize: 12 }}
+                    axisLine={{ stroke: 'rgba(255,255,255,0.2)' }}
+                    tickLine={{ stroke: 'rgba(255,255,255,0.2)' }}
+                    width={55}
+                  />
+                  <Tooltip content={renderHistoryTooltip} cursor={{ fill: 'rgba(34,197,94,0.08)' }} />
+                  <Bar
+                    dataKey="calories"
+                    fill="url(#caloGradient)"
+                    radius={[10, 10, 4, 4]}
+                    barSize={28}
+                    animationDuration={700}
+                    filter="url(#glow)"
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </Box>
+            <Stack direction="row" spacing={2}>
+              <Box sx={{ flex: 1, p: 1.25, borderRadius: 1.5, bgcolor: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.2)' }}>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>Trung bình</Typography>
+                <Typography variant="subtitle1" fontWeight={700} sx={{ color: '#22c55e' }}>
+                  {historyData.length ? Math.round(historyData.reduce((sum, d) => sum + d.calories, 0) / historyData.length) : 0} cal
+                </Typography>
+              </Box>
+              <Box sx={{ flex: 1, p: 1.25, borderRadius: 1.5, bgcolor: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.2)' }}>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>Ngày cao nhất</Typography>
+                <Typography variant="subtitle1" fontWeight={700} sx={{ color: '#f97316' }}>
+                  {historyData.length ? Math.max(...historyData.map(d => d.calories)) : 0} cal
+                </Typography>
+              </Box>
             </Stack>
-          </Box>
+          </Stack>
         </DialogContent>
         
         <DialogActions>
