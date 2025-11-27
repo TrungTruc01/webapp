@@ -1,4 +1,4 @@
-import { Box, Container, IconButton, Paper, Stack, Typography, Button, Dialog, DialogContent } from '@mui/material'
+import { Box, Container, IconButton, Paper, Stack, Typography, Button, Dialog, DialogContent, DialogTitle } from '@mui/material'
 import EmojiEventsIcon from '@mui/icons-material/EmojiEvents'
 import { useNavigate } from 'react-router-dom'
 import { useEffect, useState, useRef } from 'react'
@@ -6,6 +6,8 @@ import { useChallenges, useUserChallenges } from '../../hooks/useFirebase'
 import { speakCongratulation, generateAICongratulation, playCelebrationSound } from '../../utils/soundUtils'
 import { motion } from 'framer-motion'
 import VolumeUp from '@mui/icons-material/VolumeUp'
+import PlayArrow from '@mui/icons-material/PlayArrow'
+import Close from '@mui/icons-material/Close'
 
 // Challenge types từ Firebase
 interface ChallengeItem {
@@ -23,9 +25,11 @@ interface ChallengeItem {
   joined?: boolean
   tasks?: Array<{ title: string; description?: string; targetValue?: number; targetUnit?: string }>
   progressMode?: string
+  imageUrl?: string
+  videoUrl?: string
 }
 
-function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJoin: (id: string) => void, onComplete: (ch: ChallengeItem) => void }) {
+function ChallengeCard({ item, onJoin, onLeave, onComplete }: { item: ChallengeItem, onJoin: (id: string) => void, onLeave: (id: string) => void, onComplete: (ch: ChallengeItem) => void }) {
   // Icon cố định theo loại thử thách
   const getIconByType = (item: ChallengeItem) => {
     // Thử type trước
@@ -73,45 +77,158 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
   const [expanded, setExpanded] = useState(false)
   const [localJoined, setLocalJoined] = useState<boolean>(!!item.joined)
   const joined = localJoined || !!item.joined
+  const [showVideoDialog, setShowVideoDialog] = useState(false)
+  const [showImageDialog, setShowImageDialog] = useState(false)
+  
+  // Check if this is a workout-related challenge
+  const isWorkoutChallenge = item.type === 'workout' || item.type === 'cardio' || String(item.type || '').toLowerCase().includes('workout')
+  const hasImage = isWorkoutChallenge && item.imageUrl
+  const hasVideo = isWorkoutChallenge && item.videoUrl
+  
+  // Convert YouTube URL to embed format
+  const getEmbedUrl = (url: string) => {
+    if (!url) return ''
+    if (url.includes('youtube.com/watch?v=')) {
+      const videoId = url.split('v=')[1]?.split('&')[0]
+      return videoId ? `https://www.youtube.com/embed/${videoId}` : url
+    }
+    if (url.includes('youtu.be/')) {
+      const videoId = url.split('youtu.be/')[1]?.split('?')[0]
+      return videoId ? `https://www.youtube.com/embed/${videoId}` : url
+    }
+    if (url.includes('youtube.com/embed/')) {
+      return url
+    }
+    return url
+  }
   
   return (
-    <Paper 
-      elevation={0}
-      sx={{ 
-        p: 2,
-        borderRadius: '20px',
-        background: item.joined 
-          ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)'
-          : 'linear-gradient(135deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%)',
-        backdropFilter: 'blur(16px)',
-        border: item.joined 
-          ? '1px solid rgba(16, 185, 129, 0.3)'
-          : '1px solid rgba(255,255,255,0.1)',
-        transition: 'all 0.3s ease',
-        '&:hover': {
-          transform: 'translateY(-2px)',
-          boxShadow: item.joined
-            ? '0 12px 30px rgba(16, 185, 129, 0.25)'
-            : '0 12px 30px rgba(255,255,255,0.1)',
-          borderColor: item.joined ? 'rgba(16, 185, 129, 0.5)' : 'rgba(255,255,255,0.2)'
-        }
-      }}
-    >
+    <Box sx={{ position: 'relative' }}>
+      <Paper 
+        elevation={0}
+        sx={{ 
+          p: 2,
+          borderRadius: '20px',
+          background: item.joined 
+            ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)'
+            : 'linear-gradient(135deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%)',
+          backdropFilter: 'blur(16px)',
+          border: item.joined 
+            ? '1px solid rgba(16, 185, 129, 0.3)'
+            : '1px solid rgba(255,255,255,0.1)',
+          transition: 'all 0.3s ease',
+          '&:hover': {
+            transform: 'translateY(-2px)',
+            boxShadow: item.joined
+              ? '0 12px 30px rgba(16, 185, 129, 0.25)'
+              : '0 12px 30px rgba(255,255,255,0.1)',
+            borderColor: item.joined ? 'rgba(16, 185, 129, 0.5)' : 'rgba(255,255,255,0.2)'
+          }
+        }}
+      >
       <Stack direction="row" spacing={2} alignItems="flex-start">
-        <Box sx={{ 
-          width: 60, 
-          height: 60,
-          borderRadius: '16px',
-          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: '28px',
-          border: '2px solid rgba(16, 185, 129, 0.4)',
-          boxShadow: item.joined ? '0 0 20px rgba(16, 185, 129, 0.4)' : 'none',
-          flexShrink: 0
-        }}>
-          {challengeIcon}
+        {/* Image or Icon with Difficulty */}
+        <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.2, flexShrink: 0 }}>
+          {hasImage ? (
+            <Box
+              onClick={() => setShowImageDialog(true)}
+              sx={{
+                width: 60,
+                height: 60,
+                borderRadius: '16px',
+                overflow: 'hidden',
+                border: '2px solid rgba(16, 185, 129, 0.4)',
+                boxShadow: item.joined ? '0 0 20px rgba(16, 185, 129, 0.4)' : 'none',
+                cursor: 'pointer',
+                position: 'relative',
+                '&:hover': {
+                  opacity: 0.9,
+                  transform: 'scale(1.05)',
+                  transition: 'all 0.2s'
+                }
+              }}
+            >
+              <img
+                src={item.imageUrl}
+                alt={item.title}
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover'
+                }}
+              />
+              {hasVideo && (
+                <Box
+                  sx={{
+                    position: 'absolute',
+                    bottom: 4,
+                    right: 4,
+                    background: 'rgba(0, 0, 0, 0.7)',
+                    borderRadius: '50%',
+                    width: 24,
+                    height: 24,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer'
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setShowVideoDialog(true)
+                  }}
+                >
+                  <PlayArrow sx={{ fontSize: 14, color: '#fff' }} />
+                </Box>
+              )}
+            </Box>
+          ) : (
+            <Box sx={{ 
+              width: 60, 
+              height: 60,
+              borderRadius: '16px',
+              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '28px',
+              border: '2px solid rgba(16, 185, 129, 0.4)',
+              boxShadow: item.joined ? '0 0 20px rgba(16, 185, 129, 0.4)' : 'none',
+            }}>
+              {challengeIcon}
+            </Box>
+          )}
+          {/* Difficulty display */}
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.8 }}>
+            {item.difficulty === 'hard' ? (
+              <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 0.4 }}>
+                <Box sx={{ fontSize: '16px', lineHeight: 1, display: 'flex', justifyContent: 'center' }}>⭐</Box>
+                <Box sx={{ display: 'flex', gap: 0.5, fontSize: '16px', lineHeight: 1, justifyContent: 'center' }}>
+                  <span>⭐</span>
+                  <span>⭐</span>
+                </Box>
+              </Box>
+            ) : (
+              <Box sx={{ fontSize: item.difficulty === 'easy' ? '20px' : '16px', lineHeight: 1, display: 'flex', justifyContent: 'center' }}>
+                {item.difficulty === 'easy' ? '⭐' : '⭐⭐'}
+              </Box>
+            )}
+            <Typography 
+              variant="caption" 
+              sx={{ 
+                fontSize: '12px',
+                color: item.difficulty === 'easy' ? 'rgba(34, 197, 94, 0.9)' :
+                       item.difficulty === 'medium' ? 'rgba(234, 179, 8, 0.9)' :
+                       'rgba(239, 68, 68, 0.9)',
+                fontWeight: 600,
+                textAlign: 'center',
+                lineHeight: 1.2
+              }}
+            >
+              {item.difficulty === 'easy' ? 'Cơ bản' :
+               item.difficulty === 'medium' ? 'Trung bình' :
+               'Nâng cao'}
+            </Typography>
+          </Box>
         </Box>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="subtitle2" sx={{ fontWeight: 800, fontSize: '15px', mb: 0.5 }}>
@@ -221,7 +338,6 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
                   }
                   onJoin(item.id)
                   setLocalJoined(true)
-                  setExpanded(true)
                 }}
                 sx={{
                   borderRadius: '12px',
@@ -250,7 +366,7 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
               >
                 {joined ? 'Đang tham gia' : '+ Tham gia'}
               </Button>
-              {joined && (item.progress || 0) >= 100 && (
+              {joined && (item.progress || 0) >= 100 && !expanded && (
                 <Button
                   size="small"
                   variant="outlined"
@@ -272,35 +388,226 @@ function ChallengeCard({ item, onJoin, onComplete }: { item: ChallengeItem, onJo
                 </Button>
               )}
             </Stack>
-            {/* Collapsible tasks under join button when joined */}
-            {joined && expanded && Array.isArray(item.tasks) && item.tasks.length > 0 && (
-              <Box sx={{ mt: 1.25, pl: 0.5 }}>
-                {item.tasks.map((t, i) => (
-                  <Stack key={i} direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-                    <Typography variant="caption" sx={{ color: '#10b981' }}>•</Typography>
-                    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.85)' }}>
-                      {t.title}
-                    </Typography>
-                    {t.targetValue !== undefined && (
-                      <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>
-                        – {t.targetValue} {String(t.targetUnit || '').toLowerCase()}
-                      </Typography>
-                    )}
-                  </Stack>
-                ))}
-              </Box>
-            )}
           </Box>
         </Box>
       </Stack>
     </Paper>
+    {/* Expanded content overlay - không làm thay đổi kích thước box */}
+    {joined && expanded && (
+      <Box 
+        sx={{ 
+          position: 'absolute',
+          top: '100%',
+          left: 0,
+          right: 0,
+          mt: 1,
+          p: 2,
+          borderRadius: '16px',
+          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.25) 0%, rgba(20, 184, 166, 0.15) 100%)',
+          backdropFilter: 'blur(16px)',
+          border: '1px solid rgba(16, 185, 129, 0.3)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.3)',
+          zIndex: 10,
+          opacity: expanded ? 1 : 0,
+          transform: expanded ? 'translateY(0)' : 'translateY(-10px)',
+          transition: 'opacity 0.3s ease-out, transform 0.3s ease-out'
+        }}
+      >
+        {Array.isArray(item.tasks) && item.tasks.length > 0 && (
+          <Box sx={{ pl: 0.5, mb: 1.5 }}>
+            {item.tasks.map((t, i) => (
+              <Stack key={i} direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                <Typography variant="caption" sx={{ color: '#10b981' }}>•</Typography>
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.85)' }}>
+                  {t.title}
+                </Typography>
+                {t.targetValue !== undefined && (
+                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+                    – {t.targetValue} {String(t.targetUnit || '').toLowerCase()}
+                  </Typography>
+                )}
+              </Stack>
+            ))}
+          </Box>
+        )}
+        {(item.progress || 0) >= 100 && (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => onComplete(item)}
+            fullWidth
+            sx={{
+              mb: 1.5,
+              borderColor: 'rgba(16,185,129,0.5)',
+              color: '#10b981',
+              borderRadius: '12px',
+              px: 2,
+              py: 0.75,
+              fontSize: '12px',
+              fontWeight: 700,
+              textTransform: 'none',
+              '&:hover': { bgcolor: 'rgba(16,185,129,0.15)' }
+            }}
+          >
+            ✓ Hoàn thành
+          </Button>
+        )}
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => {
+            if (window.confirm('Bạn có chắc chắn muốn hủy tham gia thử thách này?')) {
+              onLeave(item.id)
+            }
+          }}
+          sx={{
+            width: '100%',
+            borderColor: 'rgba(239, 68, 68, 0.5)',
+            color: '#ef4444',
+            borderRadius: '12px',
+            px: 2,
+            py: 0.75,
+            fontSize: '12px',
+            fontWeight: 700,
+            textTransform: 'none',
+            '&:hover': {
+              bgcolor: 'rgba(239, 68, 68, 0.15)',
+              borderColor: 'rgba(239, 68, 68, 0.7)'
+            }
+          }}
+        >
+          Hủy tham gia
+        </Button>
+      </Box>
+    )}
+    
+    {/* Image Dialog */}
+    <Dialog
+      open={showImageDialog}
+      onClose={() => setShowImageDialog(false)}
+      maxWidth="md"
+      fullWidth
+      PaperProps={{
+        sx: {
+          bgcolor: '#0F1115',
+          borderRadius: '20px'
+        }
+      }}
+    >
+      <DialogTitle sx={{ color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Typography variant="h6">{item.title}</Typography>
+        <IconButton onClick={() => setShowImageDialog(false)} sx={{ color: '#fff' }}>
+          <Close />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent>
+        {item.imageUrl && (
+          <img
+            src={item.imageUrl}
+            alt={item.title}
+            style={{
+              width: '100%',
+              height: 'auto',
+              borderRadius: '12px'
+            }}
+          />
+        )}
+        {hasVideo && (
+          <Button
+            fullWidth
+            variant="contained"
+            startIcon={<PlayArrow />}
+            onClick={() => {
+              setShowImageDialog(false)
+              setShowVideoDialog(true)
+            }}
+            sx={{
+              mt: 2,
+              py: 1.5,
+              borderRadius: '12px',
+              background: 'linear-gradient(135deg, #10b981 0%, #14b8a6 100%)',
+              '&:hover': {
+                background: 'linear-gradient(135deg, #059669 0%, #0d9488 100%)'
+              }
+            }}
+          >
+            Xem video hướng dẫn
+          </Button>
+        )}
+      </DialogContent>
+    </Dialog>
+    
+    {/* Video Dialog */}
+    <Dialog
+      open={showVideoDialog}
+      onClose={() => setShowVideoDialog(false)}
+      maxWidth="md"
+      fullWidth
+      PaperProps={{
+        sx: {
+          bgcolor: '#0F1115',
+          borderRadius: '20px'
+        }
+      }}
+    >
+      <DialogTitle sx={{ color: '#fff', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Typography variant="h6">Video hướng dẫn: {item.title}</Typography>
+        <IconButton onClick={() => setShowVideoDialog(false)} sx={{ color: '#fff' }}>
+          <Close />
+        </IconButton>
+      </DialogTitle>
+      <DialogContent>
+        {item.videoUrl && (
+          <Box
+            sx={{
+              position: 'relative',
+              width: '100%',
+              paddingBottom: '56.25%', // 16:9 aspect ratio
+              height: 0,
+              overflow: 'hidden',
+              borderRadius: '12px',
+              bgcolor: '#000'
+            }}
+          >
+            {item.videoUrl.includes('youtube.com') || item.videoUrl.includes('youtu.be') ? (
+              <iframe
+                src={getEmbedUrl(item.videoUrl)}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: '100%',
+                  border: 'none'
+                }}
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                allowFullScreen
+              />
+            ) : (
+              <video
+                src={item.videoUrl}
+                controls
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: '100%'
+                }}
+              />
+            )}
+          </Box>
+        )}
+      </DialogContent>
+    </Dialog>
+    </Box>
   )
 }
 
 export function Challenges() {
   const navigate = useNavigate()
   const { challenges: firebaseChallenges, loading: challengesLoading } = useChallenges()
-  const { userChallenges, loading: userChallengesLoading, joinChallenge, updateProgress } = useUserChallenges()
+  const { userChallenges, loading: userChallengesLoading, joinChallenge, leaveChallenge, updateProgress } = useUserChallenges()
   const [overallProgress, setOverallProgress] = useState({ completed: 0, total: 0, percentage: 0 })
   const [congratulationMessage, setCongratulationMessage] = useState<string>('')
   const [showCongratulation, setShowCongratulation] = useState(false)
@@ -586,6 +893,24 @@ export function Challenges() {
                 } catch (e) {
                   console.error('❌ joinChallenge error', e)
                   alert('Có lỗi xảy ra khi tham gia thử thách. Vui lòng thử lại.')
+                }
+              }}
+              onLeave={async (id) => {
+                try {
+                  console.log('🎯 Leaving challenge:', id)
+                  await leaveChallenge(id)
+                  console.log('✅ Leave challenge success')
+                  
+                  // Đợi một chút để đảm bảo Firestore đã cập nhật
+                  await new Promise(resolve => setTimeout(resolve, 500))
+                  
+                  alert('Đã hủy tham gia thử thách!')
+                  
+                  // Tự động reload trang để cập nhật trạng thái
+                  window.location.reload()
+                } catch (e) {
+                  console.error('❌ leaveChallenge error', e)
+                  alert('Có lỗi xảy ra khi hủy tham gia thử thách. Vui lòng thử lại.')
                 }
               }}
               onComplete={async (challenge) => {

@@ -487,26 +487,26 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
               🎤 {interimTranscript}
             </Box>
           )}
+        <Box sx={{ 
+          width: '100%', 
+          display: 'flex', 
+          alignItems: 'center', 
+          gap: 1
+        }}>
           <Box sx={{ 
-            width: '100%', 
+            flex: 1, 
             display: 'flex', 
             alignItems: 'center', 
-            gap: 1
-          }}>
-            <Box sx={{ 
-              flex: 1, 
-              display: 'flex', 
-              alignItems: 'center', 
-              bgcolor: 'rgba(255,255,255,0.06)', 
+            bgcolor: 'rgba(255,255,255,0.06)', 
               border: isListening ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(255,255,255,0.12)', 
-              borderRadius: 999, 
-              px: 1.5,
+            borderRadius: 999, 
+            px: 1.5,
               py: 0.5,
               transition: 'all 0.3s ease'
-            }}>
-              <InputBase
+          }}>
+            <InputBase
                 placeholder={isListening ? "Đang nghe..." : "Nhập tin nhắn..."}
-                value={input}
+              value={input}
                 onChange={(e) => {
                   if (!isListening) {
                     setInput(e.target.value)
@@ -521,7 +521,7 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
                   color: 'white', 
                   flex: 1
                 }}
-              />
+            />
               <IconButton 
                 size="small" 
                 onClick={handleVoiceToggle}
@@ -535,21 +535,21 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
                 }} 
                 aria-label="voice"
               >
-                <MicNoneIcon fontSize="small" />
-              </IconButton>
-            </Box>
-            <IconButton 
-              onClick={() => handleSend()} 
-              disabled={loading} 
-              sx={{ 
-                background: 'linear-gradient(135deg, #00ffc8, #8a2be2)', 
-                '&:hover': { background: 'linear-gradient(135deg, #00e6b4, #7a24d8)' },
-                '&:disabled': { background: 'rgba(255,255,255,0.1)' }
-              }} 
-              aria-label="send"
-            >
-              {loading ? <CircularProgress size={18} sx={{ color: '#121212' }} /> : <SendIcon sx={{ color: '#121212' }} />}
+              <MicNoneIcon fontSize="small" />
             </IconButton>
+          </Box>
+          <IconButton 
+            onClick={() => handleSend()} 
+            disabled={loading} 
+            sx={{ 
+              background: 'linear-gradient(135deg, #00ffc8, #8a2be2)', 
+              '&:hover': { background: 'linear-gradient(135deg, #00e6b4, #7a24d8)' },
+              '&:disabled': { background: 'rgba(255,255,255,0.1)' }
+            }} 
+            aria-label="send"
+          >
+            {loading ? <CircularProgress size={18} sx={{ color: '#121212' }} /> : <SendIcon sx={{ color: '#121212' }} />}
+          </IconButton>
           </Box>
         </Box>
       </Box>

@@ -79,13 +79,36 @@ export default function Challenges() {
             
             if (response.ok) {
               const data = await response.json()
-              const formattedChallenges = (data.challenges || []).map((challenge: any) => ({
-                id: challenge.id || challenge.challengeId || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
-                title: challenge.title || 'Thử thách',
-                description: challenge.description || '',
-                category: (challenge.category || 'running') as Challenge['category'],
-                difficulty: (challenge.difficulty || 'easy') as Challenge['difficulty'],
-                duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
+              const formattedChallenges = (data.challenges || []).map((challenge: any) => {
+                // Normalize difficulty: ensure only easy, medium, or hard
+                let normalizedDifficulty: 'easy' | 'medium' | 'hard' = 'easy'
+                const rawDifficulty = String(challenge.difficulty || 'easy').toLowerCase().trim()
+                if (rawDifficulty === 'easy' || rawDifficulty === 'cơ bản' || rawDifficulty === 'beginner' || rawDifficulty === 'basic' || rawDifficulty === '1') {
+                  normalizedDifficulty = 'easy'
+                } else if (rawDifficulty === 'medium' || rawDifficulty === 'trung bình' || rawDifficulty === 'intermediate' || rawDifficulty === '2') {
+                  normalizedDifficulty = 'medium'
+                } else if (rawDifficulty === 'hard' || rawDifficulty === 'nâng cao' || rawDifficulty === 'advanced' || rawDifficulty === '3') {
+                  normalizedDifficulty = 'hard'
+                }
+                // Map category to type for compatibility
+                const categoryToType: Record<string, string> = {
+                  'running': 'running',
+                  'meditation': 'meditation',
+                  'nutrition': 'nutrition',
+                  'strength': 'workout',
+                  'cardio': 'cardio'
+                }
+                const challengeCategory = challenge.category || 'running'
+                const challengeType = categoryToType[challengeCategory] || challengeCategory
+                
+                return {
+                  id: challenge.id || challenge.challengeId || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
+                  title: challenge.title || 'Thử thách',
+                  description: challenge.description || '',
+                  category: (challengeCategory) as Challenge['category'],
+                  difficulty: normalizedDifficulty,
+                  type: challengeType, // Add type field
+                  duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
                 rewardPoints: typeof challenge.rewardPoints === 'number' ? challenge.rewardPoints : 100,
                 targetValue: typeof challenge.targetValue === 'number' ? challenge.targetValue : undefined,
                 targetUnit: typeof challenge.targetUnit === 'string' ? challenge.targetUnit : undefined,
@@ -95,7 +118,8 @@ export default function Challenges() {
                 endDate: challenge.endDate ? new Date(challenge.endDate) : new Date(),
                 participants: typeof challenge.participants === 'number' ? challenge.participants : 0,
                 completionRate: typeof challenge.completionRate === 'number' ? challenge.completionRate : 0
-              }))
+                }
+              })
               if (formattedChallenges.length > 0) {
                 setChallenges(formattedChallenges)
                 return
@@ -121,12 +145,34 @@ export default function Challenges() {
       const snapshot = await getDocs(collection(db, 'challenges'))
       const data = snapshot.docs.map(doc => {
         const payload = doc.data() as any
+        // Normalize difficulty: ensure only easy, medium, or hard
+        let normalizedDifficulty: 'easy' | 'medium' | 'hard' = 'easy'
+        const rawDifficulty = String(payload.difficulty || 'easy').toLowerCase().trim()
+        if (rawDifficulty === 'easy' || rawDifficulty === 'cơ bản' || rawDifficulty === 'beginner' || rawDifficulty === 'basic' || rawDifficulty === '1') {
+          normalizedDifficulty = 'easy'
+        } else if (rawDifficulty === 'medium' || rawDifficulty === 'trung bình' || rawDifficulty === 'intermediate' || rawDifficulty === '2') {
+          normalizedDifficulty = 'medium'
+        } else if (rawDifficulty === 'hard' || rawDifficulty === 'nâng cao' || rawDifficulty === 'advanced' || rawDifficulty === '3') {
+          normalizedDifficulty = 'hard'
+        }
+        // Map category to type for compatibility
+        const categoryToType: Record<string, string> = {
+          'running': 'running',
+          'meditation': 'meditation',
+          'nutrition': 'nutrition',
+          'strength': 'workout',
+          'cardio': 'cardio'
+        }
+        const challengeCategory = payload.category || 'running'
+        const challengeType = categoryToType[challengeCategory] || challengeCategory
+        
         return {
           id: doc.id,
           title: payload.title || 'Thử thách',
           description: payload.description || '',
-          category: (payload.category || 'running') as Challenge['category'],
-          difficulty: (payload.difficulty || 'easy') as Challenge['difficulty'],
+          category: (challengeCategory) as Challenge['category'],
+          difficulty: normalizedDifficulty,
+          type: challengeType, // Add type field
           duration: typeof payload.duration === 'number' ? payload.duration : 7,
           rewardPoints: typeof payload.rewardPoints === 'number' ? payload.rewardPoints : 100,
           targetValue: typeof payload.targetValue === 'number' ? payload.targetValue : undefined,
@@ -193,8 +239,37 @@ export default function Challenges() {
     }
 
     try {
+      // Normalize difficulty to ensure only easy, medium, or hard
+      let normalizedDifficulty: 'easy' | 'medium' | 'hard' = 'easy'
+      const rawDifficulty = String(formData.difficulty || 'easy').toLowerCase().trim()
+      if (rawDifficulty === 'easy' || rawDifficulty === 'cơ bản' || rawDifficulty === 'beginner' || rawDifficulty === 'basic' || rawDifficulty === '1') {
+        normalizedDifficulty = 'easy'
+      } else if (rawDifficulty === 'medium' || rawDifficulty === 'trung bình' || rawDifficulty === 'intermediate' || rawDifficulty === '2') {
+        normalizedDifficulty = 'medium'
+      } else if (rawDifficulty === 'hard' || rawDifficulty === 'nâng cao' || rawDifficulty === 'advanced' || rawDifficulty === '3') {
+        normalizedDifficulty = 'hard'
+      }
+
+      // Map category to type for compatibility
+      const categoryToType: Record<string, string> = {
+        'running': 'running',
+        'meditation': 'meditation',
+        'nutrition': 'nutrition',
+        'strength': 'workout',
+        'cardio': 'cardio'
+      }
+      
+      const challengeType = categoryToType[formData.category as string] || formData.category || 'general'
+      
+      const dataToSave = {
+        ...formData,
+        difficulty: normalizedDifficulty,
+        type: challengeType, // Ensure type is saved
+        category: formData.category // Keep category for backward compatibility
+      }
+
       if (editingChallenge) {
-        await updateDoc(doc(db, 'challenges', editingChallenge.id), formData as any)
+        await updateDoc(doc(db, 'challenges', editingChallenge.id), dataToSave as any)
         alert('✅ Cập nhật thành công!')
       } else {
         // Generate sequential ID with format ch-001, ch-002, ...
@@ -211,7 +286,7 @@ export default function Challenges() {
         const nextId = `ch-${String(nextNumber).padStart(3, '0')}`
 
         await setDoc(doc(db, 'challenges', nextId), {
-          ...formData,
+          ...dataToSave,
           createdAt: new Date()
         })
         alert('✅ Thêm thành công!')
@@ -287,7 +362,7 @@ export default function Challenges() {
         <select
           value={filterCategory}
           onChange={(e) => setFilterCategory(e.target.value)}
-          className="bg-white/5 rounded-lg px-4 py-2 outline-none"
+          className="bg-gray-800/80 text-white rounded-lg px-4 py-2 outline-none border border-white/10 hover:bg-gray-700/80 focus:bg-gray-700/80"
         >
           <option value="all">Tất cả danh mục</option>
           <option value="running">🏃 Chạy bộ</option>
@@ -308,13 +383,19 @@ export default function Challenges() {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {filteredChallenges.map((challenge) => (
             <div key={challenge.id} className="tz-card p-5">
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex-1">
-                  <h3 className="font-semibold">{challenge.title}</h3>
+              <div className="mb-3">
+                <h3 className="font-semibold mb-2">{challenge.title}</h3>
+                <div className="flex items-center gap-2 mb-2">
                   <p className="text-sm text-white/60">{categoryLabels[challenge.category]}</p>
                 </div>
-                <span className={`text-xs ${difficultyColors[challenge.difficulty]}`}>
-                  {challenge.difficulty === 'easy' ? '⭐' : challenge.difficulty === 'medium' ? '⭐⭐' : '⭐⭐⭐'}
+                <span className={`text-xs ${difficultyColors[challenge.difficulty]} flex items-center gap-1`}>
+                  {challenge.difficulty === 'easy' ? (
+                    <>⭐<span className="text-white/60 ml-1">Cơ bản</span></>
+                  ) : challenge.difficulty === 'medium' ? (
+                    <>⭐⭐<span className="text-white/60 ml-1">Trung bình</span></>
+                  ) : (
+                    <>⭐⭐⭐<span className="text-white/60 ml-1">Nâng cao</span></>
+                  )}
                 </span>
               </div>
 
@@ -389,12 +470,12 @@ export default function Challenges() {
               </div>
 
               <div className="grid grid-cols-2 gap-4">
-                <div>
+                <div className="flex-[1.2]">
                   <label className="block text-sm mb-1">Danh mục</label>
                   <select
                     value={formData.category || 'running'}
                     onChange={(e) => setFormData({...formData, category: e.target.value as any})}
-                    className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
+                    className="w-full bg-gray-800/80 text-white rounded-lg px-3 py-2 outline-none border border-white/10 hover:bg-gray-700/80 focus:bg-gray-700/80"
                   >
                     <option value="running">🏃 Chạy bộ</option>
                     <option value="meditation">🧘 Thiền</option>
@@ -403,17 +484,39 @@ export default function Challenges() {
                     <option value="cardio">❤️ Cardio</option>
                   </select>
                 </div>
-                <div>
-                  <label className="block text-sm mb-1">Độ khó</label>
-                  <select
-                    value={formData.difficulty || 'easy'}
-                    onChange={(e) => setFormData({...formData, difficulty: e.target.value as any})}
-                    className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
-                  >
-                    <option value="easy">⭐ Dễ</option>
-                    <option value="medium">⭐⭐ Trung bình</option>
-                    <option value="hard">⭐⭐⭐ Khó</option>
-                  </select>
+                <div className="flex-[0.8]">
+                  <label className="block text-sm mb-1">Cấp độ</label>
+                  <div className="flex items-center gap-2 bg-gray-800/80 rounded-lg px-3 py-2 border border-white/10">
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3].map((star) => {
+                        const currentDifficulty = formData.difficulty || 'easy'
+                        const starValue = star === 1 ? 'easy' : star === 2 ? 'medium' : 'hard'
+                        // Show all stars up to selected level: 1 sao = 1, 2 sao = 1-2, 3 sao = 1-2-3
+                        const maxStars = currentDifficulty === 'easy' ? 1 : currentDifficulty === 'medium' ? 2 : 3
+                        const isSelected = star <= maxStars
+                        return (
+                          <button
+                            key={star}
+                            type="button"
+                            onClick={() => setFormData({...formData, difficulty: starValue as 'easy' | 'medium' | 'hard'})}
+                            className={`text-xl transition-all ${
+                              isSelected 
+                                ? 'text-yellow-400 scale-110' 
+                                : 'text-white/30 hover:text-white/50'
+                            }`}
+                            title={star === 1 ? 'Cơ bản' : star === 2 ? 'Trung bình' : 'Nâng cao'}
+                          >
+                            ⭐
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <span className="text-sm text-white/70 flex-1 text-right">
+                      {formData.difficulty === 'easy' ? 'Cơ bản' : 
+                       formData.difficulty === 'medium' ? 'Trung bình' : 
+                       formData.difficulty === 'hard' ? 'Nâng cao' : 'Cơ bản'}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -441,11 +544,11 @@ export default function Challenges() {
                       })
                     }
                   }}
-                  className="flex-1 bg-white/5 rounded-lg px-3 py-2 outline-none"
+                  className="flex-1 bg-gray-800/80 text-white rounded-lg px-3 py-2 outline-none border border-white/10 hover:bg-gray-700/80 focus:bg-gray-700/80"
                 >
-                  <option value="">-- Chọn mẫu nhanh --</option>
+                  <option value="" className="bg-gray-800 text-white">-- Chọn mẫu nhanh --</option>
                   {(challengeTemplates[(formData.category as string) || 'running'] || []).map(t => (
-                    <option key={t.id} value={t.id}>{t.title}</option>
+                    <option key={t.id} value={t.id} className="bg-gray-800 text-white">{t.title}</option>
                   ))}
                 </select>
                 <button
@@ -496,13 +599,13 @@ export default function Challenges() {
                 <select
                   value={formData.targetUnit || ''}
                   onChange={(e) => setFormData({ ...formData, targetUnit: e.target.value || undefined })}
-                  className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
+                  className="w-full bg-gray-800/80 text-white rounded-lg px-3 py-2 outline-none border border-white/10 hover:bg-gray-700/80 focus:bg-gray-700/80"
                 >
-                  <option value="">-- Chọn đơn vị --</option>
-                  <option value="km">km</option>
-                  <option value="phút">phút</option>
-                  <option value="kcal">kcal</option>
-                  <option value="bài">bài</option>
+                  <option value="" className="bg-gray-800 text-white">-- Chọn đơn vị --</option>
+                  <option value="km" className="bg-gray-800 text-white">km</option>
+                  <option value="phút" className="bg-gray-800 text-white">phút</option>
+                  <option value="kcal" className="bg-gray-800 text-white">kcal</option>
+                  <option value="bài" className="bg-gray-800 text-white">bài</option>
                 </select>
               </div>
             </div>

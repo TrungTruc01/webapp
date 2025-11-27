@@ -2390,7 +2390,7 @@ Yêu cầu:
           <Stack spacing={2}>
             <Typography variant="body2" sx={{ color: 'rgba(255,255,255,0.7)' }}>
               Lượng calo đã nạp trong 7 ngày gần nhất
-            </Typography>
+              </Typography>
             <Box sx={{ height: 320 }}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={historyData} margin={{ top: 8, right: 8, left: -20, bottom: 8 }}>
@@ -2437,8 +2437,8 @@ Yêu cầu:
                 <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>Trung bình</Typography>
                 <Typography variant="subtitle1" fontWeight={700} sx={{ color: '#22c55e' }}>
                   {historyData.length ? Math.round(historyData.reduce((sum, d) => sum + d.calories, 0) / historyData.length) : 0} cal
-                </Typography>
-              </Box>
+              </Typography>
+          </Box>
               <Box sx={{ flex: 1, p: 1.25, borderRadius: 1.5, bgcolor: 'rgba(249,115,22,0.08)', border: '1px solid rgba(249,115,22,0.2)' }}>
                 <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>Ngày cao nhất</Typography>
                 <Typography variant="subtitle1" fontWeight={700} sx={{ color: '#f97316' }}>

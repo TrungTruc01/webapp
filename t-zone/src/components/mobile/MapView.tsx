@@ -255,23 +255,37 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
 
   // Center map from controlled props (parent-driven)
   useEffect(() => {
-    if (mapRef.current && controlledCenter) {
+    if (!mapRef.current || !controlledCenter) return
+    
+    try {
       const map = mapRef.current
+      // Check if map is still valid
+      if (!map || !map._container || !map._container._leaflet_pos) return
+      
       const targetZoom = controlledZoom ?? map.getZoom()
       map.setView([controlledCenter[0], controlledCenter[1]], targetZoom)
+    } catch (error) {
+      console.warn('[MapView] Error setting controlled center:', error)
     }
   }, [controlledCenter, controlledZoom])
 
   // Center map on current location with vertical offset to account for bottom overlay (only when not controlled)
   useEffect(() => {
-    if (currentLocation && mapRef.current && !controlledCenter) {
+    if (!currentLocation || !mapRef.current || controlledCenter) return
+    
+    try {
       const map = mapRef.current
+      // Check if map is still valid
+      if (!map || !map._container || !map._container._leaflet_pos) return
+      
       map.setView([currentLocation.latitude, currentLocation.longitude], 16)
       if (bottomPadding > 0 || topPadding > 0) {
         const netPadding = bottomPadding - topPadding
         const offsetY = Math.round((netPadding / 2) * -1)
         map.panBy([0, offsetY], { animate: false })
       }
+    } catch (error) {
+      console.warn('[MapView] Error centering on location:', error)
     }
   }, [currentLocation, bottomPadding, topPadding, controlledCenter])
 
@@ -383,21 +397,51 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
   useEffect(() => {
     if (!centerOnUserKey) return
     if (currentLocation && mapRef.current) {
-      mapRef.current.setView([currentLocation.latitude, currentLocation.longitude], 16, { animate: true })
-      onViewChange?.({ center: [currentLocation.latitude, currentLocation.longitude], zoom: 16 })
+      try {
+        const map = mapRef.current
+        // Check if map is still valid
+        if (!map || !map._container || !map._container._leaflet_pos) return
+        
+        map.setView([currentLocation.latitude, currentLocation.longitude], 16, { animate: true })
+        onViewChange?.({ center: [currentLocation.latitude, currentLocation.longitude], zoom: 16 })
+      } catch (error) {
+        console.warn('[MapView] Error centering on user:', error)
+      }
     }
-  }, [centerOnUserKey, currentLocation])
+  }, [centerOnUserKey, currentLocation, onViewChange])
 
   // Emit view changes to parent for sync
   useEffect(() => {
     const map = mapRef.current
     if (!map || !onViewChange) return
-    const handler = () => {
-      const c = map.getCenter()
-      onViewChange({ center: [c.lat, c.lng], zoom: map.getZoom() })
+    
+    try {
+      // Check if map is still valid
+      if (!map._container || !map._container._leaflet_pos) return
+      
+      const handler = () => {
+        try {
+          if (!map || !map._container || !map._container._leaflet_pos) return
+          const c = map.getCenter()
+          onViewChange({ center: [c.lat, c.lng], zoom: map.getZoom() })
+        } catch (error) {
+          console.warn('[MapView] Error in moveend handler:', error)
+        }
+      }
+      map.on('moveend', handler)
+      return () => {
+        try {
+          if (map && map.off) {
+            map.off('moveend', handler)
+          }
+        } catch (error) {
+          console.warn('[MapView] Error removing moveend handler:', error)
+        }
+      }
+    } catch (error) {
+      console.warn('[MapView] Error setting up view change handler:', error)
+      return () => {}
     }
-    map.on('moveend', handler)
-    return () => map.off('moveend', handler)
   }, [onViewChange])
 
   return (
@@ -406,10 +450,40 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
         center={currentLocation ? [currentLocation.latitude, currentLocation.longitude] : [10.762622, 106.660172]}
         zoom={16}
         style={{ height: '100%', width: '100%', touchAction: 'pan-x pan-y' }}
-        ref={mapRef}
+        ref={(map) => {
+          if (map) {
+            mapRef.current = map
+            // Ensure map is properly initialized
+            setTimeout(() => {
+              try {
+                if (map && map.invalidateSize) {
+                  map.invalidateSize()
+                }
+              } catch (error) {
+                console.warn('[MapView] Error invalidating size on mount:', error)
+              }
+            }, 100)
+          } else {
+            mapRef.current = null
+          }
+        }}
         attributionControl={false}
         touchZoom={true}
         dragging={true}
+        whenReady={() => {
+          // Map is ready, ensure it's properly initialized
+          if (mapRef.current) {
+            try {
+              setTimeout(() => {
+                if (mapRef.current && mapRef.current.invalidateSize) {
+                  mapRef.current.invalidateSize()
+                }
+              }, 50)
+            } catch (error) {
+              console.warn('[MapView] Error in whenReady:', error)
+            }
+          }
+        }}
       >
         {mapStyle === 'standard' ? (
           <TileLayer

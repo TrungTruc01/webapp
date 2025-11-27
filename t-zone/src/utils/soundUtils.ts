@@ -435,7 +435,7 @@ const getFallbackCongratulation = (activityType: 'workout' | 'running' | 'medita
       '🌟 Tuyệt vời! Năng lượng tích cực tràn đầy!'
     ]
   }
-
+  
   const strict = {
     workout: [
       '🔥 Phiên tập hoàn thành. Đừng xả hơi quá lâu.',

@@ -41,13 +41,48 @@ const typeColors = {
 
 const env = (import.meta as any)?.env ?? {}
 const resolveDefaultApiBase = () => {
-  if (typeof window !== 'undefined' && window.location.hostname === 'localhost') {
-    return 'http://localhost:5175'
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return 'http://localhost:5175'
+    }
+    // On hosting, return empty to force using VITE_API_BASE env var
+    return ''
   }
   return ''
 }
 const API_BASE_URL = env?.VITE_API_BASE || resolveDefaultApiBase()
 const ENABLE_ADMIN_API = String(env?.VITE_ENABLE_ADMIN_API ?? 'false').toLowerCase() === 'true'
+
+// Helper to check if API is available
+const isApiAvailable = async (): Promise<boolean> => {
+  if (!API_BASE_URL || !ENABLE_ADMIN_API) return false
+  try {
+    const { auth } = getFirebase()
+    const token = await auth.currentUser?.getIdToken()
+    // Use existing endpoint to check API availability
+    const response = await fetch(`${API_BASE_URL}/api/admin-dashboard/overview`, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      mode: 'cors',
+      signal: AbortSignal.timeout(3000) // 3 second timeout
+    })
+    // 200, 401 = API is available (401 means auth issue, but API works)
+    // 500, 502, 503, 504 = Server error, API might be down or having issues
+    // Other errors = Network/connection issues
+    if (response.ok || response.status === 401) {
+      return true
+    }
+    if (response.status >= 500) {
+      console.warn(`[Notifications] API returned ${response.status}, server may be having issues`)
+      return false
+    }
+    return false
+  } catch (error) {
+    console.warn('[Notifications] API health check failed:', error)
+    return false
+  }
+}
 const FALLBACK_INAPP_CHUNK_SIZE = 20
 
 const normalizeTargetUsers = (targetUsers?: string[]) =>
@@ -66,15 +101,41 @@ const resolveRecipientUserIds = async (
 
   try {
     const usersSnap = await getDocs(collection(db, 'users'))
+    console.log(`[Notifications] Found ${usersSnap.docs.length} total users in collection`)
     let recipients = usersSnap.docs
       .map((doc) => {
-        const data = doc.data() as { role?: string; uid?: string }
+        const data = doc.data() as { role?: string; uid?: string; email?: string }
         const role = String(data?.role || 'user').toLowerCase()
-        if (role === 'admin') return null
-        const uid = typeof data?.uid === 'string' && data.uid.trim().length > 0 ? data.uid.trim() : doc.id
+        if (role === 'admin') {
+          console.log(`[Notifications] Skipping admin user: docId=${doc.id}, uid=${data?.uid || 'N/A'}, email=${data?.email || 'N/A'}`)
+          return null
+        }
+        
+        // CRITICAL: Always use Firebase Auth UID (data.uid), not document ID
+        // Document ID might be username, but notifications query uses user.uid (Firebase Auth UID)
+        const uid = typeof data?.uid === 'string' && data.uid.trim().length > 0 
+          ? data.uid.trim() 
+          : null // Don't fallback to doc.id - it might be username, not UID
+        
+        if (!uid) {
+          console.warn(`[Notifications] User docId=${doc.id}, email=${data?.email || 'N/A'} has no uid field, skipping`)
+          return null
+        }
+        
         return uid
       })
       .filter((uid): uid is string => !!uid && uid.trim().length > 0)
+
+    console.log(`[Notifications] Filtered to ${recipients.length} non-admin users with valid UID`)
+    if (recipients.length > 0) {
+      console.log(`[Notifications] Sample recipient UIDs:`, recipients.slice(0, 3))
+      console.log(`[Notifications] All recipient UIDs:`, recipients)
+    } else {
+      console.warn(`[Notifications] ⚠️ No recipients found! This might mean:`)
+      console.warn(`[Notifications] 1. No users in collection, or`)
+      console.warn(`[Notifications] 2. All users are admins, or`)
+      console.warn(`[Notifications] 3. Users don't have 'uid' field`)
+    }
 
     if (target === 'active' || target === 'inactive') {
       try {
@@ -87,18 +148,30 @@ const resolveRecipientUserIds = async (
             })
             .filter((uid): uid is string => !!uid && uid.length > 0)
         )
+        console.log(`[Notifications] Found ${onlineSet.size} online users`)
         recipients =
           target === 'active'
             ? recipients.filter((id) => onlineSet.has(id))
             : recipients.filter((id) => !onlineSet.has(id))
+        console.log(`[Notifications] After ${target} filter: ${recipients.length} recipients`)
       } catch (onlineError) {
         console.warn('[Notifications] Unable to load online_users for targeting:', onlineError)
       }
     }
 
+    console.log(`[Notifications] Final recipient count: ${recipients.length}`)
+    if (recipients.length > 0) {
+      console.log(`[Notifications] Recipient UIDs:`, recipients)
+    } else {
+      console.warn(`[Notifications] ⚠️ No recipients found! This might mean:`)
+      console.warn(`  - No users in 'users' collection`)
+      console.warn(`  - All users are admins`)
+      console.warn(`  - Users don't have 'uid' field set`)
+      console.warn(`  - Target filter excluded all users`)
+    }
     return recipients
   } catch (error) {
-    console.warn('[Notifications] Failed to resolve recipients from Firestore:', error)
+    console.error('[Notifications] Error resolving recipient user IDs:', error)
     return []
   }
 }
@@ -119,15 +192,18 @@ const fanoutInAppNotifications = async (
     return
   }
 
+  console.log(`[Notifications] Starting fanout for ${userIds.length} users`)
   const notificationsRef = collection(db, 'notifications')
   const chunks: Promise<unknown>[] = []
+  let successCount = 0
+  let errorCount = 0
 
   for (let i = 0; i < userIds.length; i += FALLBACK_INAPP_CHUNK_SIZE) {
     const slice = userIds.slice(i, i + FALLBACK_INAPP_CHUNK_SIZE)
     chunks.push(
-      Promise.all(
-        slice.map((userId) =>
-          addDoc(notificationsRef, {
+      Promise.allSettled(
+        slice.map((userId) => {
+          const notificationData = {
             userId,
             type: 'system',
             title: payload.title,
@@ -140,14 +216,30 @@ const fanoutInAppNotifications = async (
             link: payload.link || '/',
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
-          })
-        )
-      )
+          }
+          console.log(`[Notifications] Creating notification for userId: ${userId}`, notificationData)
+          return addDoc(notificationsRef, notificationData)
+        })
+      ).then((results) => {
+        results.forEach((result, index) => {
+          if (result.status === 'fulfilled') {
+            successCount++
+            console.log(`[Notifications] ✅ Created notification for user ${slice[index]}, docId: ${result.value.id}`)
+          } else {
+            errorCount++
+            console.error(`[Notifications] ❌ Failed to create notification for user ${slice[index]}:`, result.reason)
+          }
+        })
+      })
     )
   }
 
   await Promise.all(chunks)
-  console.log(`[Notifications] Created ${userIds.length} in-app notification documents`)
+  console.log(`[Notifications] Fanout completed: ${successCount} succeeded, ${errorCount} failed out of ${userIds.length} total`)
+  
+  if (errorCount > 0) {
+    throw new Error(`Failed to create ${errorCount} out of ${userIds.length} notifications`)
+  }
 }
 
 export default function Notifications() {
@@ -377,32 +469,43 @@ export default function Notifications() {
     try {
       let sentViaApi = false
 
+      // Try API first if enabled and available
       if (API_BASE_URL && ENABLE_ADMIN_API) {
         try {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          const res = await fetch(`${API_BASE_URL}/api/admin-dashboard/notifications`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            mode: 'cors',
-            body: JSON.stringify({
-              title: formData.title,
-              message: formData.message,
-              type: formData.type,
-              target: formData.target,
-              link: formData.link,
-              icon: formData.icon
+          const apiAvailable = await isApiAvailable()
+          if (apiAvailable) {
+            const { auth } = getFirebase()
+            const token = await auth.currentUser?.getIdToken()
+            const res = await fetch(`${API_BASE_URL}/api/admin-dashboard/notifications`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              mode: 'cors',
+              body: JSON.stringify({
+                title: formData.title,
+                message: formData.message,
+                type: formData.type,
+                target: formData.target,
+                link: formData.link,
+                icon: formData.icon
+              })
             })
-          })
-          if (res.ok) {
-            sentViaApi = true
+            if (res.ok) {
+              sentViaApi = true
+              console.log('[Notifications] Sent via backend API')
+            } else {
+              console.warn('[Notifications] API returned error:', res.status, res.statusText)
+            }
+          } else {
+            console.info('[Notifications] API not available, using Firestore fallback')
           }
         } catch (apiError) {
-          console.warn('API notification send failed, falling back to Firestore', apiError)
+          console.warn('[Notifications] API notification send failed, falling back to Firestore', apiError)
         }
+      } else {
+        console.info('[Notifications] API disabled or not configured, using Firestore')
       }
 
       if (!sentViaApi) {
@@ -428,18 +531,36 @@ export default function Notifications() {
           updatedAt: serverTimestamp(),
         })
 
+        // Create in-app notifications for users
+        console.log('[Notifications] Starting to create in-app notifications...')
         try {
           const recipients = await resolveRecipientUserIds(formData.target, formData.targetUsers)
-          await fanoutInAppNotifications(recipients, {
-            title: formData.title,
-            message: formData.message,
-            type: formData.type,
-            target: formData.target,
-            icon: formData.icon,
-            link: formData.link,
-          })
+          console.log(`[Notifications] Resolved ${recipients.length} recipient user IDs for target: ${formData.target}`)
+          
+          if (recipients.length === 0) {
+            console.warn('[Notifications] ⚠️ No recipients found! This means users will NOT receive in-app notifications.')
+            console.warn('[Notifications] Check if users collection has non-admin users and if targeting is correct.')
+          } else {
+            console.log(`[Notifications] Creating in-app notifications for ${recipients.length} users...`)
+            try {
+              await fanoutInAppNotifications(recipients, {
+                title: formData.title,
+                message: formData.message,
+                type: formData.type,
+                target: formData.target,
+                icon: formData.icon,
+                link: formData.link,
+              })
+              console.log(`[Notifications] ✅ Successfully created in-app notifications for ${recipients.length} users`)
+            } catch (fanoutError) {
+              console.error('[Notifications] ❌ Error in fanoutInAppNotifications:', fanoutError)
+              throw fanoutError // Re-throw to be caught by outer catch
+            }
+          }
         } catch (inAppError) {
-          console.warn('[Notifications] Failed to create in-app notification feed entries:', inAppError)
+          console.error('[Notifications] ❌ Failed to create in-app notification feed entries:', inAppError)
+          console.error('[Notifications] Stack trace:', inAppError instanceof Error ? inAppError.stack : 'No stack trace')
+          // Don't fail the whole operation, but log the error clearly
         }
 
         // Send push notifications via FCM

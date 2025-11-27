@@ -908,8 +908,28 @@ export function Profile() {
           direction="row" 
           alignItems="center" 
           justifyContent="space-between" 
-          onClick={()=>setPlansOpen(!plansOpen)} 
-          sx={{ cursor: 'pointer', mb: plansOpen ? 2 : 0 }}
+          onClick={(e) => {
+            // Only toggle if clicking on the header area, not on buttons
+            if ((e.target as HTMLElement).closest('button, [role="button"]')) {
+              return;
+            }
+            setPlansOpen(!plansOpen);
+          }}
+          onTouchStart={(e) => {
+            // Only toggle if touching the header area, not on buttons
+            if ((e.target as HTMLElement).closest('button, [role="button"]')) {
+              return;
+            }
+            setPlansOpen(!plansOpen);
+          }}
+          sx={{ 
+            cursor: 'pointer', 
+            mb: plansOpen ? 2 : 0,
+            touchAction: 'manipulation',
+            WebkitTapHighlightColor: 'transparent',
+            userSelect: 'none',
+            position: 'relative'
+          }}
         >
           <Stack direction="row" alignItems="center" spacing={1.5}>
             <Box sx={{
@@ -935,17 +955,35 @@ export function Profile() {
           </Stack>
           <IconButton 
             size="small"
-            onClick={(e) => { e.stopPropagation(); setShowPlanModal(true); setEditingPlan(null); }}
+            onClick={(e) => { 
+              e.stopPropagation();
+              setShowPlanModal(true); 
+              setEditingPlan(null); 
+            }}
+            onTouchStart={(e) => {
+              e.stopPropagation();
+              setShowPlanModal(true);
+              setEditingPlan(null);
+            }}
             sx={{
               bgcolor: 'rgba(59, 130, 246, 0.2)',
               border: '1px solid rgba(59, 130, 246, 0.3)',
+              touchAction: 'manipulation',
+              WebkitTapHighlightColor: 'transparent',
+              userSelect: 'none',
+              zIndex: 10,
+              position: 'relative',
               '&:hover': {
                 bgcolor: 'rgba(59, 130, 246, 0.3)',
                 boxShadow: '0 0 15px rgba(59, 130, 246, 0.5)'
+              },
+              '&:active': {
+                bgcolor: 'rgba(59, 130, 246, 0.4)',
+                transform: 'scale(0.95)'
               }
             }}
           >
-            <AddIcon sx={{ fontSize: 20, color: '#3b82f6' }} />
+            <AddIcon sx={{ fontSize: 20, color: '#3b82f6', pointerEvents: 'none' }} />
           </IconButton>
         </Stack>
         <Collapse in={plansOpen} timeout={200} unmountOnExit>
@@ -982,22 +1020,65 @@ export function Profile() {
                       <Stack direction="row" spacing={0.5}>
                         <IconButton 
                           size="small"
-                          onClick={() => { setEditingPlan(plan); setPlanFormData(plan); setShowPlanModal(true); }}
-                          sx={{ bgcolor: 'rgba(59, 130, 246, 0.2)', '&:hover': { bgcolor: 'rgba(59, 130, 246, 0.3)' } }}
+                          onClick={(e) => { 
+                            e.stopPropagation();
+                            setEditingPlan(plan); 
+                            setPlanFormData(plan); 
+                            setShowPlanModal(true); 
+                          }}
+                          onTouchStart={(e) => {
+                            e.stopPropagation();
+                            setEditingPlan(plan);
+                            setPlanFormData(plan);
+                            setShowPlanModal(true);
+                          }}
+                          sx={{ 
+                            bgcolor: 'rgba(59, 130, 246, 0.2)', 
+                            touchAction: 'manipulation',
+                            WebkitTapHighlightColor: 'transparent',
+                            userSelect: 'none',
+                            zIndex: 10,
+                            position: 'relative',
+                            '&:hover': { bgcolor: 'rgba(59, 130, 246, 0.3)' },
+                            '&:active': {
+                              bgcolor: 'rgba(59, 130, 246, 0.4)',
+                              transform: 'scale(0.95)'
+                            }
+                          }}
                         >
-                          <EditIcon sx={{ fontSize: 16 }} />
+                          <EditIcon sx={{ fontSize: 16, pointerEvents: 'none' }} />
                         </IconButton>
                         <IconButton 
                           size="small"
-                          onClick={async () => {
+                          onClick={async (e) => {
+                            e.stopPropagation();
                             if (confirm('Xóa kế hoạch này?')) {
                               await deleteDoc(doc(db, 'user_plans', plan.id))
                               setPlans(plans.filter(p => p.id !== plan.id))
                             }
                           }}
-                          sx={{ bgcolor: 'rgba(239, 68, 68, 0.2)', '&:hover': { bgcolor: 'rgba(239, 68, 68, 0.3)' } }}
+                          onTouchStart={async (e) => {
+                            e.stopPropagation();
+                            if (confirm('Xóa kế hoạch này?')) {
+                              await deleteDoc(doc(db, 'user_plans', plan.id))
+                              setPlans(plans.filter(p => p.id !== plan.id))
+                            }
+                          }}
+                          sx={{ 
+                            bgcolor: 'rgba(239, 68, 68, 0.2)', 
+                            touchAction: 'manipulation',
+                            WebkitTapHighlightColor: 'transparent',
+                            userSelect: 'none',
+                            zIndex: 10,
+                            position: 'relative',
+                            '&:hover': { bgcolor: 'rgba(239, 68, 68, 0.3)' },
+                            '&:active': {
+                              bgcolor: 'rgba(239, 68, 68, 0.4)',
+                              transform: 'scale(0.95)'
+                            }
+                          }}
                         >
-                          <DeleteIcon sx={{ fontSize: 16 }} />
+                          <DeleteIcon sx={{ fontSize: 16, pointerEvents: 'none' }} />
                         </IconButton>
                       </Stack>
                     </Stack>
@@ -1331,8 +1412,8 @@ export function Profile() {
                     direction="row" 
                     spacing={1.5} 
                     alignItems="center"
-                    sx={{ cursor: 'pointer' }}
-                    onClick={() => {
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setEditingGoal(goal)
                       setGoalFormData({
                         type: goal.type,
@@ -1344,6 +1425,32 @@ export function Profile() {
                         endDate: goal.endDate ? (typeof goal.endDate === 'string' ? goal.endDate : goal.endDate.toISOString().split('T')[0]) : ''
                       })
                       setShowGoalModal(true)
+                    }}
+                    onTouchStart={(e) => {
+                      e.stopPropagation();
+                      setEditingGoal(goal)
+                      setGoalFormData({
+                        type: goal.type,
+                        title: goal.title,
+                        targetValue: goal.targetValue,
+                        targetUnit: goal.targetUnit,
+                        period: goal.period,
+                        startDate: typeof goal.startDate === 'string' ? goal.startDate : goal.startDate.toISOString().split('T')[0],
+                        endDate: goal.endDate ? (typeof goal.endDate === 'string' ? goal.endDate : goal.endDate.toISOString().split('T')[0]) : ''
+                      })
+                      setShowGoalModal(true)
+                    }}
+                    sx={{ 
+                      cursor: 'pointer',
+                      touchAction: 'manipulation',
+                      WebkitTapHighlightColor: 'transparent',
+                      userSelect: 'none',
+                      position: 'relative',
+                      zIndex: 1,
+                      '&:active': {
+                        opacity: 0.8,
+                        transform: 'scale(0.98)'
+                      }
                     }}
                   >
                     <Box sx={{
@@ -1396,7 +1503,22 @@ export function Profile() {
         <Button
           fullWidth
           variant="outlined"
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditingGoal(null)
+            setGoalFormData({
+              type: 'weight_loss',
+              title: '',
+              targetValue: 0,
+              targetUnit: 'kg',
+              period: 'week',
+              startDate: new Date().toISOString().split('T')[0],
+              endDate: ''
+            })
+            setShowGoalModal(true)
+          }}
+          onTouchStart={(e) => {
+            e.stopPropagation();
             setEditingGoal(null)
             setGoalFormData({
               type: 'weight_loss',
@@ -1420,12 +1542,20 @@ export function Profile() {
             fontFamily: 'Poppins, Inter, sans-serif',
             backdropFilter: 'blur(10px)',
             position: 'relative',
+            zIndex: 10,
+            touchAction: 'manipulation',
+            WebkitTapHighlightColor: 'transparent',
+            userSelect: 'none',
             transition: 'all 0.3s ease',
             '&:hover': {
               border: '1px solid rgba(0, 255, 198, 0.5)',
               bgcolor: 'rgba(0, 255, 198, 0.08)',
               boxShadow: '0 0 20px rgba(0, 255, 198, 0.3)',
               transform: 'translateY(-2px)'
+            },
+            '&:active': {
+              transform: 'scale(0.98)',
+              bgcolor: 'rgba(0, 255, 198, 0.12)'
             }
           }}
         >

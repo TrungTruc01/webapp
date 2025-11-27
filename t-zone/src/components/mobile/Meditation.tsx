@@ -71,7 +71,7 @@ export function Meditation() {
   const [favorites, setFavorites] = useState<string[]>([])
   const [showAIChat, setShowAIChat] = useState(true)
   const [aiMessage, setAiMessage] = useState<string>('')
-
+  
   const getAIModePreference = (): 'friendly' | 'strict' | 'cold' => {
     try {
       const prefs = localStorage.getItem('tz-preferences')

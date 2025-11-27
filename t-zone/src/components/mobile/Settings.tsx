@@ -1,4 +1,4 @@
-import { Box, Button, Container, IconButton, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Divider, FormControlLabel, Switch, TextField, List, ListItem, ListItemText, FormControl, InputLabel, Select, MenuItem, RadioGroup, Radio, FormLabel, Accordion, AccordionSummary, AccordionDetails, FormGroup, Checkbox, Snackbar, Alert, InputAdornment, Tooltip } from '@mui/material'
+import { Box, Button, Container, IconButton, Paper, Stack, Typography, Dialog, DialogTitle, DialogContent, DialogContentText, DialogActions, Divider, FormControlLabel, Switch, TextField, List, ListItem, ListItemText, FormControl, InputLabel, Select, MenuItem, RadioGroup, Radio, FormLabel, Accordion, AccordionSummary, AccordionDetails, Snackbar, Alert, InputAdornment, Tooltip } from '@mui/material'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import SecurityIcon from '@mui/icons-material/Security'
@@ -16,7 +16,6 @@ import OpacityIcon from '@mui/icons-material/Opacity'
 import SelfImprovementIcon from '@mui/icons-material/SelfImprovement'
 import LanguageIcon from '@mui/icons-material/Language'
 import LockIcon from '@mui/icons-material/Lock'
-import VpnKeyIcon from '@mui/icons-material/VpnKey'
 import Visibility from '@mui/icons-material/Visibility'
 import VisibilityOff from '@mui/icons-material/VisibilityOff'
 import SmartToyIcon from '@mui/icons-material/SmartToy'
@@ -26,7 +25,6 @@ import { useUserData } from '../../services/userData.tsx'
 import { signOut, signInWithEmailAndPassword } from 'firebase/auth'
 import { getFirebase } from '../../lib/firebase'
 import { useState, useEffect, useRef } from 'react'
-import { useTwoFactor } from '../../hooks/useTwoFactor'
 import { useDevices } from '../../hooks/useDevices'
 import { useReminders } from '../../hooks/useReminders'
 import { formatLastActive } from '../../services/deviceService'
@@ -42,7 +40,6 @@ export function Settings() {
   const { data, save, uid, username } = useUserData()
 
   // Hooks cho xác thực
-  const twoFactor = useTwoFactor(uid ?? null, username ?? null)
   const devices = useDevices(uid)
   const reminders = useReminders(uid)
 
@@ -64,6 +61,7 @@ export function Settings() {
       distanceUnit?: string
       energyUnit?: string
       aiMode?: 'friendly' | 'strict' | 'cold'
+      aiVoiceEnabled?: boolean
       notifications?: {
         all?: boolean
         challenge?: boolean
@@ -81,6 +79,17 @@ export function Settings() {
         const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
         localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiMode: prefs.aiMode }))
       } catch {}
+    }
+    if (prefs.aiVoiceEnabled !== undefined) {
+      setAiVoiceEnabled(!!prefs.aiVoiceEnabled)
+      // Sync aiVoiceEnabled to localStorage for immediate use
+      try {
+        const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+        localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiVoiceEnabled: !!prefs.aiVoiceEnabled }))
+      } catch {}
+    } else {
+      // Default to false if not set
+      setAiVoiceEnabled(false)
     }
     applyUserPreferences(prefs)
     if (prefs.distanceUnit) setDistanceUnit(prefs.distanceUnit)
@@ -112,8 +121,6 @@ export function Settings() {
   
 
   // Local demo states for subpages
-  const [twoFA_SMS, setTwoFA_SMS] = useState<boolean>(false)
-  const [twoFA_Email, setTwoFA_Email] = useState<boolean>(false)
   const [changePwdOpen, setChangePwdOpen] = useState(false)
   const [alertMessage, setAlertMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
   const [faceIdEnabled, setFaceIdEnabled] = useState(localStorage.getItem('tz_biometric_enabled') === 'true')
@@ -275,30 +282,8 @@ export function Settings() {
   }
 
   // Đồng bộ state từ hook khi settings được load từ server
-  const prevSettingsRef = useRef<string>('')
-  useEffect(() => {
-    // Chỉ sync khi không đang loading
-    if (!twoFactor.loading) {
-      // Tạo key để so sánh xem settings có thay đổi không
-      const settingsKey = `${twoFactor.isEnabled}-${twoFactor.methods?.sms || false}-${twoFactor.methods?.email || false}`
-      
-      // Chỉ sync nếu settings thay đổi
-      if (settingsKey !== prevSettingsRef.current) {
-        if (twoFactor.isEnabled && twoFactor.methods) {
-          // Khi 2FA đã bật, sync từ server
-          setTwoFA_SMS(twoFactor.methods.sms)
-          setTwoFA_Email(twoFactor.methods.email)
-        } else {
-          // Khi 2FA chưa bật hoặc không có settings, reset về false
-          setTwoFA_SMS(false)
-          setTwoFA_Email(false)
-        }
-        prevSettingsRef.current = settingsKey
-      }
-    }
-  }, [twoFactor.loading, twoFactor.isEnabled, twoFactor.methods?.sms, twoFactor.methods?.email])
-  
   // Reset ref khi userId thay đổi (user khác đăng nhập)
+  const prevSettingsRef = useRef<string>('')
   useEffect(() => {
     prevSettingsRef.current = ''
   }, [uid])
@@ -329,6 +314,7 @@ export function Settings() {
   const [notifGoals, setNotifGoals] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
   const [aiMode, setAiMode] = useState<'friendly' | 'strict' | 'cold'>('friendly')
+  const [aiVoiceEnabled, setAiVoiceEnabled] = useState<boolean>(false)
 
   const persistNotificationSettings = async (next: { all: boolean; challenge: boolean; weekly: boolean; goals: boolean }, showSuccess = false) => {
     const prefs = {
@@ -1109,215 +1095,6 @@ export function Settings() {
                 )}
         </Paper>
 
-              {/* Xác thực 2 bước */}
-              <Paper 
-                elevation={0}
-                sx={{ 
-                  p: 3, 
-                  background: 'rgba(43, 43, 43, 0.4)', 
-                  backdropFilter: 'blur(25px)',
-                  border: '1px solid rgba(255,255,255,0.1)', 
-                  borderRadius: '20px',
-                  transition: 'all 0.3s ease',
-                  '&:hover': {
-                    border: '1px solid rgba(0, 255, 198, 0.3)',
-                    boxShadow: '0 4px 20px rgba(0, 255, 198, 0.1)'
-                  }
-                }}
-              >
-                  <Stack spacing={2}>
-                  <Stack direction="row" alignItems="center" justifyContent="space-between">
-                    <Stack direction="row" spacing={2} alignItems="center">
-                      <Box sx={{
-                        width: 40,
-                        height: 40,
-                        borderRadius: '12px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        background: 'rgba(255,255,255,0.08)',
-                        border: '1px solid rgba(255,255,255,0.12)',
-                      }}>
-                        <VpnKeyIcon sx={{ fontSize: 20, color: '#EAEAEA' }} />
-                      </Box>
-                      <Typography 
-                        variant="subtitle2"
-                        fontWeight={600}
-                        fontSize="15px"
-                        fontFamily="Poppins, Inter, sans-serif"
-                        color="#EAEAEA"
-                      >
-                        Xác thực 2 bước
-                      </Typography>
-                    </Stack>
-                    <Switch 
-                      checked={twoFactor.isEnabled} 
-                      onChange={async (_, v) => {
-                        if (v) {
-                          // Khi bật: Kiểm tra xem đã chọn phương thức chưa
-                          if (!twoFA_SMS && !twoFA_Email) {
-                            setAlertMessage({ type: 'error', text: 'Vui lòng chọn ít nhất một phương thức xác thực' })
-                            return
-                          }
-                          
-                          // Bật 2FA với phương thức đã chọn
-                          if (!uid || !data) {
-                            setAlertMessage({ type: 'error', text: 'Vui lòng đăng nhập' })
-                            return
-                          }
-                          
-                          const phoneNumber = data.phone || ''
-                          const email = data.email || ''
-                          
-                          const result = await twoFactor.enable(
-                            { sms: twoFA_SMS, email: twoFA_Email },
-                            twoFA_SMS ? phoneNumber : undefined,
-                            twoFA_Email ? email : undefined
-                          )
-                          
-                          if (result.success) {
-                            setAlertMessage({ type: 'success', text: 'Đã bật xác thực 2 bước!' })
-                          } else {
-                            setAlertMessage({ type: 'error', text: result.error || 'Không thể bật' })
-                          }
-                        } else {
-                          // Khi tắt
-                          const result = await twoFactor.disable()
-                          if (result.success) {
-                            setAlertMessage({ type: 'success', text: 'Đã tắt xác thực 2 bước' })
-                          } else {
-                            setAlertMessage({ type: 'error', text: result.error || 'Không thể tắt' })
-                          }
-                        }
-                      }}
-                      disabled={twoFactor.loading}
-                      sx={{
-                        '& .MuiSwitch-switchBase.Mui-checked': {
-                          color: '#00FFC6',
-                          '& + .MuiSwitch-track': {
-                            backgroundColor: '#00FFC6',
-                            opacity: 0.5
-                          }
-                        },
-                        '& .MuiSwitch-track': {
-                          backgroundColor: 'rgba(255,255,255,0.2)'
-                        }
-                      }}
-                    />
-                  </Stack>
-                  {(
-                    <>
-                      <FormLabel sx={{ mt: 1, color: 'rgba(255,255,255,0.7)', fontSize: '13px' }}>
-                        Chọn phương thức
-                      </FormLabel>
-                      <FormGroup>
-                        <FormControlLabel 
-                          control={
-                            <Checkbox 
-                              checked={twoFA_SMS} 
-                              onChange={(_, v)=>setTwoFA_SMS(v)}
-                              disabled={twoFactor.loading}
-                              sx={{
-                                color: 'rgba(255,255,255,0.3)',
-                                '&.Mui-checked': { color: '#00FFC6' }
-                              }}
-                            />
-                          } 
-                          label={<Typography sx={{ color: '#EAEAEA', fontSize: '14px' }}>SMS</Typography>}
-                        />
-                        <FormControlLabel 
-                          control={
-                            <Checkbox 
-                              checked={twoFA_Email} 
-                              onChange={(_, v)=>setTwoFA_Email(v)}
-                              disabled={twoFactor.loading}
-                              sx={{
-                                color: 'rgba(255,255,255,0.3)',
-                                '&.Mui-checked': { color: '#00FFC6' }
-                              }}
-                            />
-                          } 
-                          label={<Typography sx={{ color: '#EAEAEA', fontSize: '14px' }}>Email</Typography>}
-                        />
-                      </FormGroup>
-                      {!twoFactor.isEnabled && (
-                        <Typography 
-                          variant="caption" 
-                          sx={{ color: 'rgba(255,255,255,0.5)', fontSize: '12px', fontStyle: 'italic' }}
-                        >
-                          💡 Chọn phương thức và bật công tắc ở trên để kích hoạt xác thực 2 bước
-                        </Typography>
-                      )}
-                      {twoFactor.isEnabled && (
-                        <Stack spacing={1.5}>
-                          <Paper
-                            elevation={0}
-                            sx={{
-                              p: 1.5,
-                              background: 'rgba(0, 255, 198, 0.1)',
-                              borderRadius: '10px',
-                              border: '1px solid rgba(0, 255, 198, 0.3)',
-                            }}
-                          >
-                            <Typography sx={{ color: '#00FFC6', fontSize: '12px', fontWeight: 600 }}>
-                              ✅ Xác thực 2 bước đã được bật
-                            </Typography>
-                            <Typography sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '11px', mt: 0.5 }}>
-                              Phương thức: {twoFA_SMS && 'SMS'} {twoFA_SMS && twoFA_Email && 'và'} {twoFA_Email && 'Email'}
-                            </Typography>
-                          </Paper>
-                          <Button 
-                            variant="outlined" 
-                            size="small"
-                            onClick={async () => {
-                              if (!uid || !data) return
-                              
-                              const phoneNumber = data.phone || ''
-                              const email = data.email || ''
-                              
-                              if (!twoFA_SMS && !twoFA_Email) {
-                                setAlertMessage({ type: 'error', text: 'Vui lòng chọn ít nhất một phương thức' })
-                                return
-                              }
-                              
-                              const result = await twoFactor.enable(
-                                { sms: twoFA_SMS, email: twoFA_Email },
-                                twoFA_SMS ? phoneNumber : undefined,
-                                twoFA_Email ? email : undefined
-                              )
-                              
-                              if (result.success) {
-                                setAlertMessage({ type: 'success', text: 'Đã cập nhật phương thức xác thực 2 bước!' })
-                              } else {
-                                setAlertMessage({ type: 'error', text: result.error || 'Không thể cập nhật' })
-                              }
-                            }}
-                            disabled={twoFactor.loading}
-                            sx={{ 
-                              alignSelf: 'flex-start',
-                              py: 0.8,
-                              px: 2,
-                              borderRadius: '10px',
-                              border: '1px solid rgba(0, 255, 198, 0.4)',
-                              color: '#00FFC6',
-                              fontWeight: 600,
-                              fontSize: '12px',
-                              textTransform: 'none',
-                              fontFamily: 'Poppins, Inter, sans-serif',
-                              '&:hover': {
-                                border: '1px solid rgba(0, 255, 198, 0.6)',
-                                background: 'rgba(0, 255, 198, 0.1)',
-                              }
-                            }}
-                          >
-                            {twoFactor.loading ? 'Đang cập nhật...' : 'Cập nhật phương thức'}
-                          </Button>
-                        </Stack>
-                      )}
-                    </>
-                  )}
-                </Stack>
-              </Paper>
             </Stack>
           ) : sub === 'reminders' ? (
             <Stack spacing={3} sx={{ px: 2 }}>
@@ -2432,6 +2209,45 @@ export function Settings() {
                       </Stack>
                     </RadioGroup>
                   </FormControl>
+
+                  <Divider sx={{ opacity: 0.15, bgcolor: 'rgba(255,255,255,0.1)', my: 2 }} />
+
+                  <Stack direction="row" alignItems="center" justifyContent="space-between">
+                    <Stack spacing={0.5}>
+                      <Typography sx={{ color: '#EAEAEA', fontSize: '15px', fontWeight: 600 }}>
+                        🔊 Phát âm thoại
+                      </Typography>
+                      <Typography sx={{ color: 'rgba(255,255,255,0.6)', fontSize: '12px' }}>
+                        Bật/tắt tính năng đọc phản hồi của AI bằng giọng nói
+                      </Typography>
+                    </Stack>
+                    <Switch 
+                      checked={aiVoiceEnabled} 
+                      onChange={async (_, v) => {
+                        setAiVoiceEnabled(v)
+                        const prefs = { ...(data?.preferences || {}), aiVoiceEnabled: v }
+                        await save({ preferences: prefs })
+                        // Sync to localStorage for immediate use
+                        try {
+                          const currentPrefs = JSON.parse(localStorage.getItem('tz-preferences') || '{}')
+                          localStorage.setItem('tz-preferences', JSON.stringify({ ...currentPrefs, aiVoiceEnabled: v }))
+                        } catch {}
+                        setAlertMessage({ type: 'success', text: v ? 'Đã bật phát âm thoại!' : 'Đã tắt phát âm thoại!' })
+                      }}
+                      sx={{
+                        '& .MuiSwitch-switchBase.Mui-checked': {
+                          color: '#00FFC6',
+                          '& + .MuiSwitch-track': {
+                            backgroundColor: '#00FFC6',
+                            opacity: 0.5
+                          }
+                        },
+                        '& .MuiSwitch-track': {
+                          backgroundColor: 'rgba(255,255,255,0.2)'
+                        }
+                      }}
+                    />
+                  </Stack>
 
                   <Box
                     sx={{

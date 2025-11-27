@@ -40,6 +40,18 @@ export interface AppNotification {
 /**
  * Lấy FCM token cho device hiện tại
  */
+// Validate VAPID key format
+function isValidVAPIDKey(key: string): boolean {
+  if (!key || key.length < 80) return false
+  // VAPID keys are base64 URL-safe strings, typically start with B or A
+  try {
+    // Basic validation: should be base64 URL-safe
+    return /^[A-Za-z0-9_-]+$/.test(key) && key.length >= 80
+  } catch {
+    return false
+  }
+}
+
 export async function getFCMToken(): Promise<string | null> {
   try {
     const messaging = getMessaging()
@@ -51,14 +63,50 @@ export async function getFCMToken(): Promise<string | null> {
       return null
     }
 
-    // Get token
+    // Get token with VAPID key validation
+    const vapidKey = (import.meta.env?.VITE_FIREBASE_VAPID_KEY as string) || 
+                     (import.meta.env?.VITE_FCM_VAPID_KEY as string) ||
+                     'BJt3FFrnNFqzXM6DEdUepu_qE541Q6RQ6dKN_mlytAim2LI_GuqW5twun0shcI-OCDqJp1yLgdw8iBCDhfoXL0s'
+    
+    if (!isValidVAPIDKey(vapidKey)) {
+      console.error('[FCM] Invalid VAPID key format. Please check your VAPID key in Firebase Console.')
+      console.error('[FCM] VAPID key should be a base64 URL-safe string, typically 87 characters long')
+      return null
+    }
+    
+    console.log('[FCM] Requesting FCM token with VAPID key (length:', vapidKey.length, ')')
+    
     const token = await getToken(messaging, {
-      vapidKey: import.meta.env.VITE_FIREBASE_VAPID_KEY
+      vapidKey
     })
 
+    if (token) {
+      console.log('[FCM] ✅ FCM token obtained successfully')
+    } else {
+      console.warn('[FCM] No FCM token available')
+    }
+
     return token
-  } catch (error) {
-    console.error('[FCM] Error getting token:', error)
+  } catch (error: any) {
+    const errorMessage = error?.message || String(error)
+    console.error('[FCM] ❌ Error getting token:', error)
+    
+    // Provide helpful error messages
+    if (errorMessage.includes('401') || errorMessage.includes('Unauthorized') || errorMessage.includes('authentication credential')) {
+      console.error('[FCM] ❌ VAPID key authentication failed. This usually means:')
+      console.error('  1. VAPID key is incorrect or invalid')
+      console.error('  2. VAPID key was not generated from Firebase Console')
+      console.error('  3. VAPID key does not match the Firebase project')
+      console.error('')
+      console.error('💡 To fix:')
+      console.error('  1. Go to Firebase Console > Project Settings > Cloud Messaging')
+      console.error('  2. Scroll to "Web Push certificates"')
+      console.error('  3. Generate a new key pair if needed')
+      console.error('  4. Copy the key and set it as VITE_FCM_VAPID_KEY or VITE_FIREBASE_VAPID_KEY in .env file')
+    } else if (errorMessage.includes('messaging/token-subscribe-failed')) {
+      console.error('[FCM] ❌ Token subscription failed. Check VAPID key configuration.')
+    }
+    
     return null
   }
 }

@@ -56,8 +56,48 @@ const priorityColors = {
 }
 
 const env = (import.meta as any)?.env ?? {}
-const API_BASE = env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
+const resolveDefaultApiBase = () => {
+  if (typeof window !== 'undefined') {
+    const hostname = window.location.hostname
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return 'http://localhost:5175'
+    }
+    return ''
+  }
+  return ''
+}
+const API_BASE = env?.VITE_API_BASE || resolveDefaultApiBase()
 const ENABLE_ADMIN_API = String(env?.VITE_ENABLE_ADMIN_API ?? 'false').toLowerCase() === 'true'
+
+// Helper to check if API is available
+const isApiAvailable = async (): Promise<boolean> => {
+  if (!API_BASE || !ENABLE_ADMIN_API) return false
+  try {
+    const { auth } = getFirebase()
+    const token = await auth.currentUser?.getIdToken()
+    // Use existing endpoint to check API availability
+    const response = await fetch(`${API_BASE}/api/admin-dashboard/overview`, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      mode: 'cors',
+      signal: AbortSignal.timeout(3000) // 3 second timeout
+    })
+    // 200, 401 = API is available (401 means auth issue, but API works)
+    // 500, 502, 503, 504 = Server error, API might be down or having issues
+    // Other errors = Network/connection issues
+    if (response.ok || response.status === 401) {
+      return true
+    }
+    if (response.status >= 500) {
+      console.warn(`[Support] API returned ${response.status}, server may be having issues`)
+      return false
+    }
+    return false
+  } catch (error) {
+    console.warn('[Support] API health check failed:', error)
+    return false
+  }
+}
 
 export default function Support() {
   const { uid, loading: authLoading } = useUserData()
@@ -79,14 +119,23 @@ export default function Support() {
       try {
         let response: Response | undefined
         if (API_BASE && ENABLE_ADMIN_API) {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets`, {
-            mode: 'cors',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
+          const apiAvailable = await isApiAvailable()
+          if (apiAvailable) {
+            const { auth } = getFirebase()
+            const token = await auth.currentUser?.getIdToken()
+            response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets`, {
+              mode: 'cors',
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            })
+            if (!response.ok) {
+              console.warn('[Support] API returned error:', response.status, response.statusText)
+              response = undefined // Fall through to Firestore
+            }
+          } else {
+            console.info('[Support] API not available, using Firestore fallback')
+          }
         } else if (!ENABLE_ADMIN_API) {
-          console.info('[Support] Admin API disabled; skipping remote fetch')
+          console.info('[Support] Admin API disabled; using Firestore')
         }
         if (response && response.ok) {
           const data = await response.json()
@@ -294,31 +343,38 @@ export default function Support() {
     if (!selectedTicket) return
 
     try {
-      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
       let respondedViaApi = false
 
-      if (API_BASE && selectedTicket.source === 'api') {
-        try {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${selectedTicket.docId || selectedTicket.id}/respond`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            mode: 'cors',
-            body: JSON.stringify({
-              response: responseText,
-              respondedBy: 'admin',
-              status: 'resolved'
+      if (API_BASE && ENABLE_ADMIN_API && selectedTicket.source === 'api') {
+        const apiAvailable = await isApiAvailable()
+        if (apiAvailable) {
+          try {
+            const { auth } = getFirebase()
+            const token = await auth.currentUser?.getIdToken()
+            const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${selectedTicket.docId || selectedTicket.id}/respond`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              mode: 'cors',
+              body: JSON.stringify({
+                response: responseText,
+                respondedBy: 'admin',
+                status: 'resolved'
+              })
             })
-          })
-          if (response.ok) {
-            respondedViaApi = true
+            if (response.ok) {
+              respondedViaApi = true
+              console.log('[Support] Response sent via backend API')
+            } else {
+              console.warn('[Support] API returned error:', response.status, response.statusText)
+            }
+          } catch (apiError) {
+            console.warn('[Support] API respond failed, falling back to Firestore', apiError)
           }
-        } catch (apiError) {
-          console.warn('API respond ticket failed, falling back to Firestore', apiError)
+        } else {
+          console.info('[Support] API not available, using Firestore fallback')
         }
       }
 
@@ -354,27 +410,34 @@ export default function Support() {
 
   const handleUpdateStatus = async (ticket: SupportTicket, newStatus: SupportTicket['status']) => {
     try {
-      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
       let updatedViaApi = false
 
-      if (API_BASE && ticket.source === 'api') {
-        try {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${ticket.docId || ticket.id}/status`, {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            mode: 'cors',
-            body: JSON.stringify({ status: newStatus })
-          })
-          if (response.ok) {
-            updatedViaApi = true
+      if (API_BASE && ENABLE_ADMIN_API && ticket.source === 'api') {
+        const apiAvailable = await isApiAvailable()
+        if (apiAvailable) {
+          try {
+            const { auth } = getFirebase()
+            const token = await auth.currentUser?.getIdToken()
+            const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${ticket.docId || ticket.id}/status`, {
+              method: 'PUT',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+              },
+              mode: 'cors',
+              body: JSON.stringify({ status: newStatus })
+            })
+            if (response.ok) {
+              updatedViaApi = true
+              console.log('[Support] Status updated via backend API')
+            } else {
+              console.warn('[Support] API returned error:', response.status, response.statusText)
+            }
+          } catch (apiError) {
+            console.warn('[Support] API update ticket status failed, falling back to Firestore', apiError)
           }
-        } catch (apiError) {
-          console.warn('API update ticket status failed, falling back to Firestore', apiError)
+        } else {
+          console.info('[Support] API not available, using Firestore fallback')
         }
       }
 
@@ -400,23 +463,30 @@ export default function Support() {
     if (!confirm('Bạn có chắc muốn xóa yêu cầu này?')) return
     
     try {
-      const API_BASE = (import.meta as any)?.env?.VITE_API_BASE || (window.location.hostname === 'localhost' ? 'http://localhost:5175' : '')
       let deletedViaApi = false
 
-      if (API_BASE && ticket.source === 'api') {
-        try {
-          const { auth } = getFirebase()
-          const token = await auth.currentUser?.getIdToken()
-          const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${ticket.docId || ticket.id}`, {
-            method: 'DELETE',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-            mode: 'cors'
-          })
-          if (response.ok) {
-            deletedViaApi = true
+      if (API_BASE && ENABLE_ADMIN_API && ticket.source === 'api') {
+        const apiAvailable = await isApiAvailable()
+        if (apiAvailable) {
+          try {
+            const { auth } = getFirebase()
+            const token = await auth.currentUser?.getIdToken()
+            const response = await fetch(`${API_BASE}/api/admin-dashboard/support-tickets/${ticket.docId || ticket.id}`, {
+              method: 'DELETE',
+              headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+              mode: 'cors'
+            })
+            if (response.ok) {
+              deletedViaApi = true
+              console.log('[Support] Ticket deleted via backend API')
+            } else {
+              console.warn('[Support] API returned error:', response.status, response.statusText)
+            }
+          } catch (apiError) {
+            console.warn('[Support] API delete ticket failed, falling back to Firestore', apiError)
           }
-        } catch (apiError) {
-          console.warn('API delete ticket failed, falling back to Firestore', apiError)
+        } else {
+          console.info('[Support] API not available, using Firestore fallback')
         }
       }
 

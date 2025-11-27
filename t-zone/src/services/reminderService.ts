@@ -475,24 +475,41 @@ async function scheduleMeditationReminder(userId: string, meditation: Meditation
  */
 function showNotification(title: string, body: string): void {
   if (typeof window === 'undefined' || !('Notification' in window)) {
+    console.warn('[Reminder] Notifications not supported in this environment')
     return
   }
 
-  if (Notification.permission === 'granted') {
-    new Notification(title, {
+  if (Notification.permission !== 'granted') {
+    console.warn('[Reminder] Cannot show notification: Permission not granted')
+    return
+  }
+
+  try {
+    const notification = new Notification(title, {
       body,
-      icon: '/favicon.ico', // Có thể thay bằng icon của app
-      badge: '/favicon.ico',
+      icon: '/logo192.png', // Use app logo
+      badge: '/logo192.png',
       tag: 'reminder',
       requireInteraction: false,
     })
+    
+    console.log('[Reminder] ✅ Notification shown:', { title, body })
+    
+    // Auto close after 5 seconds
+    setTimeout(() => {
+      notification.close()
+    }, 5000)
+  } catch (error) {
+    console.error('[Reminder] ❌ Error showing notification:', error)
   }
 }
 
 /**
  * Xóa tất cả reminders đã lên lịch
+ * CHỈ xóa reminder notifications (workout, water, meditation), KHÔNG xóa admin notifications
  */
 export async function clearAllReminders(userId: string): Promise<void> {
+  // Xóa localStorage
   const keysToRemove: string[] = []
   const prefix = `reminder_${userId}_`
 
@@ -513,6 +530,45 @@ export async function clearAllReminders(userId: string): Promise<void> {
   }
 
   keysToRemove.forEach(key => localStorage.removeItem(key))
+
+  // Xóa reminder notifications trong Firestore (CHỈ xóa reminder types, KHÔNG xóa admin notifications)
+  try {
+    const { db } = getFirebase()
+    const { collection, query, where, getDocs, deleteDoc } = await import('firebase/firestore')
+    
+    const notificationsRef = collection(db, 'notifications')
+    
+    // CHỈ query notifications có type là reminder (workout, water, meditation) và có scheduledFor
+    // KHÔNG xóa admin notifications (type: 'system', không có scheduledFor)
+    const reminderTypes = ['workout', 'water', 'meditation']
+    const deletePromises: Promise<void>[] = []
+    
+    for (const reminderType of reminderTypes) {
+      const q = query(
+        notificationsRef,
+        where('userId', '==', userId),
+        where('type', '==', reminderType)
+      )
+      
+      const snapshot = await getDocs(q)
+      snapshot.docs.forEach((doc) => {
+        const data = doc.data()
+        // CHỈ xóa nếu có scheduledFor (reminder notifications)
+        // KHÔNG xóa nếu không có scheduledFor (có thể là admin notifications)
+        if (data.scheduledFor) {
+          deletePromises.push(deleteDoc(doc.ref))
+        }
+      })
+    }
+    
+    if (deletePromises.length > 0) {
+      await Promise.all(deletePromises)
+      console.log(`[Reminder] Deleted ${deletePromises.length} old reminder notifications from Firestore`)
+    }
+  } catch (error) {
+    console.error('[Reminder] Error clearing reminder notifications from Firestore:', error)
+    // Không throw error, chỉ log để không ảnh hưởng đến việc lưu settings
+  }
 }
 
 /**
@@ -530,10 +586,24 @@ let reminderCheckInterval: number | null = null
  * Dùng cho frontend-only notifications (không cần Cloud Functions)
  */
 export function startReminderChecker(userId: string): void {
+  if (!userId) {
+    console.warn('[Reminder] Cannot start reminder checker: userId is empty')
+    return
+  }
+
+  // Kiểm tra quyền notification
+  if (Notification.permission !== 'granted') {
+    console.warn('[Reminder] Cannot start reminder checker: Notification permission not granted')
+    return
+  }
+
   // Clear existing interval
   if (reminderCheckInterval !== null) {
     window.clearInterval(reminderCheckInterval)
+    console.log('[Reminder] Cleared existing reminder checker')
   }
+
+  console.log(`[Reminder] 🚀 Starting reminder checker for userId: ${userId}`)
 
   // Check immediately
   checkAndTriggerReminders(userId)
@@ -543,7 +613,7 @@ export function startReminderChecker(userId: string): void {
     checkAndTriggerReminders(userId)
   }, 60 * 1000) // 60 seconds
 
-  console.log('[Reminder] Started reminder checker')
+  console.log('[Reminder] ✅ Reminder checker started (checking every 60 seconds)')
 }
 
 /**
@@ -562,6 +632,12 @@ export function stopReminderChecker(): void {
  */
 async function checkAndTriggerReminders(userId: string): Promise<void> {
   try {
+    // Kiểm tra quyền notification trước
+    if (Notification.permission !== 'granted') {
+      console.warn('[Reminder] Notification permission not granted, skipping check')
+      return
+    }
+
     const currentTime = new Date()
     const currentHour = currentTime.getHours()
     const currentMinute = currentTime.getMinutes()
@@ -569,6 +645,11 @@ async function checkAndTriggerReminders(userId: string): Promise<void> {
 
     // Load reminder settings
     const settings = await getReminderSettings(userId)
+    console.log(`[Reminder] Checking reminders at ${currentTimeStr}`, {
+      workout: { enabled: settings.workout.enabled, time: settings.workout.time },
+      meditation: { enabled: settings.meditation.enabled, time: settings.meditation.time },
+      water: { enabled: settings.water.enabled, interval: settings.water.interval }
+    })
 
     // Check workout reminder
     if (settings.workout.enabled && settings.workout.time === currentTimeStr) {
@@ -580,9 +661,37 @@ async function checkAndTriggerReminders(userId: string): Promise<void> {
       if (lastTriggered !== today) {
         const aiMode = getAIMode()
         const message = getReminderMessage('workout', aiMode)
+        console.log('[Reminder] ✅ Triggering workout reminder:', message)
         showNotification('⏰ Nhắc nhở tập luyện', message)
+        
+        // Tạo notification trong Firestore để hiển thị trong notifications panel
+        try {
+          const { db } = getFirebase()
+          const { collection, addDoc, serverTimestamp } = await import('firebase/firestore')
+          const notificationsRef = collection(db, 'notifications')
+          
+          await addDoc(notificationsRef, {
+            userId,
+            type: 'workout',
+            title: '⏰ Nhắc nhở tập luyện',
+            body: message,
+            priority: 'normal',
+            read: false,
+            sentAt: serverTimestamp(), // Đánh dấu đã gửi để hiển thị trong panel
+            source: 'reminder',
+            data: { reminderType: 'workout', triggeredAt: Date.now() },
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+          console.log('[Reminder] ✅ Workout reminder notification saved to Firestore')
+        } catch (error) {
+          console.error('[Reminder] ❌ Error saving workout reminder to Firestore:', error)
+        }
+        
         localStorage.setItem(workoutKey, today)
-        console.log('[Reminder] Triggered workout reminder')
+        console.log('[Reminder] ✅ Workout reminder triggered and saved')
+      } else {
+        console.log('[Reminder] ⏭️ Workout reminder already triggered today')
       }
     }
 
@@ -595,9 +704,37 @@ async function checkAndTriggerReminders(userId: string): Promise<void> {
       if (lastTriggered !== today) {
         const aiMode = getAIMode()
         const message = getReminderMessage('meditation', aiMode)
+        console.log('[Reminder] ✅ Triggering meditation reminder:', message)
         showNotification('🧘 Nhắc nhở thiền/giãn cơ', message)
+        
+        // Tạo notification trong Firestore để hiển thị trong notifications panel
+        try {
+          const { db } = getFirebase()
+          const { collection, addDoc, serverTimestamp } = await import('firebase/firestore')
+          const notificationsRef = collection(db, 'notifications')
+          
+          await addDoc(notificationsRef, {
+            userId,
+            type: 'meditation',
+            title: '🧘 Nhắc nhở thiền/giãn cơ',
+            body: message,
+            priority: 'normal',
+            read: false,
+            sentAt: serverTimestamp(), // Đánh dấu đã gửi để hiển thị trong panel
+            source: 'reminder',
+            data: { reminderType: 'meditation', triggeredAt: Date.now() },
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+          console.log('[Reminder] ✅ Meditation reminder notification saved to Firestore')
+        } catch (error) {
+          console.error('[Reminder] ❌ Error saving meditation reminder to Firestore:', error)
+        }
+        
         localStorage.setItem(meditationKey, today)
-        console.log('[Reminder] Triggered meditation reminder')
+        console.log('[Reminder] ✅ Meditation reminder triggered and saved')
+      } else {
+        console.log('[Reminder] ⏭️ Meditation reminder already triggered today')
       }
     }
 
@@ -609,16 +746,48 @@ async function checkAndTriggerReminders(userId: string): Promise<void> {
       const timeSinceLastReminder = Date.now() - lastWaterReminder
       const intervalMs = settings.water.interval * 60 * 60 * 1000
 
+      console.log('[Reminder] Water reminder check:', {
+        timeSinceLast: Math.floor(timeSinceLastReminder / 1000 / 60),
+        intervalMinutes: Math.floor(intervalMs / 1000 / 60),
+        shouldTrigger: timeSinceLastReminder >= intervalMs
+      })
+
       if (timeSinceLastReminder >= intervalMs) {
         const aiMode = getAIMode()
         const message = getReminderMessage('water', aiMode)
+        console.log('[Reminder] ✅ Triggering water reminder:', message)
         showNotification('💧 Nhắc nhở uống nước', message)
+        
+        // Tạo notification trong Firestore để hiển thị trong notifications panel
+        try {
+          const { db } = getFirebase()
+          const { collection, addDoc, serverTimestamp } = await import('firebase/firestore')
+          const notificationsRef = collection(db, 'notifications')
+          
+          await addDoc(notificationsRef, {
+            userId,
+            type: 'water',
+            title: '💧 Nhắc nhở uống nước',
+            body: message,
+            priority: 'normal',
+            read: false,
+            sentAt: serverTimestamp(), // Đánh dấu đã gửi để hiển thị trong panel
+            source: 'reminder',
+            data: { reminderType: 'water', triggeredAt: Date.now() },
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+          console.log('[Reminder] ✅ Water reminder notification saved to Firestore')
+        } catch (error) {
+          console.error('[Reminder] ❌ Error saving water reminder to Firestore:', error)
+        }
+        
         localStorage.setItem(waterKey, Date.now().toString())
-        console.log('[Reminder] Triggered water reminder')
+        console.log('[Reminder] ✅ Water reminder triggered and saved')
       }
     }
   } catch (error) {
-    console.error('[Reminder] Error checking reminders:', error)
+    console.error('[Reminder] ❌ Error checking reminders:', error)
   }
 }
 

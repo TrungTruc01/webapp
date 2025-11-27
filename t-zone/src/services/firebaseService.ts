@@ -13,6 +13,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  deleteField,
   doc,
   orderBy,
   limit,
@@ -56,6 +57,9 @@ export interface Challenge {
   updatedAt: Date
   // Optional explicit progress mode to override heuristics: 'days' | 'minutes' | 'calories' | 'count' | 'distance'
   progressMode?: string
+  // Image and video for workout-related challenges
+  imageUrl?: string
+  videoUrl?: string
 }
 
 export interface UserChallenge {
@@ -391,6 +395,50 @@ class FirebaseService {
     const next = { totalScore: state.totalScore || 0, entries: { ...entries, [challengeId]: entry } }
     await setDoc(ref, next, { merge: true })
     return { ...entry, score: next.totalScore || 0 }
+  }
+
+  async leaveChallenge(userId: string, challengeId: string): Promise<void> {
+    // Remove challenge from user_challenge_state
+    const docId = await getChallengeStateDocId(userId)
+    const ref = doc(db, 'user_challenge_state', docId)
+    const snap = await getDoc(ref)
+    
+    if (!snap.exists()) {
+      console.warn('[FirebaseService] User challenge state not found, nothing to remove')
+      return
+    }
+    
+    const state: any = snap.data() || {}
+    const entries = state.entries || {}
+    
+    if (!entries[challengeId]) {
+      console.warn('[FirebaseService] Challenge not found in user entries, nothing to remove')
+      return
+    }
+    
+    // Remove challenge entry using updateDoc with deleteField() to ensure proper deletion
+    await updateDoc(ref, {
+      [`entries.${challengeId}`]: deleteField()
+    })
+    
+    // Also update totalScore if needed (keep it as is)
+    // The entries object will be updated automatically by Firestore
+    
+    // Also try to delete from user_challenges collection if exists
+    try {
+      const userChallengeId = `${userId}:${challengeId}`
+      const userChallengeRef = doc(db, 'user_challenges', userChallengeId)
+      const userChallengeSnap = await getDoc(userChallengeRef)
+      if (userChallengeSnap.exists()) {
+        await deleteDoc(userChallengeRef)
+        console.log('[FirebaseService] Deleted from user_challenges:', userChallengeId)
+      }
+    } catch (error) {
+      console.warn('[FirebaseService] Could not delete from user_challenges:', error)
+      // Continue anyway, main state is updated
+    }
+    
+    console.log('[FirebaseService] Successfully left challenge:', challengeId)
   }
 
   async updateChallengeProgress(userChallengeId: string, progress: number, currentValue: number, points?: number): Promise<void> {
@@ -1043,43 +1091,86 @@ class FirebaseService {
     onError?: (error: any) => void
   ): () => void {
     if (!userId) {
+      console.warn('[firebaseService] subscribeToNotifications: userId is empty')
       return () => {}
     }
 
+    console.log(`[firebaseService] Subscribing to notifications for userId: ${userId}`)
     const baseQuery = query(collection(db, 'notifications'), where('userId', '==', userId))
     const orderedQuery = query(baseQuery, orderBy('createdAt', 'desc'), limit(limitCount))
-    const fallbackQuery = query(baseQuery, limit(limitCount))
+    const fallbackQuery = query(baseQuery, limit(limitCount * 2)) // Get more to sort client-side
 
     let unsubscribe: (() => void) | null = null
     let usingFallback = false
 
-    const attachListener = (targetQuery: Query) => {
+    const attachListener = (targetQuery: Query, isFallback: boolean = false) => {
       if (unsubscribe) {
         unsubscribe()
       }
+      
+      console.log(`[firebaseService] Attaching listener${isFallback ? ' (fallback)' : ''} for userId: ${userId}`)
+      
       unsubscribe = onSnapshot(
         targetQuery,
         snapshot => {
+          const rawDocsCount = snapshot.docs.length
+          console.log(`[firebaseService] ✅ Notification snapshot received: ${rawDocsCount} documents for userId: ${userId}`)
+          
           const items = snapshot.docs
-            .map(doc => normalizeNotificationDoc(doc, userId))
+            .map(doc => {
+              const data = doc.data()
+              const docUserId = data?.userId
+              if (docUserId !== userId) {
+                console.warn(`[firebaseService] ⚠️ Notification userId mismatch: expected ${userId}, got ${docUserId}`)
+              }
+              return normalizeNotificationDoc(doc, userId)
+            })
             .filter((notification): notification is Notification => notification !== null)
-          onUpdate(dedupeNotifications(items).slice(0, limitCount))
+          
+          // Sort client-side if using fallback
+          const sortedItems = isFallback 
+            ? items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limitCount)
+            : items
+          
+          // Only warn if we had documents but they were all filtered out (potential issue)
+          // If no documents at all, it's normal for new users
+          if (rawDocsCount > 0 && sortedItems.length === 0) {
+            console.warn(`[firebaseService] ⚠️ Found ${rawDocsCount} notification(s) but all were filtered out (likely scheduled reminders not yet sent) for userId: ${userId}`)
+          } else if (rawDocsCount === 0) {
+            // Just log, not warn - this is normal for new users
+            console.log(`[firebaseService] ℹ️ No notifications found for userId: ${userId} (this is normal for new users)`)
+          }
+          
+          console.log(`[firebaseService] Normalized and sorted notifications: ${sortedItems.length} items`)
+          onUpdate(dedupeNotifications(sortedItems))
         },
         error => {
+          console.error('[firebaseService] ❌ Notification listener error:', error)
           const isIndexMissing =
-            error?.code === 'failed-precondition' || String(error?.message || '').includes('index')
+            error?.code === 'failed-precondition' || 
+            String(error?.message || '').includes('index') ||
+            String(error?.message || '').includes('requires an index')
+          
           if (isIndexMissing && !usingFallback) {
+            console.warn('[firebaseService] ⚠️ Index missing or not ready, switching to fallback query (no orderBy)')
+            console.warn('[firebaseService] 💡 To fix: Deploy firestore.indexes.json or create index manually in Firebase Console')
             usingFallback = true
-            attachListener(fallbackQuery)
+            attachListener(fallbackQuery, true)
             return
           }
-          console.error('[firebaseService] Notification listener error:', error)
+          
+          // If fallback also fails, log and call error handler
+          if (usingFallback) {
+            console.error('[firebaseService] ❌ Fallback query also failed:', error)
+          }
+          
           onError?.(error)
         }
       )
     }
 
-    attachListener(orderedQuery)
+    // Try ordered query first
+    attachListener(orderedQuery, false)
 
     return () => {
       if (unsubscribe) {

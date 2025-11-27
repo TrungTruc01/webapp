@@ -25,22 +25,18 @@ import {
   SkipPrevious,
   Favorite,
   FavoriteBorder,
-  Star,
   AccessTime,
   FitnessCenter,
   LocalFireDepartment,
   CheckCircle,
-  Add,
-  Share,
   FilterList,
   VolumeUp,
   History,
   Timer
 } from '@mui/icons-material'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { useWorkoutSessions, useAuth, useExercises, useActivityLogs, useUserChallenges, useChallenges, useUserWorkouts } from '../../hooks/useFirebase'
-import firebaseService from '../../services/firebaseService'
 import { useUserData } from '../../services/userData'
 import { updateAllUserPlansProgress } from '../../services/planProgressService'
 import { collection, query, where, getDocs, getDoc, doc, setDoc, deleteDoc, onSnapshot, writeBatch } from 'firebase/firestore'
@@ -356,6 +352,160 @@ export function Workout() {
     return () => clearTimeout(fallbackTimer)
   }, [showSummary, congratulationMessage])
 
+  // Helper function to normalize difficulty (handle both English and Vietnamese)
+  const normalizeDifficulty = useCallback((difficulty: string): string => {
+    const d = String(difficulty || '').toLowerCase().trim()
+    if (d === 'easy' || d === 'cơ bản' || d === 'beginner' || d === 'basic' || d === '1') return 'easy'
+    if (d === 'medium' || d === 'trung bình' || d === 'intermediate' || d === '2') return 'medium'
+    if (d === 'hard' || d === 'nâng cao' || d === 'advanced' || d === '3') return 'hard'
+    return d
+  }, [])
+
+  // Helper function to check if challenge matches a specific workout
+  const hasMatchingExercises = useCallback((challengeMeta: any, workout?: any): boolean => {
+    if (!challengeMeta) return false
+    
+    const challengeTitle = String(challengeMeta.title || '').toLowerCase().trim()
+    const challengeDesc = String(challengeMeta.description || '').toLowerCase().trim()
+    // Support both 'type' and 'category' fields (category is used in admin, type is used in mobile)
+    const challengeCategory = String(challengeMeta.type || challengeMeta.category || '').toLowerCase()
+    const challengeDifficulty = normalizeDifficulty(challengeMeta.difficulty || '')
+    
+    // If workout is provided, check if it matches the challenge
+    if (workout) {
+      const workoutTitle = String(workout.title || workout.name || '').toLowerCase().trim()
+      const workoutDesc = String(workout.description || '').toLowerCase().trim()
+      const workoutCategory = String(workout.category || '').toLowerCase()
+      const workoutDifficulty = normalizeDifficulty(workout.difficulty || '')
+      
+      // Match by title similarity (more flexible)
+      if (challengeTitle && workoutTitle) {
+        // Exact match
+        if (workoutTitle === challengeTitle) {
+          console.log(`✅ Title exact match: "${workoutTitle}" === "${challengeTitle}"`)
+          return true
+        }
+        // Partial match (one contains the other)
+        if (workoutTitle.includes(challengeTitle) || challengeTitle.includes(workoutTitle)) {
+          console.log(`✅ Title partial match: "${workoutTitle}" contains "${challengeTitle}" or vice versa`)
+          return true
+        }
+        // Word-based match (check if key words match)
+        const challengeWords = challengeTitle.split(/\s+/).filter(w => w.length > 2)
+        const workoutWords = workoutTitle.split(/\s+/).filter(w => w.length > 2)
+        const commonWords = challengeWords.filter(w => workoutWords.includes(w))
+        if (commonWords.length >= 2) {
+          console.log(`✅ Title word match: Common words: ${commonWords.join(', ')}`)
+          return true
+        }
+      }
+      
+      // Match by description keywords (more flexible)
+      if (challengeDesc && workoutDesc) {
+        const challengeKeywords = challengeDesc.split(/\s+/).filter(w => w.length > 2)
+        const workoutKeywords = workoutDesc.split(/\s+/).filter(w => w.length > 2)
+        const commonKeywords = challengeKeywords.filter(k => workoutKeywords.includes(k))
+        if (commonKeywords.length >= 2) {
+          console.log(`✅ Description keyword match: Common keywords: ${commonKeywords.join(', ')}`)
+          return true
+        }
+      }
+      
+      // Match by category (workout type) - more flexible
+      if (challengeCategory && workoutCategory) {
+        // Normalize categories for comparison
+        const normalizedChallengeCategory = challengeCategory.toLowerCase().trim()
+        const normalizedWorkoutCategory = workoutCategory.toLowerCase().trim()
+        
+        const categoryMatch = 
+          (normalizedChallengeCategory === 'workout' && (normalizedWorkoutCategory === 'strength' || normalizedWorkoutCategory === 'cardio')) ||
+          (normalizedChallengeCategory === 'cardio' && normalizedWorkoutCategory === 'cardio') ||
+          (normalizedChallengeCategory === 'cardio' && normalizedWorkoutCategory.includes('cardio')) ||
+          (normalizedChallengeCategory === 'strength' && normalizedWorkoutCategory === 'strength') ||
+          (normalizedChallengeCategory === 'strength' && normalizedWorkoutCategory.includes('strength')) ||
+          (normalizedChallengeCategory === normalizedWorkoutCategory)
+        
+        if (categoryMatch) {
+          console.log(`✅ Category match: Challenge "${challengeCategory}" matches workout "${workoutCategory}"`)
+          
+          // Check difficulty match (both normalized to easy/medium/hard)
+          const difficultyMatch = challengeDifficulty === workoutDifficulty
+          
+          if (difficultyMatch) {
+            console.log(`✅ Difficulty also matches: Challenge "${challengeDifficulty}" matches workout "${workoutDifficulty}"`)
+            return true
+          } else {
+            console.log(`⚠️ Category matches but difficulty doesn't: Challenge "${challengeDifficulty}" vs workout "${workoutDifficulty}"`)
+            // Still return true if category matches - category is primary for workout challenges
+            return true
+          }
+        }
+      }
+      
+      // Additional fallback: if challenge type matches workout category exactly, consider it a match
+      // This handles cases where challenge type is "cardio" and workout category is "cardio"
+      if (challengeCategory && workoutCategory) {
+        const normalizedChallengeCategory = challengeCategory.toLowerCase().trim()
+        const normalizedWorkoutCategory = workoutCategory.toLowerCase().trim()
+        
+        if (normalizedChallengeCategory === normalizedWorkoutCategory) {
+          console.log(`✅ Fallback exact category match: Challenge "${challengeCategory}" === Workout "${workoutCategory}"`)
+          // Check difficulty match
+          const difficultyMatch = challengeDifficulty === workoutDifficulty
+          if (difficultyMatch) {
+            console.log(`✅ Difficulty also matches in fallback: "${challengeDifficulty}" === "${workoutDifficulty}"`)
+            return true
+          } else {
+            console.log(`⚠️ Category exact match but difficulty doesn't: "${challengeDifficulty}" vs "${workoutDifficulty}" - Still matching`)
+            return true
+          }
+        }
+      }
+      
+      // Additional fallback: if challenge type is workout and workout category is not empty, consider it a match
+      // This is a more lenient matching for workout challenges
+      if (challengeCategory === 'workout' && workoutCategory && workoutCategory.length > 0) {
+        console.log(`✅ Fallback match: Challenge type is "workout" and workout has category "${workoutCategory}"`)
+        return true
+      }
+      
+      console.log(`❌ No match found for challenge "${challengeTitle}" (${challengeCategory}, ${challengeDifficulty}) vs workout "${workoutTitle}" (${workoutCategory}, ${workoutDifficulty})`)
+      return false
+    }
+    
+    // If no workout provided, check if any exercise in items matches
+    if (!Array.isArray(items) || items.length === 0) return false
+    
+    return items.some((exercise: any) => {
+      const exTitle = String(exercise.title || exercise.name || '').toLowerCase()
+      const exDesc = String(exercise.description || '').toLowerCase()
+      const exCategory = String(exercise.category || '').toLowerCase()
+      
+      // Match by title similarity
+      if (challengeTitle && exTitle && (
+        exTitle.includes(challengeTitle) || 
+        challengeTitle.includes(exTitle) ||
+        exTitle === challengeTitle
+      )) return true
+      
+      // Match by description keywords
+      if (challengeDesc && exDesc) {
+        const challengeKeywords = challengeDesc.split(/\s+/).filter(w => w.length > 3)
+        const hasKeyword = challengeKeywords.some(keyword => exDesc.includes(keyword) || exTitle.includes(keyword))
+        if (hasKeyword) return true
+      }
+      
+      // Match by category (workout type)
+      if (challengeCategory && exCategory && (
+        (challengeCategory === 'workout' && (exCategory === 'strength' || exCategory === 'cardio')) ||
+        (challengeCategory === 'cardio' && exCategory === 'cardio') ||
+        (challengeCategory === 'strength' && exCategory === 'strength')
+      )) return true
+      
+      return false
+    })
+  }, [items])
+
   // Merge per-user workouts (from user_workouts) and joined challenges (from user_challenges) with regular workouts
   useEffect(() => {
     console.log('🔄 Workout useEffect - Items:', items?.length, 'UserWorkouts:', userWorkoutItems?.length, 'Challenges:', challenges?.length, 'UserChallenges:', userChallenges?.length)
@@ -378,7 +528,17 @@ export function Workout() {
       return workout
     }) : []
     // Bring in persisted user_workouts linked to challenges (server-side)
-    const fromUserWorkouts = (Array.isArray(userWorkoutItems) ? userWorkoutItems : []).map((uw: any) => {
+    // Filter out daily workout history entries (those with date in ID) - only keep main workout entries
+    const fromUserWorkouts = (Array.isArray(userWorkoutItems) ? userWorkoutItems : [])
+      .filter((uw: any) => {
+        // Only include workouts that don't have date in their ID (main workout entries, not daily history)
+        const id = String(uw.id || '')
+        // Main workout entries have format: uw_${userId}_${challengeId}
+        // Daily history entries have format: uw_${userId}_${challengeId}_${dayKey} (contains date like 2024-01-15)
+        // Filter out entries with date pattern in ID
+        return !id.match(/_\d{4}-\d{2}-\d{2}$/) && !id.includes('_202')
+      })
+      .map((uw: any) => {
       const durationMin = Math.max(1, Number.isFinite(uw.duration) && uw.duration > 0
         ? Math.ceil(uw.duration)
         : Math.ceil((uw.durationSec || 0) / 60)) || 30
@@ -404,79 +564,103 @@ export function Workout() {
       })
     })
 
-    // Build workouts from joined challenges (user_challenges)
-    // Build strictly from user_challenge_state (userChallenges). Merge meta from firebaseChallenges when available.
-    let joinedFromChallenges: any[] = []
-    try {
-      if (Array.isArray(userChallenges) && userChallenges.length > 0) {
-        const metaById: Record<string, any> = {}
-        if (Array.isArray(challenges)) {
-          for (const ch of challenges) metaById[ch.id] = ch
+    // Instead of creating new workouts from challenges, mark existing workouts with challenge badge
+    // Build challenge metadata map
+    const metaById: Record<string, any> = {}
+    if (Array.isArray(challenges)) {
+      for (const ch of challenges) metaById[ch.id] = ch
+    }
+    
+    // Get joined challenge IDs
+    const joinedChallengeIds = new Set<string>()
+    if (Array.isArray(userChallenges) && userChallenges.length > 0) {
+      userChallenges.forEach((uc) => {
+        const meta = metaById[uc.challengeId] || {}
+        const t = String(meta.type || '').toLowerCase()
+        const unit = String(meta.targetUnit || '').toLowerCase()
+        const mode = String((meta as any).progressMode || '').toLowerCase()
+        const title = String(meta.title || '').toLowerCase()
+        const description = String(meta.description || '').toLowerCase()
+        
+        // Hide running/cardio & meditation challenges from Workout screen
+        const isRunningType = 
+          t === 'running' || 
+          t === 'cardio' || 
+          mode === 'distance' || 
+          unit.includes('km') || 
+          unit === 'm' ||
+          unit === 'meter' ||
+          unit === 'meters' ||
+          title.includes('chạy') ||
+          title.includes('running') ||
+          title.includes('km') ||
+          description.includes('chạy') ||
+          description.includes('running') ||
+          description.includes('km')
+        
+        const isMeditationType = 
+          t === 'meditation' ||
+          title.includes('thiền') ||
+          title.includes('meditation') ||
+          description.includes('thiền') ||
+          description.includes('meditation')
+        
+        if (!isRunningType && !isMeditationType) {
+          joinedChallengeIds.add(uc.challengeId)
         }
-        joinedFromChallenges = userChallenges
-          .filter((uc) => {
-            const meta = metaById[uc.challengeId] || {}
-            const t = String(meta.type || '').toLowerCase()
-            const unit = String(meta.targetUnit || '').toLowerCase()
-            const mode = String((meta as any).progressMode || '').toLowerCase()
-            const title = String(meta.title || '').toLowerCase()
-            const description = String(meta.description || '').toLowerCase()
-            
-            // Hide running/cardio & meditation challenges from Workout screen
-            // Check type, unit, mode, and also title/description for keywords
-            const isRunningType = 
-              t === 'running' || 
-              t === 'cardio' || 
-              mode === 'distance' || 
-              unit.includes('km') || 
-              unit === 'm' ||
-              unit === 'meter' ||
-              unit === 'meters' ||
-              title.includes('chạy') ||
-              title.includes('running') ||
-              title.includes('km') ||
-              description.includes('chạy') ||
-              description.includes('running') ||
-              description.includes('km')
-            
-            const isMeditationType = 
-              t === 'meditation' ||
-              title.includes('thiền') ||
-              title.includes('meditation') ||
-              description.includes('thiền') ||
-              description.includes('meditation')
-            
-            return !isRunningType && !isMeditationType
-          })
-          .map((uc) => {
-          const meta = metaById[uc.challengeId] || {}
-          const t = String(meta.type || '').toLowerCase()
-          const title = meta.title || `Thử thách ${uc.challengeId}`
-          const duration = meta.duration || 30
+      })
+    }
+    
+    // Mark existing workouts with challenge badge if they match joined challenges
+    const workoutsWithChallengeBadge = regularWorkouts.map((workout: any) => {
+      // Check if this workout matches any joined challenge
+      for (const challengeId of joinedChallengeIds) {
+        const meta = metaById[challengeId]
+        if (!meta) continue
+        
+        // Check if workout matches challenge
+        const isMatch = hasMatchingExercises(meta, workout)
+        console.log(`🔍 Checking match: Challenge "${meta.title}" (${meta.difficulty}) vs Workout "${workout.title}" (${workout.difficulty}) - Match: ${isMatch}`)
+        
+        if (isMatch) {
+          const uc = userChallenges?.find((uc: any) => uc.challengeId === challengeId)
+          
+          // Map challenge difficulty to workout difficulty
+          // Normalize challenge difficulty first (handle both English and Vietnamese)
+          const normalizedChallengeDifficulty = normalizeDifficulty(meta.difficulty || 'medium')
+          let mappedDifficulty = workout.difficulty || 'Trung bình'
+          
+          // Always override difficulty to match challenge
+          if (normalizedChallengeDifficulty === 'easy') {
+            mappedDifficulty = 'Cơ bản'
+          } else if (normalizedChallengeDifficulty === 'medium') {
+            mappedDifficulty = 'Trung bình'
+          } else if (normalizedChallengeDifficulty === 'hard') {
+            mappedDifficulty = 'Nâng cao'
+          }
+          
+          console.log(`✅ Match found! Adding challenge badge to workout "${workout.title}" with difficulty "${mappedDifficulty}"`)
+          
           return {
-            id: `challenge-${uc.id || uc.challengeId}`,
-            title,
-            description: meta.description || `Thử thách: ${meta.targetValue || ''} ${meta.targetUnit || ''}`,
-            category: (t === 'running' || t === 'cardio') ? 'Cardio' : 'Strength',
-            difficulty: meta.difficulty === 'easy' ? 'Cơ bản' : meta.difficulty === 'medium' ? 'Trung bình' : 'Nâng cao',
-            duration,
-            calories: Math.round((meta as any).targetValue ? Number((meta as any).targetValue) * 0.1 : 30),
-            rating: 4.5,
+            ...workout,
             isChallenge: true,
-            challengeId: uc.challengeId,
-            challengeProgress: uc.progress || 0,
+            challengeId: challengeId,
+            challengeProgress: uc?.progress || 0,
             challengeTarget: meta.targetValue,
             challengeUnit: meta.targetUnit,
-            exercises: [
-              { name: title, sets: 3, reps: 10, rest: 30, duration }
-            ]
+            // Update difficulty to match challenge
+            difficulty: mappedDifficulty,
+            // Use videoUrl and imageUrl from challenge if available
+            videoUrl: meta.videoUrl || workout.videoUrl || undefined,
+            imageUrl: meta.imageUrl || workout.imageUrl || undefined,
           }
-        })
+        }
       }
-    } catch {}
+      return workout
+    })
 
-    // Combined list: user_workouts (completed history cards) + joined challenges (active) + regular workouts
-    const combined = [...fromUserWorkouts, ...joinedFromChallenges, ...regularWorkouts]
+    // Combined list: user_workouts (completed history cards) + regular workouts (with challenge badges)
+    const combined = [...fromUserWorkouts, ...workoutsWithChallengeBadge]
     // De-duplicate: prefer user_workouts over joined challenges for the same challengeId
     const seen = new Set<string>()
     const dedup: any[] = []
@@ -496,10 +680,12 @@ export function Workout() {
         isFavorite
       })
     }
-    console.log(`📊 Total workouts (deduped): ${dedup.length} (src: ${fromUserWorkouts.length} user-linked, ${joinedFromChallenges.length} joined, ${regularWorkouts.length} regular)`)
+    console.log(`📊 Total workouts (deduped): ${dedup.length} (src: ${fromUserWorkouts.length} user-linked, ${workoutsWithChallengeBadge.length} regular with challenge badges)`)
+    console.log(`🎯 Joined challenge IDs:`, Array.from(joinedChallengeIds))
+    console.log(`📋 Challenges metadata:`, Object.keys(metaById).map(id => ({ id, title: metaById[id]?.title, difficulty: metaById[id]?.difficulty, type: metaById[id]?.type })))
     setWorkouts(dedup)
     setFilteredWorkouts(dedup)
-  }, [items, userWorkoutItems, challenges, userChallenges, favoriteWorkoutIds])
+  }, [items, userWorkoutItems, challenges, userChallenges, favoriteWorkoutIds, hasMatchingExercises, normalizeDifficulty])
 
   // Auto-select first workout for a smoother start (only once)
   useEffect(() => {
@@ -611,11 +797,19 @@ export function Workout() {
     )
     
     if (categoryFilter !== 'all') {
-      filtered = filtered.filter(workout => workout.category === categoryFilter)
+      filtered = filtered.filter(workout => {
+        const workoutCategory = normalizeCategory(String(workout.category || ''))
+        const filterCategory = normalizeCategory(categoryFilter)
+        return workoutCategory && filterCategory && workoutCategory === filterCategory
+      })
     }
     
     if (difficultyFilter !== 'all') {
-      filtered = filtered.filter(workout => workout.difficulty === difficultyFilter)
+      filtered = filtered.filter(workout => {
+        const workoutDifficulty = normalizeDifficultyToVietnamese(String(workout.difficulty || ''))
+        const filterDifficulty = normalizeDifficultyToVietnamese(difficultyFilter)
+        return workoutDifficulty && filterDifficulty && workoutDifficulty === filterDifficulty
+      })
     }
     
     if (durationFilter !== 'all') {
@@ -664,6 +858,50 @@ export function Workout() {
     if (durationFilter === 'medium') return '15–30 phút'
     if (durationFilter === 'long') return 'Trên 45 phút'
     return 'Thời lượng'
+  }
+
+  // Convert difficulty from English to Vietnamese
+  const translateDifficulty = (difficulty: string): string => {
+    const difficultyMap: { [key: string]: string } = {
+      'beginner': 'Cơ bản',
+      'easy': 'Cơ bản',
+      'intermediate': 'Trung bình',
+      'medium': 'Trung bình',
+      'advanced': 'Nâng cao',
+      'hard': 'Nâng cao',
+      'Cơ bản': 'Cơ bản',
+      'Trung bình': 'Trung bình',
+      'Nâng cao': 'Nâng cao'
+    }
+    return difficultyMap[difficulty] || difficulty
+  }
+
+  // Normalize difficulty for comparison (convert to Vietnamese) - renamed to avoid conflict
+  const normalizeDifficultyToVietnamese = (difficulty: string): string => {
+    return translateDifficulty(String(difficulty || ''))
+  }
+
+  // Normalize category for comparison
+  const normalizeCategory = (category: string): string => {
+    if (!category) return ''
+    const normalized = String(category).trim()
+    const categoryMap: { [key: string]: string } = {
+      'Strength': 'Strength',
+      'strength': 'Strength',
+      'Cardio': 'Cardio',
+      'cardio': 'Cardio',
+      'Yoga': 'Yoga',
+      'yoga': 'Yoga',
+      'HIIT': 'HIIT',
+      'hiit': 'HIIT',
+      'Core': 'Core',
+      'core': 'Core',
+      'Flexibility': 'Flexibility',
+      'flexibility': 'Flexibility',
+      'Pilates': 'Pilates',
+      'pilates': 'Pilates'
+    }
+    return categoryMap[normalized] || normalized
   }
 
   // Handle workout selection
@@ -940,8 +1178,7 @@ useEffect(() => {
   // Chỉ bắt đầu timer khi video đã sẵn sàng để đồng bộ với video
   useEffect(() => {
     if (!showSession) return
-    const current = getCurrentExercise()
-    const prep = current?.prepSeconds ?? 0
+    const prep = getCurrentExercise?.prepSeconds ?? 0
     setPrepSecondsLeft(prep)
     setExerciseStartTime(0)
     exerciseTimeRef.current = 0
@@ -975,8 +1212,8 @@ useEffect(() => {
     if (!showSession || showSummary) return
     if (!selectedWorkout) return
     
-    const current = getCurrentExercise()
-    if (!current) return
+    if (!getCurrentExercise) return
+    const current = getCurrentExercise
     
     const targetDurationSeconds =
       current.calculatedDurationSeconds ??
@@ -996,30 +1233,19 @@ useEffect(() => {
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`
   }
 
-  const getCurrentExercise = () => {
+  const getCurrentExercise = useMemo(() => {
     if (!selectedWorkout) {
-      console.log('❌ getCurrentExercise: No selectedWorkout')
       return null
     }
     
     const workout = selectedWorkout as any
     const exercises = workout?.exercises
     
-    console.log('🔍 getCurrentExercise:', {
-      hasExercises: !!exercises,
-      isArray: Array.isArray(exercises),
-      exercisesCount: exercises?.length,
-      currentExerciseIndex: currentExercise,
-      exercises: exercises
-    })
-    
     if (!exercises || !Array.isArray(exercises) || exercises.length === 0) {
-      console.log('❌ No exercises found or exercises is not an array')
       return null
     }
     
     if (currentExercise >= exercises.length) {
-      console.log('❌ currentExercise index out of bounds')
       return null
     }
     
@@ -1075,7 +1301,7 @@ useEffect(() => {
       calculatedDurationSeconds: workDuration,
       prepSeconds,
     }
-  }
+  }, [selectedWorkout, currentExercise])
 
   const getProgress = () => {
     if (!selectedWorkout) return 0
@@ -2013,33 +2239,8 @@ useEffect(() => {
           >
             <FitnessCenter sx={{ fontSize: 64, color: '#00FFB2', mb: 2, filter: 'drop-shadow(0 0 20px rgba(0, 255, 178, 0.3))' }} />
             <Typography variant="h5" sx={{ mb: 1, color: '#F9F9F9', fontFamily: 'Poppins, Inter, sans-serif', fontWeight: 700 }}>
-              Chưa có bài tập nào
+              Không tìm thấy bài tập phù hợp
             </Typography>
-            <Typography variant="body1" sx={{ mb: 3, color: '#7EA8A0', fontFamily: 'Inter, sans-serif' }}>
-              Tạo bài tập đầu tiên của bạn
-            </Typography>
-            <Button 
-              variant="contained" 
-              sx={{ 
-                background: 'linear-gradient(135deg, #00FFB2, #00DFA2)',
-                color: 'white',
-                borderRadius: '25px',
-                py: 1.5,
-                px: 3,
-                fontFamily: 'Inter, sans-serif',
-                fontWeight: 700,
-                textTransform: 'none',
-                boxShadow: '0 4px 20px rgba(0, 255, 178, 0.3)',
-                '&:hover': { 
-                  background: 'linear-gradient(135deg, #00E66B, #00C88A)',
-                  transform: 'translateY(-2px)',
-                  boxShadow: '0 8px 30px rgba(0, 255, 178, 0.4)'
-                }
-              }} 
-              startIcon={<Add />}
-            >
-              Tạo bài tập
-            </Button>
           </Paper>
         ) : (
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' }, gap: 3 }}>
@@ -2111,6 +2312,28 @@ useEffect(() => {
                       }}
                     />
                     
+                    {/* Challenge Badge - Top Left */}
+                    {workout.isChallenge && (
+                      <Chip
+                        label="Thử thách"
+                        size="small"
+                        sx={{
+                          position: 'absolute',
+                          top: 12,
+                          left: 12,
+                          background: 'linear-gradient(135deg, rgba(242,201,76,0.95), rgba(224,166,75,0.95))',
+                          color: '#111',
+                          fontWeight: 700,
+                          fontSize: '0.7rem',
+                          height: 24,
+                          borderRadius: '12px',
+                          boxShadow: '0 2px 8px rgba(242, 201, 76, 0.4)',
+                          border: '1px solid rgba(224, 166, 75, 0.5)',
+                          zIndex: 2
+                        }}
+                      />
+                    )}
+                    
                     {/* Favorite button */}
                       <IconButton 
                       sx={{
@@ -2173,40 +2396,18 @@ useEffect(() => {
                       </Typography>
 
                       <Stack direction="row" alignItems="center" spacing={2} sx={{ flexWrap: 'wrap', gap: 1 }}>
-                        <Stack direction="row" alignItems="center" spacing={0.5}>
-                          <Star sx={{ fontSize: 16, color: '#F2C94C' }} />
-                          <Typography variant="body2" sx={{ color: '#F9F9F9', fontWeight: 600 }}>
-                            {workout.rating}
-                          </Typography>
-                        </Stack>
                       <Stack direction="row" alignItems="center" spacing={0.5}>
                           <AccessTime sx={{ fontSize: 16, color: '#EAEAEA' }} />
                           <Typography variant="body2" sx={{ color: '#EAEAEA', fontWeight: 500 }}>
                             {workout.duration}p
                           </Typography>
                         </Stack>
-                        {workout.isChallenge && (
-                          <Chip
-                            label="Thử thách"
-                            size="small"
-                            sx={{
-                              background: 'linear-gradient(135deg, rgba(242,201,76,0.85), rgba(224,166,75,0.85))',
-                              color: '#111',
-                              fontWeight: 700,
-                              fontSize: '0.7rem',
-                              height: 24,
-                              borderRadius: '12px',
-                              boxShadow: '0 2px 6px rgba(242, 201, 76, 0.25)',
-                              border: '1px solid rgba(224, 166, 75, 0.35)'
-                            }}
-                          />
-                        )}
                         <Chip
-                          label={workout.difficulty}
+                          label={translateDifficulty(workout.difficulty)}
                           size="small"
                           sx={{
-                            background: workout.difficulty === 'Cơ bản' ? 'linear-gradient(135deg, #00FFB2, #00DFA2)' : 
-                                      workout.difficulty === 'Trung bình' ? 'linear-gradient(135deg, rgba(242,201,76,0.85), rgba(224,166,75,0.85))' : 
+                            background: translateDifficulty(workout.difficulty) === 'Cơ bản' ? 'linear-gradient(135deg, #00FFB2, #00DFA2)' : 
+                                      translateDifficulty(workout.difficulty) === 'Trung bình' ? 'linear-gradient(135deg, rgba(242,201,76,0.85), rgba(224,166,75,0.85))' : 
                                       'linear-gradient(135deg, #FF56C1, #FF1493)',
                             color: 'white',
                             fontWeight: 700,
@@ -2332,15 +2533,6 @@ useEffect(() => {
                   >
                     <Favorite sx={{ color: (selectedWorkout as any).isFavorite ? '#ef4444' : 'white' }} />
                   </IconButton>
-                  <IconButton 
-                    sx={{ 
-                      bgcolor: 'rgba(0,0,0,0.5)', 
-                      color: 'white',
-                      '&:hover': { bgcolor: 'rgba(0,0,0,0.7)' }
-                    }}
-                  >
-                    <Share />
-                  </IconButton>
                 </Stack>
               </Stack>
               
@@ -2400,7 +2592,7 @@ useEffect(() => {
                       />
                     )}
                     <Chip 
-                      label={(selectedWorkout as any).difficulty} 
+                      label={translateDifficulty((selectedWorkout as any).difficulty)} 
                       sx={{ 
                         bgcolor: '#E67E22',
                         color: 'white',
@@ -2548,7 +2740,7 @@ useEffect(() => {
           } 
         }}
       >
-        {getCurrentExercise() && (selectedWorkout as any)?.exercises && Array.isArray((selectedWorkout as any).exercises) && (selectedWorkout as any).exercises.length > 0 && currentExercise < (selectedWorkout as any).exercises.length ? (
+        {getCurrentExercise && (selectedWorkout as any)?.exercises && Array.isArray((selectedWorkout as any).exercises) && (selectedWorkout as any).exercises.length > 0 && currentExercise < (selectedWorkout as any).exercises.length ? (
           <Box sx={{ minHeight: '100vh', bgcolor: '#000000', display: 'flex', flexDirection: 'column', position: 'relative' }}>
             {/* Header */}
             <Stack 
@@ -2574,18 +2766,9 @@ useEffect(() => {
               </IconButton>
               
               <Typography variant="h6" fontWeight={700} sx={{ color: 'white', textAlign: 'center', flex: 1 }}>
-                {getCurrentExercise()?.name || 'Bài tập'}
+                {getCurrentExercise?.name || 'Bài tập'}
               </Typography>
               
-              <IconButton 
-                sx={{ 
-                  bgcolor: 'rgba(255,255,255,0.1)', 
-                  color: 'white',
-                  '&:hover': { bgcolor: 'rgba(255,255,255,0.2)' }
-                }}
-              >
-                <Share />
-              </IconButton>
             </Stack>
 
             {/* Video Area - 60% of screen */}
@@ -2838,20 +3021,20 @@ useEffect(() => {
               <Stack spacing={2}>
                 <Stack direction="row" alignItems="center" justifyContent="space-between">
                   <Typography variant="h6" fontWeight={700} sx={{ color: 'white', fontSize: '16px' }}>
-                    {getCurrentExercise()?.name || 'Bài tập'}
+                    {getCurrentExercise?.name || 'Bài tập'}
                   </Typography>
                   <Stack direction="row" alignItems="center" spacing={1}>
-                    {getCurrentExercise()?.startTime !== undefined && getCurrentExercise()?.startTime !== null ? (
+                    {getCurrentExercise?.startTime !== undefined && getCurrentExercise?.startTime !== null ? (
                       <Typography variant="body2" sx={{ color: '#00FFB2', fontSize: '13px', fontWeight: 600 }}>
-                        Bắt đầu: {formatTime(getCurrentExercise()!.startTime!)}
+                        Bắt đầu: {formatTime(getCurrentExercise!.startTime!)}
                       </Typography>
                     ) : null}
-                    {getCurrentExercise()?.sets && getCurrentExercise()?.reps ? (
+                    {getCurrentExercise?.sets && getCurrentExercise?.reps ? (
                       <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
-                        {getCurrentExercise().sets} sets × {getCurrentExercise().reps} reps
+                        {getCurrentExercise.sets} sets × {getCurrentExercise.reps} reps
                       </Typography>
                     ) : (() => {
-                      const exercise = getCurrentExercise()
+                      const exercise = getCurrentExercise
                       // Luôn ưu tiên dùng calculatedDurationSeconds (tính từ startTime thực tế)
                       if (exercise?.calculatedDurationSeconds !== undefined) {
                         const seconds = exercise.calculatedDurationSeconds
@@ -3273,22 +3456,6 @@ useEffect(() => {
           >
             Đóng
           </Button>
-          <Button 
-            variant="outlined" 
-            startIcon={<Share />}
-            sx={{
-              borderColor: 'rgba(0, 255, 178, 0.3)',
-              color: '#00FFB2',
-              fontFamily: 'Inter, sans-serif',
-              fontWeight: 600,
-              '&:hover': {
-                borderColor: '#00FFB2',
-                background: 'rgba(0, 255, 178, 0.1)'
-              }
-            }}
-          >
-            Chia sẻ
-          </Button>
           <Button
             variant="contained"
             startIcon={<CheckCircle />}
@@ -3337,13 +3504,44 @@ useEffect(() => {
                 // Auto-update joined challenges progress based on duration/calories
                 try {
                   const sw: any = selectedWorkout as any
-                  let wroteHistory = false
+
+                  console.log('🎯 [Workout Complete] Checking challenge progress update:', {
+                    isChallenge: sw?.isChallenge,
+                    challengeId: sw?.challengeId,
+                    workoutTitle: sw?.title,
+                    sessionTime,
+                    calories: sw?.calories
+                  })
 
                   // If current session is a challenge workout, update that challenge directly
                   if (sw?.isChallenge && sw?.challengeId) {
+                    console.log('✅ [Workout Complete] Workout has challenge badge, updating progress...')
                     const ch = Array.isArray(challenges) ? challenges.find((c: any) => c.id === sw.challengeId) : undefined
                     const uc = Array.isArray(userChallenges) ? userChallenges.find(uu => uu.challengeId === sw.challengeId && (uu.status === 'active' || (uu.progress ?? 0) < 100)) : undefined
+                    
+                    console.log('🔍 [Workout Complete] Challenge lookup:', {
+                      challengeFound: !!ch,
+                      challengeTitle: ch?.title,
+                      challengeId: ch?.id,
+                      userChallengeFound: !!uc,
+                      userChallengeId: uc?.id,
+                      userChallengeFormat: uc?.id ? (uc.id.includes(':') ? 'correct' : 'incorrect') : 'missing',
+                      currentProgress: uc?.progress,
+                      currentValue: uc?.currentValue,
+                      challengeTarget: ch?.targetValue,
+                      challengeUnit: ch?.targetUnit
+                    })
+                    
                     if (ch && uc && uc.id) {
+                      // Validate userChallengeId format: should be ${userId}:${challengeId}
+                      if (!uc.id.includes(':')) {
+                        console.error('❌ [Challenge Progress] Invalid userChallengeId format:', uc.id, '- Expected format: userId:challengeId')
+                        // Try to construct correct ID
+                        const correctId = user?.uid ? `${user.uid}:${ch.id}` : uc.id
+                        console.log('🔧 [Challenge Progress] Attempting to use corrected ID:', correctId)
+                        // Update uc.id temporarily for this update
+                        uc.id = correctId
+                      }
                       let increment = 0
                       let newCurrent = uc.currentValue || 0
                       const unit = String(ch.targetUnit || '').toLowerCase()
@@ -3366,20 +3564,77 @@ useEffect(() => {
                       const denominator = isDayBased ? (ch.duration || 1) : (ch.targetValue || 1)
                       const progressPct = Math.min(100, (newCurrent / denominator) * 100)
                       const maybePoints = progressPct >= 100 ? ((ch as any).rewardPoints ?? 100) : undefined
-                      console.log('[Challenge Progress] direct update', { challengeId: ch.id, userChallengeId: uc.id, increment, newCurrent, progressPct })
-                      try { await updateProgress(uc.id, progressPct, newCurrent, maybePoints); console.log('[Challenge Progress] direct OK') } catch (e) { console.error('[Challenge Progress] direct failed', e) }
-                      if (user?.uid) {
-                        try { await firebaseService.addCompletedUserWorkout(user.uid, ch.id, { date: new Date(), durationSec: sessionTime, calories: sw?.calories || 0, title: sw?.title || ch.title, increment, currentValue: newCurrent, progress: progressPct }) ; wroteHistory = true } catch (e) { console.error('addCompletedUserWorkout direct error', e) }
+                      console.log('📊 [Challenge Progress] Direct update:', { 
+                        challengeId: ch.id, 
+                        challengeTitle: ch.title,
+                        userChallengeId: uc.id, 
+                        increment, 
+                        newCurrent, 
+                        progressPct,
+                        targetValue: ch.targetValue,
+                        targetUnit: ch.targetUnit,
+                        mode: mode || 'auto-detect'
+                      })
+                      try { 
+                        console.log('🔄 [Challenge Progress] Calling updateProgress with:', {
+                          userChallengeId: uc.id,
+                          progress: progressPct,
+                          currentValue: newCurrent,
+                          points: maybePoints
+                        })
+                        await updateProgress(uc.id, progressPct, newCurrent, maybePoints)
+                        console.log('✅ [Challenge Progress] Direct update OK - Progress:', progressPct + '%', 'CurrentValue:', newCurrent, 'Target:', ch.targetValue)
+                      } catch (e) { 
+                        console.error('❌ [Challenge Progress] Direct update failed:', e)
+                        console.error('❌ [Challenge Progress] Error details:', {
+                          userChallengeId: uc.id,
+                          challengeId: ch.id,
+                          error: e instanceof Error ? e.message : String(e)
+                        })
                       }
+                      // Note: We don't call addCompletedUserWorkout here to avoid creating duplicate workout entries
+                      // Progress is already updated via updateProgress above
+                      console.log('✅ [Challenge Progress] Progress updated, skipping workout history creation to avoid duplicates')
+                    } else {
+                      console.warn('⚠️ [Challenge Progress] Challenge or userChallenge not found:', {
+                        challengeFound: !!ch,
+                        userChallengeFound: !!uc,
+                        userChallengeHasId: !!uc?.id
+                      })
                     }
+                  } else {
+                    console.log('ℹ️ [Workout Complete] Workout does not have challenge badge (isChallenge:', sw?.isChallenge, ', challengeId:', sw?.challengeId, ')')
                   }
 
                   // Also try updating by scanning all active challenges (fallback)
+                  // This handles cases where challenge is filtered out (e.g., cardio challenges)
                   const activeChallenges = Array.isArray(challenges) ? challenges.filter(c => c.isActive) : []
+                  console.log('🔄 [Challenge Progress] Scanning all active challenges:', activeChallenges.length, 'challenges')
                   for (const ch of activeChallenges) {
-                    if (sw?.isChallenge && sw?.challengeId && sw.challengeId !== ch.id) continue
+                    // Skip if workout has a specific challenge badge and it's not this challenge
+                    if (sw?.isChallenge && sw?.challengeId && sw.challengeId !== ch.id) {
+                      console.log(`⏭️ [Challenge Progress] Skipping challenge "${ch.title}" (${ch.id}) - workout has different challenge badge`)
+                      continue
+                    }
                     const uc = Array.isArray(userChallenges) ? userChallenges.find(uu => uu.challengeId === ch.id && (uu.status === 'active' || (uu.progress ?? 0) < 100)) : undefined
-                    if (!uc || !uc.id) continue
+                    if (!uc || !uc.id) {
+                      console.log(`⏭️ [Challenge Progress] Skipping challenge "${ch.title}" (${ch.id}) - no active userChallenge found`)
+                      continue
+                    }
+                    
+                    // Check if challenge matches workout category/type
+                    const challengeType = String(ch.type || '').toLowerCase()
+                    const workoutCategory = String((selectedWorkout as any)?.category || '').toLowerCase()
+                    const isCardioChallenge = challengeType === 'cardio' || challengeType === 'workout'
+                    const isCardioWorkout = workoutCategory === 'cardio' || workoutCategory.includes('cardio')
+                    
+                    // For cardio challenges, check if workout is cardio
+                    if (isCardioChallenge && !isCardioWorkout) {
+                      console.log(`⏭️ [Challenge Progress] Skipping cardio challenge "${ch.title}" - workout is not cardio (${workoutCategory})`)
+                      continue
+                    }
+                    
+                    console.log(`✅ [Challenge Progress] Processing challenge: "${ch.title}" (${ch.id}, type: ${ch.type})`)
                     let increment = 0
                     let newCurrent = uc.currentValue || 0
                     const unit = (ch.targetUnit || '').toLowerCase()
@@ -3391,10 +3646,10 @@ useEffect(() => {
                     const isDayBased = mode === 'days' || (!isMinuteBased && !isCalBased && !isCountBased && !isDistanceBased && typeof ch.duration === 'number' && ch.duration > 1)
 
                     if (isMinuteBased) {
-                      increment = Math.max(0, Math.min(sessionTime / 60, ch.targetValue))
+                      increment = Math.max(0, Math.min(sessionTime / 60, ch.targetValue || sessionTime / 60))
                       newCurrent = newCurrent + increment
                     } else if (isCalBased) {
-                      increment = Math.max(0, Math.min(((selectedWorkout as any).calories || 0), ch.targetValue))
+                      increment = Math.max(0, Math.min(((selectedWorkout as any).calories || 0), ch.targetValue || ((selectedWorkout as any).calories || 0)))
                       newCurrent = newCurrent + increment
                     } else if (isCountBased) {
                       increment = 1
@@ -3409,59 +3664,70 @@ useEffect(() => {
                       increment = 1
                       newCurrent = Math.min((uc.currentValue || 0) + 1, ch.duration || 1)
                     } else {
-                      // Fallback count
-                      increment = 1
-                      newCurrent = newCurrent + increment
+                      // Fallback: for cardio challenges, use minutes
+                      if (isCardioChallenge && sessionTime > 0) {
+                        increment = Math.max(0, Math.min(sessionTime / 60, ch.targetValue || sessionTime / 60))
+                        newCurrent = newCurrent + increment
+                      } else {
+                        increment = 1
+                        newCurrent = newCurrent + increment
+                      }
                     }
 
-                    if (increment <= 0) continue
+                    if (increment <= 0) {
+                      console.log(`⏭️ [Challenge Progress] Skipping challenge "${ch.title}" - increment is 0`)
+                      continue
+                    }
 
                     const denominator = isDayBased ? (ch.duration || 1) : (ch.targetValue || 1)
                     const progressPct = Math.min(100, (newCurrent / denominator) * 100)
                     const maybePoints = progressPct >= 100 ? ((ch as any).rewardPoints ?? 100) : undefined
-                    console.log('[Challenge Progress] update', { challengeId: ch.id, userChallengeId: uc.id, increment, newCurrent, progressPct, maybePoints })
+                    console.log('📊 [Challenge Progress] Fallback update:', { 
+                      challengeId: ch.id, 
+                      challengeTitle: ch.title,
+                      challengeType: ch.type,
+                      userChallengeId: uc.id, 
+                      increment, 
+                      newCurrent, 
+                      progressPct,
+                      targetValue: ch.targetValue,
+                      targetUnit: ch.targetUnit,
+                      mode: mode || 'auto-detect',
+                      sessionTime,
+                      workoutCategory: (selectedWorkout as any)?.category
+                    })
+                    // Validate userChallengeId format
+                    let validUserChallengeId = uc.id
+                    if (!uc.id.includes(':')) {
+                      console.warn('⚠️ [Challenge Progress] Invalid userChallengeId format:', uc.id, '- Attempting to correct')
+                      validUserChallengeId = user?.uid ? `${user.uid}:${ch.id}` : uc.id
+                      console.log('🔧 [Challenge Progress] Using corrected ID:', validUserChallengeId)
+                    }
+                    
                     try {
-                    await updateProgress(uc.id, progressPct, newCurrent, maybePoints)
-                      console.log('[Challenge Progress] updated OK')
+                      console.log('🔄 [Challenge Progress] Calling updateProgress (fallback) with:', {
+                        userChallengeId: validUserChallengeId,
+                        progress: progressPct,
+                        currentValue: newCurrent,
+                        points: maybePoints
+                      })
+                      await updateProgress(validUserChallengeId, progressPct, newCurrent, maybePoints)
+                      console.log('✅ [Challenge Progress] Fallback update OK - Progress:', progressPct + '%', 'CurrentValue:', newCurrent, 'Target:', ch.targetValue)
                     } catch (err) {
-                      console.error('[Challenge Progress] update failed', err)
+                      console.error('❌ [Challenge Progress] Fallback update failed:', err)
+                      console.error('❌ [Challenge Progress] Error details:', {
+                        userChallengeId: validUserChallengeId,
+                        challengeId: ch.id,
+                        error: err instanceof Error ? err.message : String(err)
+                      })
                     }
 
-                    // Always save a workout record for this session (ensures collection/doc exists)
-                    if (user?.uid) {
-                      try {
-                        await firebaseService.addCompletedUserWorkout(user.uid, ch.id, {
-                          date: new Date(),
-                          durationSec: sessionTime,
-                          calories: (selectedWorkout as any)?.calories || 0,
-                          title: (selectedWorkout as any)?.title || ch.title,
-                          increment,
-                          currentValue: newCurrent,
-                          progress: progressPct,
-                        })
-                        wroteHistory = true
-                      } catch (err) {
-                        console.error('addCompletedUserWorkout error', err)
-                    }
+                    // Note: We don't call addCompletedUserWorkout here to avoid creating duplicate workout entries
+                    // Progress is already updated via updateProgress above
+                    console.log('✅ [Challenge Progress] Progress updated via fallback scan, skipping workout history creation')
                   }
-                  }
-                  // Fallback: ensure at least one record is written for challenge workouts
-                  const swAny: any = selectedWorkout as any
-                  if (!wroteHistory && swAny?.isChallenge && swAny?.challengeId && user?.uid) {
-                    try {
-                      await firebaseService.addCompletedUserWorkout(user.uid, swAny.challengeId, {
-                        date: new Date(),
-                        durationSec: sessionTime,
-                        calories: swAny?.calories || 0,
-                        title: swAny?.title || 'Challenge Workout',
-                        increment: 0,
-                        currentValue: 0,
-                        progress: 0,
-                      })
-                    } catch (err) {
-                      console.error('fallback addCompletedUserWorkout error', err)
-                    }
-                  }
+                  // Removed all addCompletedUserWorkout calls to prevent creating duplicate workout entries
+                  // Progress is already handled by updateProgress calls above
                 } catch (err) {
                   console.error('Error updating challenge progress & history', err)
                 }
@@ -3737,7 +4003,7 @@ useEffect(() => {
                             )}
                             {difficulty !== 'N/A' && (
                               <Chip 
-                                label={difficulty} 
+                                label={translateDifficulty(difficulty)} 
                                 size="small" 
                                 sx={{ 
                                   height: 20,

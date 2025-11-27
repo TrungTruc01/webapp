@@ -245,7 +245,18 @@ export const useUserChallenges = () => {
     }
   }, []);
 
-  return { userChallenges, loading, error, joinChallenge, updateProgress };
+  const leaveChallenge = useCallback(async (challengeId: string) => {
+    if (!user) throw new Error('User not authenticated');
+    try {
+      await firebaseService.leaveChallenge(user.uid, challengeId);
+      setUserChallenges(prev => prev.filter(uc => uc.challengeId !== challengeId));
+    } catch (err) {
+      console.error('Error leaving challenge:', err);
+      throw err;
+    }
+  }, [user]);
+
+  return { userChallenges, loading, error, joinChallenge, updateProgress, leaveChallenge };
 };
 
 // ==================== ACTIVITY LOGS HOOKS ====================

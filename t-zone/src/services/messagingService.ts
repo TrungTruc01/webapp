@@ -8,7 +8,7 @@ import { db } from '../lib/firebase'
 // VAPID key should be a base64 URL-safe string, typically 87 characters long
 const VAPID_KEY = 
   (import.meta.env?.VITE_FCM_VAPID_KEY as string) || 
-  'BHpGKr-q-vG6WfXihzI9zG2e8UDySJg9plsee9Sd8ncDUNMpCIJi1YfpsxYNuwZDd7DcZhTOjTGFCJeUDHDDF_s'
+  'BJt3FFrnNFqzXM6DEdUepu_qE541Q6RQ6dKN_mlytAim2LI_GuqW5twun0shcI-OCDqJp1yLgdw8iBCDhfoXL0s'
 
 // Validate VAPID key format
 function isValidVAPIDKey(key: string): boolean {

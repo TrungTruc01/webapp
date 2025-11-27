@@ -745,31 +745,23 @@ export function RunActivity() {
         {/* Bottom Start Bar like screenshot */}
         {!isRunning && (
           <Box sx={{ position: 'fixed', left: 0, right: 0, bottom: 12, px: 2, zIndex: 1300 }}>
-            <Stack direction="row" alignItems="center" spacing={2}>
-              <Box sx={{ width: 64, height: 64, borderRadius: '16px', background: 'rgba(13,15,20,0.8)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#F0F0F0' }}>
-                <PlaceOutlined />
-              </Box>
-              <Button
-                fullWidth
-                onClick={!isRunning ? handleStart : handlePause}
-                sx={{
-                  py: 2,
-                  borderRadius: '16px',
-                  background: '#22c55e',
-                  color: '#fff',
-                  fontWeight: 800,
-                  fontSize: '16px',
-                  textTransform: 'none',
-                  boxShadow: '0 8px 20px rgba(34,197,94,0.45)',
-                  '&:hover': { background: '#16a34a' }
-                }}
-              >
-                {!isRunning ? 'Bắt đầu' : (isPaused ? 'Tiếp tục' : 'Tạm dừng')}
-              </Button>
-              <Box sx={{ width: 64, height: 64, borderRadius: '16px', background: 'rgba(13,15,20,0.8)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#F0F0F0' }}>
-                <DirectionsRun />
-              </Box>
-            </Stack>
+            <Button
+              fullWidth
+              onClick={!isRunning ? handleStart : handlePause}
+              sx={{
+                py: 2,
+                borderRadius: '16px',
+                background: '#22c55e',
+                color: '#fff',
+                fontWeight: 800,
+                fontSize: '16px',
+                textTransform: 'none',
+                boxShadow: '0 8px 20px rgba(34,197,94,0.45)',
+                '&:hover': { background: '#16a34a' }
+              }}
+            >
+              {!isRunning ? 'Bắt đầu' : (isPaused ? 'Tiếp tục' : 'Tạm dừng')}
+            </Button>
           </Box>
         )}
 
