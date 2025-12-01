@@ -48,45 +48,6 @@ CREATE TABLE IF NOT EXISTS user_surveys (
     UNIQUE KEY unique_user_survey (user_id)
 );
 
--- Bảng lưu lịch sử thay đổi survey (optional)
-CREATE TABLE IF NOT EXISTS survey_history (
-    id INT PRIMARY KEY AUTO_INCREMENT,
-    user_id VARCHAR(255) NOT NULL,
-    survey_id INT NOT NULL,
-    action ENUM('created', 'updated', 'completed', 'skipped') NOT NULL,
-    changes JSON, -- Lưu các thay đổi
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    
-    FOREIGN KEY (survey_id) REFERENCES user_surveys(id) ON DELETE CASCADE,
-    INDEX idx_user_id (user_id),
-    INDEX idx_survey_id (survey_id),
-    INDEX idx_action (action),
-    INDEX idx_created_at (created_at)
-);
-
--- Bảng thống kê survey (optional)
-CREATE TABLE IF NOT EXISTS survey_statistics (
-    id INT PRIMARY KEY AUTO_INCREMENT,
-    date DATE NOT NULL,
-    total_surveys INT DEFAULT 0,
-    completed_surveys INT DEFAULT 0,
-    skipped_surveys INT DEFAULT 0,
-    avg_completion_time INT DEFAULT 0, -- seconds
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    
-    UNIQUE KEY unique_date (date),
-    INDEX idx_date (date)
-);
-
--- Insert sample data (optional)
-INSERT INTO user_surveys (
-    user_id, gender, age, height_cm, weight_kg, activity_level, 
-    diet_type, eating_habits, goals, survey_completed
-) VALUES (
-    'sample-user-1', 'male', 25, 175, 70.5, 'moderate',
-    'normal', '["cook_at_home", "meal_prep"]', '["weight_loss", "muscle_gain"]', TRUE
-) ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
-
 -- Views để dễ query
 CREATE OR REPLACE VIEW survey_summary AS
 SELECT 

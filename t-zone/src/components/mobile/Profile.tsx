@@ -11,7 +11,7 @@ import EditIcon from '@mui/icons-material/Edit'
 import DeleteIcon from '@mui/icons-material/Delete'
 import { PieChart, Pie, Cell } from 'recharts'
 import { useNavigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useUserProfile, useAuth } from '../../hooks/useFirebase'
 import { useUserData } from '../../services/userData'
 import { collection, query, where, getDocs, addDoc, updateDoc, deleteDoc, doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore'
@@ -98,6 +98,12 @@ export function Profile() {
     startDate: new Date().toISOString().split('T')[0],
     endDate: ''
   })
+
+  // Completion banner state
+  const [completionMessage, setCompletionMessage] = useState<string | null>(null)
+  const [showCompletionBanner, setShowCompletionBanner] = useState(false)
+  const completedPlanIdsRef = useRef<Set<string>>(new Set())
+  const completedGoalIdsRef = useRef<Set<string>>(new Set())
 
   const levelColor = currentLevel?.color || '#10b981'
   const avatarBorderColor = alpha(levelColor, 0.5)
@@ -443,6 +449,50 @@ export function Profile() {
     fetchGoals()
   }, [user?.uid])
 
+  // Detect newly completed plans/goals to show celebration banner
+  useEffect(() => {
+    if (!user?.uid) return
+
+    let newMessage: string | null = null
+
+    // Plans: check for newly completed (progress >= 100)
+    for (const plan of plans) {
+      const id = String(plan.id)
+      const progress = Number(plan.currentProgress || 0)
+      if (progress >= 100 && !completedPlanIdsRef.current.has(id)) {
+        completedPlanIdsRef.current.add(id)
+        newMessage = `Tuyệt vời! Bạn vừa hoàn thành kế hoạch "${plan.title}". Hãy tự thưởng cho mình và đặt kế hoạch mới nhé!`
+        break
+      }
+    }
+
+    // Goals: if no new plan message, check newly completed goals
+    if (!newMessage) {
+      for (const goal of personalGoals) {
+        const id = String(goal.id)
+        const progress = Number(goal.progress || 0)
+        if (progress >= 100 && !completedGoalIdsRef.current.has(id)) {
+          completedGoalIdsRef.current.add(id)
+          newMessage = `Xuất sắc! Mục tiêu "${goal.title}" đã được hoàn thành. Đừng quên duy trì thói quen tốt này nhé!`
+          break
+        }
+      }
+    }
+
+    if (newMessage) {
+      setCompletionMessage(newMessage)
+      setShowCompletionBanner(true)
+    }
+  }, [plans, personalGoals, user?.uid])
+
+  // Auto-hide banner after a few seconds
+  useEffect(() => {
+    if (!showCompletionBanner) return
+    // Giữ thông báo lâu hơn để người dùng có thời gian đọc (12 giây)
+    const t = setTimeout(() => setShowCompletionBanner(false), 12000)
+    return () => clearTimeout(t)
+  }, [showCompletionBanner])
+
   function inferGoalFromId(id: string): number {
     switch ((id || '').toLowerCase()) {
       case '7days': return 7
@@ -509,6 +559,103 @@ export function Profile() {
 
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 0, pb: 10 }}>
+      {/* Completion Banner - floating AI-style notification (overlay, không đẩy layout) */}
+      {completionMessage && (
+        <Box
+          sx={{
+            position: 'fixed',
+            top: 12,
+            left: 0,
+            right: 0,
+            zIndex: 1300,
+            px: 2,
+            pt: 2,
+            pointerEvents: 'none' // để không chặn scroll nội dung phía sau
+          }}
+        >
+          <Collapse in={showCompletionBanner}>
+            <Paper
+              elevation={0}
+              sx={{
+                p: 2,
+                borderRadius: '18px',
+                background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.95), rgba(59, 130, 246, 0.9))',
+                border: '1px solid rgba(255,255,255,0.25)',
+                boxShadow: '0 14px 40px rgba(16, 185, 129, 0.45)',
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 1.5,
+                position: 'relative',
+                overflow: 'hidden',
+                pointerEvents: 'auto' // vẫn cho phép bấm nút đóng
+              }}
+            >
+              <Box
+                sx={{
+                  position: 'absolute',
+                  inset: 0,
+                  background:
+                    'radial-gradient(circle at top left, rgba(255,255,255,0.24), transparent 55%)',
+                  opacity: 0.7,
+                  pointerEvents: 'none'
+                }}
+              />
+              <Box
+                sx={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: '999px',
+                  background: 'linear-gradient(135deg, #22c55e, #10b981)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 0 18px rgba(34,197,94,0.8)',
+                  flexShrink: 0,
+                  position: 'relative'
+                }}
+              >
+                <Typography sx={{ fontSize: 22 }}>🤖</Typography>
+              </Box>
+              <Box sx={{ flex: 1, position: 'relative' }}>
+                <Typography
+                  variant="subtitle2"
+                  sx={{
+                    fontWeight: 800,
+                    fontSize: '15px',
+                    color: '#F9FAFB',
+                    mb: 0.4
+                  }}
+                >
+                  Có lên bạn ơi!
+                </Typography>
+                <Typography
+                  variant="body2"
+                  sx={{
+                    color: 'rgba(249,250,251,0.95)',
+                    fontSize: '13px',
+                    lineHeight: 1.5
+                  }}
+                >
+                  {completionMessage}
+                </Typography>
+              </Box>
+              <IconButton
+                size="small"
+                onClick={() => setShowCompletionBanner(false)}
+                sx={{
+                  position: 'absolute',
+                  top: 6,
+                  right: 6,
+                  color: 'rgba(249,250,251,0.8)'
+                }}
+              >
+                ✕
+              </IconButton>
+            </Paper>
+          </Collapse>
+        </Box>
+      )}
+
       {/* Modern Header with Blurred Background */}
       <Box sx={{ position: 'relative', mb: 3, mx: -2 }}>
         {/* Blurred Background */}

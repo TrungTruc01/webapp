@@ -233,7 +233,7 @@ export function Workout() {
     const workoutTypes = sessions.map(s => String(s.workoutType || '')).filter(Boolean)
     const hasCardio = workoutTypes.some(t => t.toLowerCase().includes('cardio'))
     const hasStrength = workoutTypes.some(t => t.toLowerCase().includes('strength'))
-
+    
     if (!hasCardio && hasStrength) {
       return buildMessageByMode({
         friendly: '💓 Bạn tập strength rất ổn! Thêm 15 phút cardio để cân bằng sức bền nhé!',
@@ -566,45 +566,45 @@ export function Workout() {
 
     // Instead of creating new workouts from challenges, mark existing workouts with challenge badge
     // Build challenge metadata map
-    const metaById: Record<string, any> = {}
-    if (Array.isArray(challenges)) {
-      for (const ch of challenges) metaById[ch.id] = ch
-    }
+        const metaById: Record<string, any> = {}
+        if (Array.isArray(challenges)) {
+          for (const ch of challenges) metaById[ch.id] = ch
+        }
     
     // Get joined challenge IDs
     const joinedChallengeIds = new Set<string>()
     if (Array.isArray(userChallenges) && userChallenges.length > 0) {
       userChallenges.forEach((uc) => {
-        const meta = metaById[uc.challengeId] || {}
-        const t = String(meta.type || '').toLowerCase()
-        const unit = String(meta.targetUnit || '').toLowerCase()
-        const mode = String((meta as any).progressMode || '').toLowerCase()
-        const title = String(meta.title || '').toLowerCase()
-        const description = String(meta.description || '').toLowerCase()
-        
-        // Hide running/cardio & meditation challenges from Workout screen
-        const isRunningType = 
-          t === 'running' || 
-          t === 'cardio' || 
-          mode === 'distance' || 
-          unit.includes('km') || 
-          unit === 'm' ||
-          unit === 'meter' ||
-          unit === 'meters' ||
-          title.includes('chạy') ||
-          title.includes('running') ||
-          title.includes('km') ||
-          description.includes('chạy') ||
-          description.includes('running') ||
-          description.includes('km')
-        
-        const isMeditationType = 
-          t === 'meditation' ||
-          title.includes('thiền') ||
-          title.includes('meditation') ||
-          description.includes('thiền') ||
-          description.includes('meditation')
-        
+            const meta = metaById[uc.challengeId] || {}
+            const t = String(meta.type || '').toLowerCase()
+            const unit = String(meta.targetUnit || '').toLowerCase()
+            const mode = String((meta as any).progressMode || '').toLowerCase()
+            const title = String(meta.title || '').toLowerCase()
+            const description = String(meta.description || '').toLowerCase()
+            
+            // Hide running/cardio & meditation challenges from Workout screen
+            const isRunningType = 
+              t === 'running' || 
+              t === 'cardio' || 
+              mode === 'distance' || 
+              unit.includes('km') || 
+              unit === 'm' ||
+              unit === 'meter' ||
+              unit === 'meters' ||
+              title.includes('chạy') ||
+              title.includes('running') ||
+              title.includes('km') ||
+              description.includes('chạy') ||
+              description.includes('running') ||
+              description.includes('km')
+            
+            const isMeditationType = 
+              t === 'meditation' ||
+              title.includes('thiền') ||
+              title.includes('meditation') ||
+              description.includes('thiền') ||
+              description.includes('meditation')
+            
         if (!isRunningType && !isMeditationType) {
           joinedChallengeIds.add(uc.challengeId)
         }
@@ -761,6 +761,7 @@ export function Workout() {
       setSessionTime(0)
       setExerciseStartTime(0)
       exerciseTimeRef.current = 0
+      setCompletedExercises([]) // Reset progress mỗi lần bắt đầu lại buổi tập
       setIsVideoReady(false) // Reset video ready state - sẽ được set khi video load xong
       
       // Initialize video URL
@@ -1164,15 +1165,18 @@ export function Workout() {
     }
   }
 
-  // Session timer - đếm tổng thời gian workout
-useEffect(() => {
-    if (isPlaying) {
-      const interval = setInterval(() => {
-        setSessionTime(prev => prev + 1)
-      }, 1000)
-      return () => clearInterval(interval)
-    }
-  }, [isPlaying])
+  // Session timer - chỉ chạy khi đang ở trong session, video đã sẵn sàng và hết phần chuẩn bị
+  useEffect(() => {
+    if (!showSession) return
+    if (!isPlaying) return
+    if (!isVideoReady) return
+    if (prepSecondsLeft > 0) return
+
+    const interval = setInterval(() => {
+      setSessionTime(prev => prev + 1)
+    }, 1000)
+    return () => clearInterval(interval)
+  }, [showSession, isPlaying, isVideoReady, prepSecondsLeft])
 
   // Exercise timer - đếm thời gian bài tập hiện tại
   // Chỉ bắt đầu timer khi video đã sẵn sàng để đồng bộ với video
@@ -1208,24 +1212,41 @@ useEffect(() => {
     autoCompleteTriggeredRef.current = false
   }, [currentExercise])
 
+  // Khi hết thời gian của 1 bài (theo dữ liệu video), tự đánh dấu hoàn thành
+  // và gọi handleCompleteExercise() để sang đúng 1 bài tiếp theo.
   useEffect(() => {
     if (!showSession || showSummary) return
     if (!selectedWorkout) return
-    
-    if (!getCurrentExercise) return
-    const current = getCurrentExercise
-    
+
+    const workout = selectedWorkout as any
+    const exercises = workout?.exercises
+    if (!Array.isArray(exercises) || exercises.length === 0) return
+    if (currentExercise < 0 || currentExercise >= exercises.length) return
+
+    const exercise = exercises[currentExercise]
+
+    const dataDuration =
+      typeof exercise.durationSeconds === 'number'
+        ? exercise.durationSeconds
+        : typeof exercise.duration === 'number'
+          ? exercise.duration * 60
+          : undefined
+
     const targetDurationSeconds =
-      current.calculatedDurationSeconds ??
-      (typeof current.duration === 'number' ? current.duration * 60 : DEFAULT_EXERCISE_DURATION_SECONDS)
-    
+      typeof dataDuration === 'number' && dataDuration > 0
+        ? dataDuration
+        : DEFAULT_EXERCISE_DURATION_SECONDS
+
     if (!targetDurationSeconds || targetDurationSeconds <= 0) return
+    if (exerciseStartTime <= 0) return
     if (prepSecondsLeft > 0) return
-    
+
     if (exerciseStartTime >= targetDurationSeconds && !autoCompleteTriggeredRef.current) {
+      // Đánh dấu 1 lần và dùng cùng flow với khi user bấm "Hoàn thành"
+      autoCompleteTriggeredRef.current = true
       handleCompleteExercise()
     }
-  }, [exerciseStartTime, prepSecondsLeft, showSession, showSummary, selectedWorkout, handleCompleteExercise])
+  }, [exerciseStartTime, prepSecondsLeft, showSession, showSummary, selectedWorkout, currentExercise, handleCompleteExercise])
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -1272,21 +1293,21 @@ useEffect(() => {
           ? exercise.duration * 60
           : undefined
 
+    // Thời gian chuẩn bị trước bài tập (đếm ngược 3s, 5s, ...)
     let prepSeconds = 0
-    let workDuration =
-      dataDuration ??
-      startBasedDuration ??
-      DEFAULT_EXERCISE_DURATION_SECONDS
 
-    if (startBasedDuration !== undefined && dataDuration !== undefined) {
-      const diff = startBasedDuration - dataDuration
-      if (diff >= 3 && diff <= PRE_EXERCISE_COUNTDOWN_SECONDS + 3) {
-        prepSeconds = Math.min(PRE_EXERCISE_COUNTDOWN_SECONDS, diff)
-        workDuration = dataDuration
-      } else {
-        workDuration = dataDuration
-      }
-    } else if (startBasedDuration !== undefined) {
+    // Ưu tiên:
+    // 1. durationSeconds nếu admin cấu hình rõ bằng giây
+    // 2. Nếu không có, lấy chênh lệch startTime giữa bài hiện tại và bài tiếp theo (đồng bộ đúng với video)
+    // 3. Cuối cùng fallback về DEFAULT_EXERCISE_DURATION_SECONDS
+    let workDuration = DEFAULT_EXERCISE_DURATION_SECONDS
+
+    if (dataDuration !== undefined) {
+      workDuration = dataDuration
+    }
+
+    if (startBasedDuration !== undefined) {
+      // Nếu có startTime trong video thì luôn ưu tiên dùng để khớp chính xác với video
       workDuration = startBasedDuration
     }
 
@@ -1307,9 +1328,20 @@ useEffect(() => {
     if (!selectedWorkout) return 0
     const totalExercises = (selectedWorkout as any)?.exercises?.length || 1
     if (totalExercises === 0) return 0
-    
-    const completedCount = Math.min(currentExercise, totalExercises)
+
+    const uniqueCompleted = Array.from(new Set(completedExercises)).filter(
+      (idx) => typeof idx === 'number' && idx >= 0 && idx < totalExercises
+    )
+    const completedCount = Math.min(uniqueCompleted.length, totalExercises)
+
     return (completedCount / totalExercises) * 100
+  }
+
+  const getCurrentExerciseIndexForDisplay = () => {
+    if (!selectedWorkout) return 1
+    const totalExercises = (selectedWorkout as any)?.exercises?.length || 1
+    if (totalExercises === 0) return 1
+    return Math.min(currentExercise + 1, totalExercises)
   }
 
   // Calculate video segments based on exercise durations and startTime
@@ -2402,10 +2434,10 @@ useEffect(() => {
                             {workout.duration}p
                           </Typography>
                         </Stack>
-                        <Chip
+                          <Chip
                           label={translateDifficulty(workout.difficulty)}
-                          size="small"
-                          sx={{
+                            size="small"
+                            sx={{
                             background: translateDifficulty(workout.difficulty) === 'Cơ bản' ? 'linear-gradient(135deg, #00FFB2, #00DFA2)' : 
                                       translateDifficulty(workout.difficulty) === 'Trung bình' ? 'linear-gradient(135deg, rgba(242,201,76,0.85), rgba(224,166,75,0.85))' : 
                                       'linear-gradient(135deg, #FF56C1, #FF1493)',
@@ -3089,17 +3121,17 @@ useEffect(() => {
                       </Typography>
                     </Stack>
                   ) : (
-                    <Typography 
-                      variant="h1" 
-                      fontWeight={600} 
-                      sx={{ 
-                        color: '#2ECC71', 
+                    <Typography
+                      variant="h1"
+                      fontWeight={600}
+                      sx={{
+                        color: '#2ECC71',
                         fontSize: '56px',
                         letterSpacing: '2px',
                         fontFamily: 'monospace'
                       }}
                     >
-                      {formatTime(Math.floor(exerciseStartTime))}
+                      {formatTime(sessionTime)}
                     </Typography>
                   )}
                 </Box>
@@ -3172,7 +3204,7 @@ useEffect(() => {
                 <Box>
                   <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 1 }}>
                     <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
-                      Bài {Math.min(currentExercise + 1, (selectedWorkout as any)?.exercises?.length || 1)}/{(selectedWorkout as any)?.exercises?.length || 0}
+                      Bài {getCurrentExerciseIndexForDisplay()}/{(selectedWorkout as any)?.exercises?.length || 0}
                     </Typography>
                     <Typography variant="body2" sx={{ color: '#2ECC71', fontWeight: 700, fontSize: '13px' }}>
                       {Math.round(getProgress())}%
@@ -3220,7 +3252,16 @@ useEffect(() => {
                   
                   <Button
                     variant="outlined"
-                    onClick={() => setShowSession(false)}
+                    onClick={() => {
+                      // Kết thúc buổi tập thủ công: đóng session và reset trạng thái
+                      setShowSession(false)
+                      setIsPlaying(false)
+                      setCurrentExercise(0)
+                      setSessionTime(0)
+                      setExerciseStartTime(0)
+                      exerciseTimeRef.current = 0
+                      setCompletedExercises([])
+                    }}
                     sx={{
                       borderColor: '#e74c3c',
                       borderWidth: 1.5,
@@ -3669,8 +3710,8 @@ useEffect(() => {
                         increment = Math.max(0, Math.min(sessionTime / 60, ch.targetValue || sessionTime / 60))
                         newCurrent = newCurrent + increment
                       } else {
-                        increment = 1
-                        newCurrent = newCurrent + increment
+                      increment = 1
+                      newCurrent = newCurrent + increment
                       }
                     }
 
@@ -3707,13 +3748,13 @@ useEffect(() => {
                     try {
                       console.log('🔄 [Challenge Progress] Calling updateProgress (fallback) with:', {
                         userChallengeId: validUserChallengeId,
-                        progress: progressPct,
+                          progress: progressPct,
                         currentValue: newCurrent,
                         points: maybePoints
-                      })
+                        })
                       await updateProgress(validUserChallengeId, progressPct, newCurrent, maybePoints)
                       console.log('✅ [Challenge Progress] Fallback update OK - Progress:', progressPct + '%', 'CurrentValue:', newCurrent, 'Target:', ch.targetValue)
-                    } catch (err) {
+                      } catch (err) {
                       console.error('❌ [Challenge Progress] Fallback update failed:', err)
                       console.error('❌ [Challenge Progress] Error details:', {
                         userChallengeId: validUserChallengeId,

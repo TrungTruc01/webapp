@@ -104,28 +104,28 @@ function ChallengeCard({ item, onJoin, onLeave, onComplete }: { item: ChallengeI
   
   return (
     <Box sx={{ position: 'relative' }}>
-      <Paper 
-        elevation={0}
-        sx={{ 
-          p: 2,
-          borderRadius: '20px',
-          background: item.joined 
-            ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)'
-            : 'linear-gradient(135deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%)',
-          backdropFilter: 'blur(16px)',
-          border: item.joined 
-            ? '1px solid rgba(16, 185, 129, 0.3)'
-            : '1px solid rgba(255,255,255,0.1)',
-          transition: 'all 0.3s ease',
-          '&:hover': {
-            transform: 'translateY(-2px)',
-            boxShadow: item.joined
-              ? '0 12px 30px rgba(16, 185, 129, 0.25)'
-              : '0 12px 30px rgba(255,255,255,0.1)',
-            borderColor: item.joined ? 'rgba(16, 185, 129, 0.5)' : 'rgba(255,255,255,0.2)'
-          }
-        }}
-      >
+    <Paper 
+      elevation={0}
+      sx={{ 
+        p: 2,
+        borderRadius: '20px',
+        background: item.joined 
+          ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.2) 0%, rgba(20, 184, 166, 0.1) 100%)'
+          : 'linear-gradient(135deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0.05) 100%)',
+        backdropFilter: 'blur(16px)',
+        border: item.joined 
+          ? '1px solid rgba(16, 185, 129, 0.3)'
+          : '1px solid rgba(255,255,255,0.1)',
+        transition: 'all 0.3s ease',
+        '&:hover': {
+          transform: 'translateY(-2px)',
+          boxShadow: item.joined
+            ? '0 12px 30px rgba(16, 185, 129, 0.25)'
+            : '0 12px 30px rgba(255,255,255,0.1)',
+          borderColor: item.joined ? 'rgba(16, 185, 129, 0.5)' : 'rgba(255,255,255,0.2)'
+        }
+      }}
+    >
       <Stack direction="row" spacing={2} alignItems="flex-start">
         {/* Image or Icon with Difficulty */}
         <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1.2, flexShrink: 0 }}>
@@ -182,19 +182,19 @@ function ChallengeCard({ item, onJoin, onLeave, onComplete }: { item: ChallengeI
               )}
             </Box>
           ) : (
-            <Box sx={{ 
-              width: 60, 
-              height: 60,
-              borderRadius: '16px',
-              background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '28px',
-              border: '2px solid rgba(16, 185, 129, 0.4)',
-              boxShadow: item.joined ? '0 0 20px rgba(16, 185, 129, 0.4)' : 'none',
-            }}>
-              {challengeIcon}
+        <Box sx={{ 
+          width: 60, 
+          height: 60,
+          borderRadius: '16px',
+          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.3), rgba(20, 184, 166, 0.2))',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '28px',
+          border: '2px solid rgba(16, 185, 129, 0.4)',
+          boxShadow: item.joined ? '0 0 20px rgba(16, 185, 129, 0.4)' : 'none',
+        }}>
+          {challengeIcon}
             </Box>
           )}
           {/* Difficulty display */}
@@ -415,21 +415,21 @@ function ChallengeCard({ item, onJoin, onLeave, onComplete }: { item: ChallengeI
       >
         {Array.isArray(item.tasks) && item.tasks.length > 0 && (
           <Box sx={{ pl: 0.5, mb: 1.5 }}>
-            {item.tasks.map((t, i) => (
-              <Stack key={i} direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-                <Typography variant="caption" sx={{ color: '#10b981' }}>•</Typography>
-                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.85)' }}>
-                  {t.title}
-                </Typography>
-                {t.targetValue !== undefined && (
-                  <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>
-                    – {t.targetValue} {String(t.targetUnit || '').toLowerCase()}
-                  </Typography>
-                )}
-              </Stack>
-            ))}
-          </Box>
-        )}
+                {item.tasks.map((t, i) => (
+                  <Stack key={i} direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
+                    <Typography variant="caption" sx={{ color: '#10b981' }}>•</Typography>
+                    <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.85)' }}>
+                      {t.title}
+                    </Typography>
+                    {t.targetValue !== undefined && (
+                      <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)' }}>
+                        – {t.targetValue} {String(t.targetUnit || '').toLowerCase()}
+                      </Typography>
+                    )}
+                  </Stack>
+                ))}
+              </Box>
+            )}
         {(item.progress || 0) >= 100 && (
           <Button
             size="small"
@@ -478,7 +478,7 @@ function ChallengeCard({ item, onJoin, onLeave, onComplete }: { item: ChallengeI
         >
           Hủy tham gia
         </Button>
-      </Box>
+          </Box>
     )}
     
     {/* Image Dialog */}
@@ -596,7 +596,7 @@ function ChallengeCard({ item, onJoin, onLeave, onComplete }: { item: ChallengeI
                 }}
               />
             )}
-          </Box>
+        </Box>
         )}
       </DialogContent>
     </Dialog>

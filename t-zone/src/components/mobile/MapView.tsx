@@ -68,6 +68,8 @@ interface MapViewProps {
   controlledCenter?: LatLngTuple | null
   controlledZoom?: number | null
   onViewChange?: (v: { center: LatLngTuple, zoom: number }) => void
+  /** callback when location error occurs */
+  onLocationError?: (error: GeolocationPositionError) => void
 }
 
 // interface RoutePoint {
@@ -83,7 +85,7 @@ interface LocationState {
   timestamp: number
 }
 
-export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRouteUpdate, bottomPadding = 0, topPadding = 0, onMapTap, centerOnUserKey, mapStyle = 'standard', controlledCenter = null, controlledZoom = null, onViewChange }: MapViewProps) {
+export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRouteUpdate, bottomPadding = 0, topPadding = 0, onMapTap, centerOnUserKey, mapStyle = 'standard', controlledCenter = null, controlledZoom = null, onViewChange, onLocationError }: MapViewProps) {
   const [currentLocation, setCurrentLocation] = useState<LocationState | null>(null)
   const [route, setRoute] = useState<LatLngTuple[]>([])
   const [startLocation, setStartLocation] = useState<LatLngTuple | null>(null)
@@ -93,6 +95,9 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
   const startLocationRef = useRef<LatLngTuple | null>(null)
   const lastAcceptedTimestampRef = useRef<number | null>(null)
   const mapRef = useRef<any>(null)
+  const getLocationRetryCountRef = useRef<number>(0)
+  const getLocationRetryTimeoutRef = useRef<number | null>(null)
+  const isGettingLocationRef = useRef<boolean>(false)
 
   // Calculate distance between two points using Haversine formula
   const calculateDistance = useCallback((lat1: number, lon1: number, lat2: number, lon2: number): number => {
@@ -111,7 +116,17 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
   // Watch position for continuous tracking
   const watchPosition = useCallback(() => {
     if (!navigator.geolocation) {
-      console.error('Geolocation is not supported')
+      const errorMsg = 'Trình duyệt không hỗ trợ định vị GPS'
+      console.error(errorMsg)
+      // Create a mock error object for the callback
+      const mockError = {
+        code: 0,
+        message: errorMsg,
+        PERMISSION_DENIED: 1,
+        POSITION_UNAVAILABLE: 2,
+        TIMEOUT: 3
+      } as GeolocationPositionError
+      onLocationError?.(mockError)
       return
     }
 
@@ -169,16 +184,33 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
       },
       (error) => {
         console.error('Error watching position:', error)
+        let errorMessage = 'Không thể lấy vị trí GPS. '
+        
+        switch (error.code) {
+          case error.PERMISSION_DENIED:
+            errorMessage += 'Vui lòng cấp quyền truy cập vị trí cho ứng dụng trong cài đặt trình duyệt.'
+            break
+          case error.POSITION_UNAVAILABLE:
+            errorMessage += 'Vị trí không khả dụng. Vui lòng thử lại ở nơi có tín hiệu GPS tốt hơn (ngoài trời).'
+            break
+          case error.TIMEOUT:
+            errorMessage += 'Định vị GPS quá thời gian. Vui lòng kiểm tra kết nối và thử lại.'
+            break
+          default:
+            errorMessage += 'Lỗi không xác định. Vui lòng thử lại.'
+        }
+        
+        onLocationError?.(error)
       },
       {
         enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 5000
+        timeout: 20000, // Tăng timeout lên 20 giây
+        maximumAge: 10000 // Cho phép dùng vị trí cũ trong 10 giây
       }
     )
 
     watchIdRef.current = id
-  }, [onLocationUpdate, onDistanceUpdate, onRouteUpdate, calculateDistance])
+  }, [onLocationUpdate, onDistanceUpdate, onRouteUpdate, calculateDistance, onLocationError])
 
   // Clear watch
   const clearWatch = useCallback(() => {
@@ -188,15 +220,43 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
     }
   }, [])
 
-  // Get current location
+  // Get current location with retry logic
   const getCurrentLocation = useCallback(() => {
-    if (!navigator.geolocation) {
-      console.error('Geolocation is not supported by this browser')
+    // Tránh gọi nhiều lần đồng thời
+    if (isGettingLocationRef.current) {
+      console.log('[MapView] Already getting location, skipping...')
       return
     }
 
+    if (!navigator.geolocation) {
+      const errorMsg = 'Trình duyệt không hỗ trợ định vị GPS'
+      console.error(errorMsg)
+      // Create a mock error object for the callback
+      const mockError = {
+        code: 0,
+        message: errorMsg,
+        PERMISSION_DENIED: 1,
+        POSITION_UNAVAILABLE: 2,
+        TIMEOUT: 3
+      } as GeolocationPositionError
+      onLocationError?.(mockError)
+      return
+    }
+
+    // Clear any existing retry timeout
+    if (getLocationRetryTimeoutRef.current) {
+      clearTimeout(getLocationRetryTimeoutRef.current)
+      getLocationRetryTimeoutRef.current = null
+    }
+
+    isGettingLocationRef.current = true
+    console.log(`[MapView] Getting current location... (attempt ${getLocationRetryCountRef.current + 1})`)
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        isGettingLocationRef.current = false
+        console.log('[MapView] ✅ Got current location:', position.coords)
+        getLocationRetryCountRef.current = 0 // Reset retry count on success
+        
         const { latitude, longitude, accuracy, speed } = position.coords
         const location: LocationState = {
           latitude,
@@ -206,6 +266,9 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
           timestamp: position.timestamp
         }
         setCurrentLocation(location)
+        
+        // Notify parent component about location update
+        setTimeout(() => { onLocationUpdate?.(position) }, 0)
 
         if (!startLocationRef.current && isRunning) {
           const first = [latitude, longitude] as LatLngTuple
@@ -214,19 +277,70 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
         }
       },
       (error) => {
-        console.error('Error getting location:', error)
+        isGettingLocationRef.current = false
+        console.error('[MapView] ❌ Error getting location:', error)
+        getLocationRetryCountRef.current++
+        
+        // Retry logic: retry up to 3 times for TIMEOUT or POSITION_UNAVAILABLE
+        const shouldRetry = getLocationRetryCountRef.current < 3 && 
+                           (error.code === error.TIMEOUT || error.code === error.POSITION_UNAVAILABLE)
+        
+        if (shouldRetry) {
+          const retryDelay = getLocationRetryCountRef.current * 2000 // 2s, 4s, 6s
+          console.log(`[MapView] Retrying in ${retryDelay}ms...`)
+          getLocationRetryTimeoutRef.current = window.setTimeout(() => {
+            isGettingLocationRef.current = false // Reset flag before retry
+            getCurrentLocation()
+          }, retryDelay)
+        } else {
+          // Stop retrying and show error
+          let errorMessage = 'Không thể lấy vị trí GPS. '
+          
+          switch (error.code) {
+            case error.PERMISSION_DENIED:
+              errorMessage += 'Vui lòng cấp quyền truy cập vị trí cho ứng dụng trong cài đặt trình duyệt.'
+              break
+            case error.POSITION_UNAVAILABLE:
+              errorMessage += 'Vị trí không khả dụng. Vui lòng thử lại ở nơi có tín hiệu GPS tốt hơn (ngoài trời).'
+              break
+            case error.TIMEOUT:
+              errorMessage += 'Định vị GPS quá thời gian sau nhiều lần thử. Vui lòng kiểm tra kết nối và thử lại.'
+              break
+            default:
+              errorMessage += 'Lỗi không xác định. Vui lòng thử lại.'
+          }
+          
+          onLocationError?.(error)
+        }
       },
       {
         enableHighAccuracy: true,
-        timeout: 15000,
-        maximumAge: 30000
+        timeout: 20000, // Tăng timeout lên 20 giây
+        maximumAge: 60000 // Cho phép dùng vị trí cũ trong 60 giây
       }
     )
-  }, [isRunning])
+  }, [isRunning, onLocationError, onLocationUpdate])
 
   useEffect(() => {
-    getCurrentLocation()
-  }, [getCurrentLocation])
+    // Reset retry count when component mounts
+    getLocationRetryCountRef.current = 0
+    isGettingLocationRef.current = false
+    
+    // Chỉ gọi getCurrentLocation một lần khi mount
+    if (!currentLocation) {
+      getCurrentLocation()
+    }
+    
+    // Cleanup retry timeout on unmount
+    return () => {
+      if (getLocationRetryTimeoutRef.current) {
+        clearTimeout(getLocationRetryTimeoutRef.current)
+        getLocationRetryTimeoutRef.current = null
+      }
+      isGettingLocationRef.current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []) // Chỉ chạy một lần khi mount
 
   const wasRunningRef = useRef<boolean>(false)
   useEffect(() => {
@@ -246,21 +360,27 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
       watchPosition()
     } else {
       clearWatch()
+      // Khi không chạy, vẫn thử lấy vị trí một lần để hiển thị trên map
+      // Nhưng chỉ khi chưa có vị trí và chưa đang lấy vị trí
+      if (!currentLocation && !isGettingLocationRef.current) {
+        getCurrentLocation()
+      }
     }
 
     return () => {
       clearWatch()
     }
-  }, [isRunning, watchPosition, clearWatch])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRunning, watchPosition, clearWatch]) // Bỏ currentLocation và getCurrentLocation khỏi dependencies
 
   // Center map from controlled props (parent-driven)
+  // Khi controlledCenter thay đổi, update map theo giá trị từ parent
   useEffect(() => {
     if (!mapRef.current || !controlledCenter) return
     
     try {
       const map = mapRef.current
-      // Check if map is still valid
-      if (!map || !map._container || !map._container._leaflet_pos) return
+      if (!map) return
       
       const targetZoom = controlledZoom ?? map.getZoom()
       map.setView([controlledCenter[0], controlledCenter[1]], targetZoom)
@@ -269,16 +389,18 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
     }
   }, [controlledCenter, controlledZoom])
 
-  // Center map on current location with vertical offset to account for bottom overlay (only when not controlled)
+  // Center map on current location with vertical offset to account for bottom overlay
+  // Luôn center vào vị trí hiện tại mỗi khi currentLocation thay đổi (KHÔNG gọi onViewChange để tránh loop)
   useEffect(() => {
-    if (!currentLocation || !mapRef.current || controlledCenter) return
+    if (!currentLocation || !mapRef.current) return
     
     try {
       const map = mapRef.current
-      // Check if map is still valid
-      if (!map || !map._container || !map._container._leaflet_pos) return
+      if (!map) return
       
-      map.setView([currentLocation.latitude, currentLocation.longitude], 16)
+      console.log('[MapView] ✅ Centering map on current location:', currentLocation.latitude, currentLocation.longitude, 'accuracy:', currentLocation.accuracy)
+      map.setView([currentLocation.latitude, currentLocation.longitude], 16, { animate: true })
+
       if (bottomPadding > 0 || topPadding > 0) {
         const netPadding = bottomPadding - topPadding
         const offsetY = Math.round((netPadding / 2) * -1)
@@ -287,7 +409,7 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
     } catch (error) {
       console.warn('[MapView] Error centering on location:', error)
     }
-  }, [currentLocation, bottomPadding, topPadding, controlledCenter])
+  }, [currentLocation, bottomPadding, topPadding])
 
   // Notify parent about route changes after render
   useEffect(() => {
@@ -393,22 +515,29 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
     }
   }, [onMapTap])
 
-  // Center on user when requested by parent
+  // Center on user when requested by parent (centerOnUserKey changes)
+  // Nếu chưa có currentLocation, sẽ gọi getCurrentLocation để lấy vị trí trước
+  // Không gọi onViewChange để tránh loop với parent
   useEffect(() => {
     if (!centerOnUserKey) return
-    if (currentLocation && mapRef.current) {
-      try {
-        const map = mapRef.current
-        // Check if map is still valid
-        if (!map || !map._container || !map._container._leaflet_pos) return
-        
-        map.setView([currentLocation.latitude, currentLocation.longitude], 16, { animate: true })
-        onViewChange?.({ center: [currentLocation.latitude, currentLocation.longitude], zoom: 16 })
-      } catch (error) {
-        console.warn('[MapView] Error centering on user:', error)
-      }
+
+    // Nếu chưa có vị trí thì thử lấy lại
+    if (!currentLocation) {
+      console.log('[MapView] centerOnUserKey triggered without currentLocation -> calling getCurrentLocation()')
+      getCurrentLocation()
+      return
     }
-  }, [centerOnUserKey, currentLocation, onViewChange])
+
+    if (!mapRef.current) return
+
+    try {
+      const map = mapRef.current
+      console.log('[MapView] Center on user via centerOnUserKey:', currentLocation.latitude, currentLocation.longitude)
+      map.setView([currentLocation.latitude, currentLocation.longitude], 16, { animate: true })
+    } catch (error) {
+      console.warn('[MapView] Error centering on user:', error)
+    }
+  }, [centerOnUserKey, currentLocation, getCurrentLocation])
 
   // Emit view changes to parent for sync
   useEffect(() => {
@@ -419,16 +548,16 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
       // Check if map is still valid
       if (!map._container || !map._container._leaflet_pos) return
       
-      const handler = () => {
+    const handler = () => {
         try {
           if (!map || !map._container || !map._container._leaflet_pos) return
-          const c = map.getCenter()
-          onViewChange({ center: [c.lat, c.lng], zoom: map.getZoom() })
+      const c = map.getCenter()
+      onViewChange({ center: [c.lat, c.lng], zoom: map.getZoom() })
         } catch (error) {
           console.warn('[MapView] Error in moveend handler:', error)
         }
-      }
-      map.on('moveend', handler)
+    }
+    map.on('moveend', handler)
       return () => {
         try {
           if (map && map.off) {
@@ -506,16 +635,20 @@ export function MapView({ isRunning, onLocationUpdate, onDistanceUpdate, onRoute
           </Marker>
         )}
 
-        {/* Current location marker */}
+        {/* Current location marker - luôn hiển thị khi có currentLocation */}
         {currentLocation && (
           <Marker
+            key={`current-${currentLocation.latitude}-${currentLocation.longitude}`}
             position={[currentLocation.latitude, currentLocation.longitude]}
             icon={currentLocationIcon}
           >
             <Popup>
               <Stack spacing={1}>
-                <Typography variant="body2">Vị trí hiện tại</Typography>
-                {currentLocation.speed && (
+                <Typography variant="body2">Vị trí hiện tại của bạn</Typography>
+                <Typography variant="caption" color="textSecondary">
+                  Lat: {currentLocation.latitude.toFixed(6)}, Lng: {currentLocation.longitude.toFixed(6)}
+                </Typography>
+                {currentLocation.speed !== null && currentLocation.speed !== undefined && (
                   <Stack direction="row" alignItems="center" spacing={1}>
                     <Speed fontSize="small" />
                     <Typography variant="caption">

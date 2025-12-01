@@ -54,7 +54,8 @@ service cloud.firestore {
     // allow read includes both get and list operations
     match /users/{username} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && (isSelf(username) || isAdmin());
+      allow create, update: if isAuthenticated() && (isSelf(username) || isAdmin());
+      allow delete: if isAuthenticated() && isAdmin();
 
       // Per-user favorites subcollection
       // Users can read/write only their own favorites
@@ -104,12 +105,27 @@ service cloud.firestore {
 
     }
 
-    // Top-level survey data: one document per user: survey_data/{uid}
+    // Top-level survey data: one document per user: survey_data/{docId}
+    // Format: su_username or su_uid or legacy uid
     // Read: allow any authenticated user to read for leaderboards
-    // Write: only the owner can write
-    match /survey_data/{uid} {
+    // Write: only the owner can write (check userId field in document)
+    match /survey_data/{docId} {
       allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && request.auth.uid == uid;
+      // Create: check userId field in the data being created
+      allow create: if isAuthenticated() && 
+                      request.resource.data.userId == request.auth.uid;
+      // Update: check userId field in existing document OR in request (for merge operations)
+      // Support both cases: document exists with userId, or new document being created/merged
+      allow update: if isAuthenticated() && 
+                      (request.resource.data.userId == request.auth.uid ||
+                       // If document exists, check its userId
+                       (resource != null && resource.data.userId == request.auth.uid) ||
+                       // Support legacy format where docId was uid directly
+                       request.auth.uid == docId);
+      // Delete: only owner can delete
+      allow delete: if isAuthenticated() && 
+                      (resource != null && resource.data.userId == request.auth.uid ||
+                       request.auth.uid == docId);
     }
 
     // Consolidated challenge state per user (top-level)

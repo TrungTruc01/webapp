@@ -36,28 +36,28 @@ function getImagePath(device: 'ios' | 'android' | 'other', stepNumber: number): 
 // iOS steps
 const iosSteps = [
   {
-    title: 'Bước 1: Mở Safari',
-    description: 'Mở ứng dụng Safari trên iPhone/iPad của bạn',
+    title: 'Bước 1: Nhấn nút Chia sẻ',
+    description: 'Khi đang mở T-Zone trên Safari, chạm nút Chia sẻ ở thanh công cụ dưới cùng',
     stepNumber: 1,
-    instruction: 'Tìm và mở ứng dụng Safari trên màn hình chính'
+    instruction: 'Biểu tượng là hình vuông với mũi tên hướng lên'
   },
   {
-    title: 'Bước 2: Nhấn nút Share',
-    description: 'Nhấn vào nút Share (chia sẻ) ở thanh công cụ dưới cùng',
+    title: 'Bước 2: Tìm "Thêm vào Màn hình chính"',
+    description: 'Cuộn danh sách hành động để thấy mục "Thêm vào Màn hình chính"',
     stepNumber: 2,
-    instruction: 'Nhấn vào biểu tượng hộp vuông với mũi tên đi lên ở thanh công cụ'
+    instruction: 'Nếu chưa thấy, kéo menu xuống dưới để hiện đầy đủ các tùy chọn'
   },
   {
-    title: 'Bước 3: Chọn "Thêm vào Màn hình chính"',
-    description: 'Cuộn xuống và chọn "Thêm vào Màn hình chính"',
+    title: 'Bước 3: Đặt tên và nhấn "Thêm"',
+    description: 'Nhập tên mong muốn (hoặc giữ mặc định) rồi nhấn nút "Thêm" bên phải',
     stepNumber: 3,
-    instruction: 'Tìm và nhấn vào tùy chọn "Thêm vào Màn hình chính" trong menu'
+    instruction: 'Nhấn “Thêm” ở góc trên bên phải để tạo biểu tượng'
   },
   {
-    title: 'Bước 4: Xác nhận',
-    description: 'Nhấn "Thêm" để xác nhận thêm ứng dụng vào màn hình chính',
+    title: 'Bước 4: Tìm ứng dụng vừa được thêm',
+    description: 'Quay ra màn hình chính, tìm biểu tượng T-Zone mới xuất hiện và mở để dùng',
     stepNumber: 4,
-    instruction: 'Nhấn nút "Thêm" ở góc trên bên phải để hoàn tất'
+    instruction: 'Biểu tượng sẽ nằm ở trang cuối hoặc vị trí trống gần nhất'
   }
 ]
 

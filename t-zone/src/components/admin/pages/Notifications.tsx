@@ -44,7 +44,7 @@ const resolveDefaultApiBase = () => {
   if (typeof window !== 'undefined') {
     const hostname = window.location.hostname
     if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      return 'http://localhost:5175'
+    return 'http://localhost:5175'
     }
     // On hosting, return empty to force using VITE_API_BASE env var
     return ''
@@ -474,26 +474,26 @@ export default function Notifications() {
         try {
           const apiAvailable = await isApiAvailable()
           if (apiAvailable) {
-            const { auth } = getFirebase()
-            const token = await auth.currentUser?.getIdToken()
-            const res = await fetch(`${API_BASE_URL}/api/admin-dashboard/notifications`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-              },
-              mode: 'cors',
-              body: JSON.stringify({
-                title: formData.title,
-                message: formData.message,
-                type: formData.type,
-                target: formData.target,
-                link: formData.link,
-                icon: formData.icon
-              })
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const res = await fetch(`${API_BASE_URL}/api/admin-dashboard/notifications`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            mode: 'cors',
+            body: JSON.stringify({
+              title: formData.title,
+              message: formData.message,
+              type: formData.type,
+              target: formData.target,
+              link: formData.link,
+              icon: formData.icon
             })
-            if (res.ok) {
-              sentViaApi = true
+          })
+          if (res.ok) {
+            sentViaApi = true
               console.log('[Notifications] Sent via backend API')
             } else {
               console.warn('[Notifications] API returned error:', res.status, res.statusText)
@@ -543,14 +543,14 @@ export default function Notifications() {
           } else {
             console.log(`[Notifications] Creating in-app notifications for ${recipients.length} users...`)
             try {
-              await fanoutInAppNotifications(recipients, {
-                title: formData.title,
-                message: formData.message,
-                type: formData.type,
-                target: formData.target,
-                icon: formData.icon,
-                link: formData.link,
-              })
+          await fanoutInAppNotifications(recipients, {
+            title: formData.title,
+            message: formData.message,
+            type: formData.type,
+            target: formData.target,
+            icon: formData.icon,
+            link: formData.link,
+          })
               console.log(`[Notifications] ✅ Successfully created in-app notifications for ${recipients.length} users`)
             } catch (fanoutError) {
               console.error('[Notifications] ❌ Error in fanoutInAppNotifications:', fanoutError)

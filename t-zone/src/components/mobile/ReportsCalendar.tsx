@@ -1,12 +1,13 @@
-import { Box, Chip, Container, IconButton, Paper, Stack, Typography } from '@mui/material'
+import { Box, Chip, Container, IconButton, Paper, Stack, Typography, CircularProgress } from '@mui/material'
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import CalendarTodayIcon from '@mui/icons-material/CalendarToday'
 import FiberManualRecordIcon from '@mui/icons-material/FiberManualRecord'
 import KeyboardArrowLeftIcon from '@mui/icons-material/KeyboardArrowLeft'
 import KeyboardArrowRightIcon from '@mui/icons-material/KeyboardArrowRight'
-import { useMemo, useState, useEffect } from 'react'
+import { useMemo, useState, useEffect, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useActivityLogs } from '../../hooks/useFirebase'
+import { sendAIMessage } from '../../services/aiChat'
 
 type Workout = { title: string; durationMin: number; kcal: number; percent: number }
 
@@ -23,6 +24,9 @@ export function ReportsCalendar() {
   const [selectedDate, setSelectedDate] = useState<Date>(new Date())
   const [cursorDate, setCursorDate] = useState<Date>(new Date())
   const { logs: activityLogs } = useActivityLogs(200)
+  const [aiReminder, setAiReminder] = useState<string>('')
+  const [aiLoading, setAiLoading] = useState(false)
+  const [aiError, setAiError] = useState<string | null>(null)
 
   // Scroll to top when component mounts
   useEffect(() => {
@@ -68,6 +72,79 @@ export function ReportsCalendar() {
            date.getMonth() === today.getMonth() && 
            date.getFullYear() === today.getFullYear()
   }
+
+  const buildDailySummaryPrompt = useCallback(
+    (dateKey: string) => {
+      const workouts = workoutsByDay[dateKey] || []
+      const hasWorkouts = workouts.length > 0
+      const dateLabel = dateKey
+
+      if (!hasWorkouts) {
+        return `
+Bạn là AI Coach của ứng dụng T-Zone.
+Hôm nay (${dateLabel}) người dùng chưa có bản ghi hoạt động nào.
+Hãy đưa ra tối đa 2 câu gợi ý rất ngắn (≤20 từ/câu), bằng tiếng Việt, khích lệ người dùng vận động nhẹ nhàng hoặc nghỉ ngơi chủ động.
+Luôn nhắc “AI gợi ý” trong câu cuối. Không dùng quá nhiều emoji.
+        `.trim()
+      }
+
+      const totalDuration = workouts.reduce((sum, w) => sum + (w.durationMin || 0), 0)
+      const totalKcal = workouts.reduce((sum, w) => sum + (w.kcal || 0), 0)
+      const titles = workouts.map(w => w.title).join(', ')
+
+      return `
+Bạn là AI Coach của ứng dụng T-Zone.
+Phân tích nhanh hoạt động trong ngày ${dateLabel}:
+- Tổng thời lượng: khoảng ${totalDuration} phút, tổng năng lượng ${totalKcal} kcal.
+- Các buổi chính: ${titles || 'không xác định'}.
+Hãy tóm tắt trạng thái ngày này và đưa ra tối đa 2 câu gợi ý rất ngắn (≤20 từ/câu) giúp người dùng cải thiện hoặc duy trì thói quen.
+Luôn nhắc “AI gợi ý” trong câu cuối. Không dùng quá nhiều emoji.
+      `.trim()
+    },
+    [workoutsByDay]
+  )
+
+  const fetchAiReminder = useCallback(
+    async (date: Date) => {
+      const dateKey = formatDate(date)
+      const workouts = workoutsByDay[dateKey] || []
+
+      // Nếu không có hoạt động trong ngày, dùng nhắc nhở cục bộ, không gọi API AI
+      if (!workouts.length) {
+        setAiError(null)
+        setAiLoading(false)
+        setAiReminder(
+          'Hôm nay bạn chưa ghi nhận hoạt động nào. Thử đi bộ nhẹ, giãn cơ hoặc nghỉ ngơi chủ động để cơ thể phục hồi tốt hơn (AI gợi ý).'
+        )
+        return
+      }
+
+      const prompt = buildDailySummaryPrompt(dateKey)
+      try {
+        setAiLoading(true)
+        setAiError(null)
+        const { message } = await sendAIMessage(prompt, 'Báo cáo - số liệu thống kê')
+        setAiReminder(message?.text?.trim() || '')
+      } catch (err) {
+        console.error('Daily AI reminder error:', err)
+        setAiError('Không lấy được nhắc nhở từ AI, thử lại sau nhé.')
+      } finally {
+        setAiLoading(false)
+      }
+    },
+    [buildDailySummaryPrompt, workoutsByDay]
+  )
+
+  // Debounce khi đổi ngày để tránh spam API (giảm nguy cơ 429 Too Many Requests)
+  useEffect(() => {
+    setAiLoading(true)
+    const timer = setTimeout(() => {
+      void fetchAiReminder(selectedDate)
+    }, 700)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [selectedDate, fetchAiReminder])
 
   return (
     <Container 
@@ -132,12 +209,96 @@ export function ReportsCalendar() {
         </Stack>
       </Stack>
 
+      {/* AI Daily Reminder - đặt lên đầu để người dùng thấy ngay */}
+      <Paper
+        elevation={0}
+        sx={{
+          mx: 0,
+          mb: 3,
+          p: 2.5,
+          borderRadius: '18px',
+          background: 'rgba(37,99,235,0.18)',
+          border: '1px solid rgba(59,130,246,0.5)',
+          boxShadow: '0 8px 24px rgba(37,99,235,0.35)',
+          position: 'relative',
+          overflow: 'hidden'
+        }}
+      >
+        <Box
+          sx={{
+            position: 'absolute',
+            top: -60,
+            right: -60,
+            width: 160,
+            height: 160,
+            borderRadius: '50%',
+            background: 'radial-gradient(circle, rgba(59,130,246,0.25) 0%, transparent 70%)',
+            filter: 'blur(40px)',
+            pointerEvents: 'none'
+          }}
+        />
+        <Stack direction="row" alignItems="flex-start" spacing={1.5}>
+          <Box
+            sx={{
+              width: 38,
+              height: 38,
+              borderRadius: '999px',
+              background: 'linear-gradient(135deg, #22c55e, #3b82f6)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: '0 0 18px rgba(59,130,246,0.8)',
+              flexShrink: 0
+            }}
+          >
+            <Typography sx={{ fontSize: 20 }}>🤖</Typography>
+          </Box>
+          <Box sx={{ flex: 1 }}>
+            <Typography
+              variant="subtitle2"
+              sx={{
+                mb: 0.5,
+                fontWeight: 700,
+                fontSize: '15px',
+                color: 'rgba(255,255,255,0.95)',
+                fontFamily: 'Inter, Poppins, sans-serif'
+              }}
+            >
+              Gợi ý hôm nay từ AI
+            </Typography>
+            <Typography
+              variant="body2"
+              sx={{
+                color: 'rgba(255,255,255,0.9)',
+                fontSize: '13px',
+                whiteSpace: 'pre-line',
+                fontFamily: 'Inter, Poppins, sans-serif'
+              }}
+            >
+              {aiLoading
+                ? ''
+                : aiError
+                ? aiError
+                : aiReminder || 'AI đang chuẩn bị gợi ý cho bạn, vui lòng chờ trong giây lát.'}
+            </Typography>
+            {aiLoading && (
+              <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+                <CircularProgress size={16} sx={{ color: '#60a5fa' }} />
+                <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)' }}>
+                  AI đang phân tích dữ liệu ngày này...
+                </Typography>
+              </Box>
+            )}
+          </Box>
+        </Stack>
+      </Paper>
+
       {/* Calendar Card - Glassmorphism */}
       <Paper 
         elevation={0}
         sx={{ 
           p: 3,
-          borderRadius: '0px',
+          borderRadius: '18px',
           mb: 3,
           background: 'rgba(42, 42, 42, 0.4)',
           backdropFilter: 'blur(30px)',
@@ -321,7 +482,7 @@ export function ReportsCalendar() {
         elevation={0}
         sx={{ 
           p: 3,
-          borderRadius: '0px',
+          borderRadius: '18px',
           background: 'rgba(42, 42, 42, 0.4)',
           backdropFilter: 'blur(30px)',
           border: '1px solid rgba(255,255,255,0.1)',

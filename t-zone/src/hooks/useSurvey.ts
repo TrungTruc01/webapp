@@ -16,7 +16,14 @@ function normalizeSurveyValues<T extends Partial<SurveyData>>(data: T): T {
   return data;
 }
 
-export const useSurvey = (userId?: string): UseSurveyReturn => {
+const buildSurveyDocId = (userId?: string, username?: string | null): string | undefined => {
+  if (username && username.trim()) {
+    return `su_${username.trim()}`;
+  }
+  return userId;
+};
+
+export const useSurvey = (userId?: string, username?: string | null): UseSurveyReturn => {
   const [surveyState, setSurveyState] = useState<SurveyState>({
     currentStep: 1,
     totalSteps: 7,
@@ -28,15 +35,16 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
 
   // Check if user needs to complete survey
   useEffect(() => {
-    if (userId) {
-      checkSurveyStatus(userId);
+    const docId = buildSurveyDocId(userId, username);
+    if (userId && docId) {
+      checkSurveyStatus(userId, docId);
     }
-  }, [userId]);
+  }, [userId, username]);
 
-  const checkSurveyStatus = async (userId: string) => {
+  const checkSurveyStatus = async (uid: string, docId: string) => {
     try {
       // Luôn kiểm tra trực tiếp trên Firestore (bỏ qua cached/localStorage nếu muốn logic bắt buộc khảo sát)
-      const firebaseData = await surveyService.getSurveyData(userId);
+      const firebaseData = await surveyService.getSurveyData(uid, docId);
       if (firebaseData) {
         if (firebaseData.survey_completed) {
           setSurveyState(prev => ({
@@ -95,6 +103,8 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
   };
 
   const completeSurvey = async (data: SurveyData) => {
+    console.log('[useSurvey] completeSurvey called:', { userId, username, data });
+    
     setSurveyState(prev => ({
       ...prev,
       data,
@@ -103,20 +113,43 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
       isVisible: false
     }));
 
+    const docId = buildSurveyDocId(userId, username);
+    console.log('[useSurvey] Built docId:', { userId, username, docId });
+
     // Save to localStorage as backup
-    if (userId) {
-      localStorage.setItem(`survey_${userId}`, JSON.stringify(normalizeSurveyValues(data)));
+    if (docId) {
+      localStorage.setItem(`survey_${docId}`, JSON.stringify(normalizeSurveyValues(data)));
+      console.log('[useSurvey] Saved to localStorage:', docId);
     }
 
     // Save to Firebase and sync to backend ONLY when user is authenticated
     try {
-      if (userId) {
+      if (!userId) {
+        console.warn('[useSurvey] Cannot save survey - missing userId');
+        alert('Bạn cần đăng nhập để lưu khảo sát.');
+        return;
+      }
+      
+      if (!docId) {
+        console.warn('[useSurvey] Cannot save survey - missing docId (username may be missing)');
+        // Try to save with userId as fallback - surveyService will handle it
         const vnData = normalizeSurveyValues(data);
         await surveyService.saveSurveyData(userId, vnData);
         await surveyService.markSurveyCompleted(userId);
+        console.log('[useSurvey] Survey data saved with userId fallback');
+        return;
       }
-    } catch (error) {
-      console.error('Error saving survey to Firebase:', error);
+      
+      console.log('[useSurvey] Saving survey data to Firebase:', { userId, docId, dataKeys: Object.keys(data) });
+      const vnData = normalizeSurveyValues(data);
+      await surveyService.saveSurveyData(userId, vnData, docId);
+      await surveyService.markSurveyCompleted(userId, docId);
+      console.log('[useSurvey] ✅ Survey data saved successfully');
+    } catch (error: any) {
+      console.error('❌ Error saving survey to Firebase:', error);
+      // Show error to user
+      const errorMessage = error?.message || error?.code || 'Lỗi không xác định';
+      alert(`Lỗi khi lưu khảo sát: ${errorMessage}\n\nVui lòng kiểm tra console để biết thêm chi tiết.`);
       // Data is still saved in localStorage, so user experience is not affected
     }
   };
@@ -136,17 +169,19 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
       isVisible: false
     }));
 
+    const docId = buildSurveyDocId(userId, username);
+
     // Save to localStorage as backup
-    if (userId) {
-      localStorage.setItem(`survey_${userId}`, JSON.stringify(normalizeSurveyValues(skippedData)));
+    if (docId) {
+      localStorage.setItem(`survey_${docId}`, JSON.stringify(normalizeSurveyValues(skippedData)));
     }
 
     // Save to Firebase ONLY when user is authenticated
     try {
-      if (userId) {
+      if (userId && docId) {
         const vnData = normalizeSurveyValues(skippedData);
-        await surveyService.saveSurveyData(userId, vnData);
-        await surveyService.markSurveySkipped(userId);
+        await surveyService.saveSurveyData(userId, vnData, docId);
+        await surveyService.markSurveySkipped(userId, docId);
       }
     } catch (error) {
       console.error('Error saving skipped survey to Firebase:', error);
@@ -160,9 +195,10 @@ export const useSurvey = (userId?: string): UseSurveyReturn => {
     }));
 
     // Auto-save to Firebase if user is logged in
-    if (userId && Object.keys(data).length > 0) {
+    const docId = buildSurveyDocId(userId, username);
+    if (userId && docId && Object.keys(data).length > 0) {
       try {
-        await surveyService.updateSurveyData(userId, normalizeSurveyValues(data));
+        await surveyService.updateSurveyData(userId, normalizeSurveyValues(data), docId);
       } catch (error) {
         console.error('Error auto-saving survey data to Firebase:', error);
       }

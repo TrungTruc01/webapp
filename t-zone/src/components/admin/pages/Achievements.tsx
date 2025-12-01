@@ -5,17 +5,20 @@ import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
 import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 
+type ProgressKey = '7days' | '30days' | '50sessions' | '3000kcal' | '5000kcal' | '100km' | '200km' | '10challenges' | '5community'
+
 type Achievement = {
   id: string
   title: string
   description: string
   tier: 'bronze' | 'silver' | 'gold' | 'platinum'
-  category: 'running' | 'meditation' | 'nutrition' | 'strength' | 'social'
+  category: 'running' | 'meditation' | 'nutrition' | 'strength' | 'social' | 'challenge'
   rewardPoints: number
   requirements: string[]
   icon: string
   unlockedCount: number
   isActive: boolean
+  progressKey?: ProgressKey
   createdAt: Date
 }
 
@@ -122,7 +125,8 @@ export default function Achievements() {
       unlockedCount: 0,
       isActive: true,
       icon: '🏆',
-      requirements: []
+      requirements: [],
+      progressKey: '7days'
     })
     setShowModal(true)
   }
@@ -202,12 +206,25 @@ export default function Achievements() {
     platinum: 'text-purple-400' 
   }
 
+  const progressKeyOptions: { value: ProgressKey; label: string }[] = [
+    { value: '7days', label: '7 ngày liên tiếp' },
+    { value: '30days', label: '30 ngày liên tiếp' },
+    { value: '50sessions', label: '50 buổi tập' },
+    { value: '3000kcal', label: '3000 kcal đốt cháy' },
+    { value: '5000kcal', label: '5000 kcal đốt cháy' },
+    { value: '100km', label: '100 km chạy' },
+    { value: '200km', label: '200 km chạy' },
+    { value: '10challenges', label: 'Hoàn thành 10 thử thách' },
+    { value: '5community', label: 'Tham gia 5 hoạt động cộng đồng' },
+  ]
+
   const categoryLabels = { 
     running: '🏃 Chạy bộ', 
     meditation: '🧘 Thiền', 
     nutrition: '🥗 Dinh dưỡng', 
     strength: '💪 Sức mạnh', 
-    social: '👥 Xã hội' 
+    social: '👥 Xã hội',
+    challenge: '🏆 Thử thách'
   }
 
   if (authLoading || loading) {
@@ -354,7 +371,7 @@ export default function Achievements() {
                   <select
                     value={formData.tier || 'bronze'}
                     onChange={(e) => setFormData({...formData, tier: e.target.value as any})}
-                    className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
+                    className="w-full bg-slate-900/50 border border-white/15 rounded-lg px-3 py-2 outline-none text-white focus:border-purple-400/60 focus:bg-black/40 transition-colors"
                   >
                     <option value="bronze">🥉 Đồng</option>
                     <option value="silver">🥈 Bạc</option>
@@ -367,13 +384,14 @@ export default function Achievements() {
                   <select
                     value={formData.category || 'running'}
                     onChange={(e) => setFormData({...formData, category: e.target.value as any})}
-                    className="w-full bg-white/5 rounded-lg px-3 py-2 outline-none"
+                    className="w-full bg-slate-900/50 border border-white/15 rounded-lg px-3 py-2 outline-none text-white focus:border-purple-400/60 focus:bg-black/40 transition-colors"
                   >
                     <option value="running">🏃 Chạy bộ</option>
                     <option value="meditation">🧘 Thiền</option>
                     <option value="nutrition">🥗 Dinh dưỡng</option>
                     <option value="strength">💪 Sức mạnh</option>
                     <option value="social">👥 Xã hội</option>
+                    <option value="challenge">🏆 Thử thách</option>
                   </select>
                 </div>
               </div>
@@ -408,6 +426,26 @@ export default function Achievements() {
                   rows={3}
                   placeholder="Chạy 100km&#10;Thiền 30 ngày liên tiếp&#10;Ăn đủ 3 bữa trong 1 tháng"
                 />
+              </div>
+
+              <div>
+                <label className="block text-sm mb-1 text-white/70">Loại tiến độ (dùng cho app người dùng)</label>
+                <select
+                  value={formData.progressKey || ''}
+                  onChange={(e) => setFormData({
+                    ...formData,
+                    progressKey: (e.target.value || undefined) as ProgressKey | undefined
+                  })}
+                  className="w-full bg-slate-900/50 border border-white/15 rounded-lg px-3 py-2 outline-none text-white focus:border-purple-400/60 focus:bg-black/40 transition-colors"
+                >
+                  <option value="">-- Không theo dõi --</option>
+                  {progressKeyOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  ))}
+                </select>
+                <p className="text-xs text-white/40 mt-1">
+                  Chọn cách hệ thống tính tiến độ (ví dụ: 100 km chạy, 5000 kcal...). Nếu để trống, thành tích chỉ hiển thị thông tin mà không có tiến độ.
+                </p>
               </div>
             </div>
 

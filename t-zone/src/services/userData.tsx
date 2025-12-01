@@ -26,6 +26,8 @@ export type UserData = {
   activityLevel?: string
   bmi?: number
   bmiCategory?: string
+  preferred_workout_days?: number | string | string[]
+  preferredWorkoutDays?: number | string | string[]
   // Profile images
   avatarUrl?: string
   coverUrl?: string
@@ -57,7 +59,7 @@ function isMeaningfulValue(value: unknown): boolean {
   return true
 }
 
-function mergeUserDataPreferExisting(prev: UserData | null, incoming: UserData, role: UserData['role'], source: 'mysql' | 'firestore' = 'firestore'): UserData {
+function mergeUserDataPreferExisting(prev: UserData | null, incoming: UserData, role: UserData['role'], source: 'mysql' | 'firestore' | 'firebase-auth' = 'firestore'): UserData {
   const result: UserData = { ...(prev || {}) }
   
   // Fields that should always prioritize Firestore (client-side updates)
@@ -79,10 +81,10 @@ function mergeUserDataPreferExisting(prev: UserData | null, incoming: UserData, 
       }
     }
   } else {
-    // If this is Firestore data
+    // If this is Firestore or firebase-auth data (both are client-side)
     for (const [key, val] of Object.entries(incoming) as [keyof UserData, any][]) {
       if (isMeaningfulValue(val)) {
-        // Always prioritize Firestore for client-side updated fields (avatarUrl, coverUrl, etc.)
+        // Always prioritize Firestore/firebase-auth for client-side updated fields (avatarUrl, coverUrl, etc.)
         if (firestorePriorityFields.includes(key)) {
           ;(result as any)[key] = val
         } else {
@@ -318,22 +320,25 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
             console.log('👤 Resolved username from Firestore:', uname)
           } else {
             // User chưa có trong Firestore - KHÔNG tự động tạo mới
-            // Chỉ sử dụng email prefix làm username, không tạo document
-            console.log('⚠️ User not found in Firestore, using email prefix (no auto-create)')
-            uname = emailPrefix
+            // QUAN TRỌNG: Không set uname từ email prefix để tránh các component khác tạo document
+            // Chỉ set uname nếu thực sự cần thiết và đảm bảo không tạo document
+            console.log('⚠️ User not found in Firestore - user must register first')
+            // Không set uname để tránh các component khác tạo document với username này
+            uname = ''
             firestoreData = null
-            console.log('📧 Using email-based username without creating Firestore document:', uname)
+            console.log('📧 User document not found - skipping username setup to prevent auto-creation')
           }
         } catch (e) {
-          console.warn('⚠️ Error accessing Firestore, using email fallback:', e)
-          uname = emailPrefix
+          console.warn('⚠️ Error accessing Firestore:', e)
+          // Không set uname để tránh tạo document
+          uname = ''
           firestoreData = null
         }
       } catch (e) {
-        console.warn('Error accessing Firestore, using email fallback:', e)
-        uname = user.email ? user.email.split('@')[0] : ''
+        console.warn('Error accessing Firestore:', e)
+        // Không set uname để tránh tạo document
+        uname = ''
         firestoreData = null
-        console.log('📧 Using email-based username after error:', uname)
       }
       
       // Update cache with fresh username
@@ -342,79 +347,91 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
         console.log('💾 Updated cached username for UID:', user.uid, '->', uname)
       }
 
-      // Ensure we have a username
-      if (!uname) {
-        console.warn('Could not determine username, skipping user setup')
-        setLoading(false)
-        isProcessing = false
-        return
-      }
-
-      // Kiểm tra và đồng bộ dữ liệu nếu cần (DISABLED - chỉ dùng Firestore)
-      // Comment out sync logic - no MySQL backend anymore
-      /*
-      if (firestoreData && user.uid) {
-        try {
-          // Kiểm tra trạng thái đồng bộ
-          const syncStatusRes = await fetch('/api/sync/status', { 
-            headers: { Authorization: `Bearer ${await user.getIdToken()}` } 
-          })
-          if (syncStatusRes.ok) {
-            const syncStatus = await syncStatusRes.json()
-            if (!syncStatus.status.fullySynced) {
-              console.log('🔄 User data not fully synced, attempting sync...')
-              // Thử đồng bộ dữ liệu
-              try {
-                await fetch('/api/sync/user/me', { 
-                  method: 'POST', 
-                  headers: { Authorization: `Bearer ${await user.getIdToken()}` } 
-                })
-                console.log('✅ User data sync completed')
-              } catch (syncError) {
-                console.warn('⚠️ User data sync failed:', syncError)
-              }
-            }
-          }
-        } catch (syncCheckError) {
-          console.warn('⚠️ Sync status check failed:', syncCheckError)
-        }
-      }
-      */
-      console.log('ℹ️ Sync API calls disabled to prevent data conflicts')
-      
-      if (!uname) {
-        console.warn('Could not determine username')
-        setLoading(false)
-        return
-      }
-      
-      setUsername(uname)
-
-      // Check admin collection FIRST to determine role before applying Firestore data
-      // Also check if user should be admin based on email pattern
+      // Check admin collection FIRST - trước khi quyết định return
+      // Admin có thể không có document trong users collection nhưng có trong admin collection
       let isAdminUser = false
       const isAdminEmail = user.email?.toLowerCase().includes('admin@') || 
                           user.email?.toLowerCase().endsWith('@tzone.app') ||
                           user.email?.toLowerCase() === 'admin@tzone.app'
       
-      try {
-        const adminRef = doc(db, 'admin', uname)
-        const adminDoc = await getDoc(adminRef)
-        isAdminUser = adminDoc.exists()
-        if (isAdminUser) {
-          console.log('👑 Admin user detected early, will set role to admin')
-        } else if (isAdminEmail) {
-          // Admin email detected but document doesn't exist - will create admin document later
-          console.log('👑 Admin email detected but document missing, will create admin document')
-          isAdminUser = true // Mark as admin to create admin document instead of user document
-        }
-      } catch (adminCheckErr) {
-        console.warn('Error checking admin status:', adminCheckErr)
-        // If error but email suggests admin, still mark as admin
-        if (isAdminEmail) {
-          isAdminUser = true
+      // Nếu đã có uname (từ user document), thử tìm admin document bằng uname đó
+      if (uname) {
+        try {
+          const adminRef = doc(db, 'admin', uname)
+          const adminDoc = await getDoc(adminRef)
+          if (adminDoc.exists()) {
+            isAdminUser = true
+            firestoreData = adminDoc.data() // Dùng admin document data
+            console.log('👑 Admin user detected in admin collection:', uname)
+          }
+        } catch (adminCheckErr) {
+          console.warn('Error checking admin collection:', adminCheckErr)
         }
       }
+      
+      // Nếu không tìm thấy admin document bằng uname, thử query bằng email
+      if (!isAdminUser && user.email) {
+        try {
+          const adminCol = collection(db, 'admin')
+          const emailQuery = query(adminCol, where('email', '==', user.email.toLowerCase().trim()))
+          const emailSnapshot = await getDocs(emailQuery)
+          if (!emailSnapshot.empty) {
+            const adminDoc = emailSnapshot.docs[0]
+            isAdminUser = true
+            uname = adminDoc.id // Set uname từ admin document ID (chỉ khi tìm thấy)
+            firestoreData = adminDoc.data() // Dùng admin document data
+            console.log('👑 Admin user detected by email in admin collection:', uname)
+          } else if (isAdminEmail && !uname) {
+            // Admin email detected but document doesn't exist
+            // QUAN TRỌNG: Không set uname từ email prefix để tránh tạo document
+            console.warn('👑 Admin email detected but admin document not found. Admin must be created via registration first.')
+            isAdminUser = false // Không đánh dấu là admin nếu không có document
+          }
+        } catch (adminCheckErr) {
+          console.warn('Error checking admin collection by email:', adminCheckErr)
+          // Không set uname từ email prefix ngay cả khi có lỗi
+        }
+      }
+
+      // Ensure we have a username - chỉ tiếp tục nếu:
+      // 1. Tìm thấy user document trong users collection, HOẶC
+      // 2. Tìm thấy admin document trong admin collection, HOẶC  
+      // 3. Là admin email (sẽ tạo admin document)
+      if (!uname) {
+        console.warn('⚠️ Could not determine username and not admin. User must register first.')
+        setData((prev) => mergeUserDataPreferExisting(prev, {
+          fullName: user.displayName || '',
+          name: user.displayName || '',
+          email: user.email || '',
+          phone: null,
+          gender: 'other',
+          acceptedTerms: false,
+        }, 'user', 'firebase-auth'))
+        setLoading(false)
+        isProcessing = false
+        return
+      }
+      
+      // Nếu không tìm thấy user document và không phải admin, không tiếp tục
+      if (!firestoreData && !isAdminUser) {
+        console.warn('⚠️ User document not found in Firestore and not admin. User must register first.')
+        setData((prev) => mergeUserDataPreferExisting(prev, {
+          fullName: user.displayName || '',
+          name: user.displayName || '',
+          email: user.email || '',
+          phone: null,
+          gender: 'other',
+          acceptedTerms: false,
+        }, 'user', 'firebase-auth'))
+        setLoading(false)
+        isProcessing = false
+        return
+      }
+      
+      setUsername(uname)
+
+      // Kiểm tra và đồng bộ dữ liệu nếu cần (DISABLED - chỉ dùng Firestore)
+      console.log('ℹ️ Sync API calls disabled to prevent data conflicts')
 
       // Load media_profile FIRST to get avatar/cover URLs
       let mediaProfileData: any = null
@@ -635,24 +652,56 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
           // Regular user - chỉ subscribe nếu document đã tồn tại
           console.log('👤 Regular user detected, checking for existing Firestore document')
           
-          // Tìm document bằng username (uname) hoặc bằng uid từ firestoreData
+          // Tìm document bằng uid hoặc email (đã tìm ở trên), hoặc bằng username với prefix user_
           let userRef: any = null
           let userDoc: any = null
+          let foundDocId: string | null = null
           
-          // Thử tìm bằng username trước
-          if (uname) {
-            userRef = doc(db, 'users', uname)
-            userDoc = await getDoc(userRef)
+          // Nếu đã tìm thấy userDoc bằng uid/email ở trên, dùng userDocId đó
+          if (firestoreData) {
+            // Tìm lại document bằng userDocId từ kết quả query uid/email
+            // userDocId đã được set ở trên khi query bằng uid hoặc email
+            const usersCol = collection(db, 'users')
+            const uidQuery = query(usersCol, where('uid', '==', user.uid))
+            const uidSnapshot = await getDocs(uidQuery)
             
-            if (!userDoc.exists() && firestoreData?.uid) {
-              // Nếu không tìm thấy bằng username, thử tìm bằng uid
-              const uidQuery = query(collection(db, 'users'), where('uid', '==', firestoreData.uid))
-              const uidSnapshot = await getDocs(uidQuery)
-              if (!uidSnapshot.empty) {
-                const foundDoc = uidSnapshot.docs[0]
-                userRef = doc(db, 'users', foundDoc.id)
-                userDoc = { exists: () => true, data: () => foundDoc.data() }
-                console.log('✅ Found user document by uid:', foundDoc.id)
+            if (!uidSnapshot.empty) {
+              foundDocId = uidSnapshot.docs[0].id
+              userRef = doc(db, 'users', foundDocId)
+              userDoc = await getDoc(userRef)
+              console.log('✅ Using user document found by uid:', foundDocId)
+            } else if (user.email) {
+              // Thử tìm bằng email
+              const emailQuery = query(usersCol, where('email', '==', user.email.toLowerCase().trim()))
+              const emailSnapshot = await getDocs(emailQuery)
+              if (!emailSnapshot.empty) {
+                foundDocId = emailSnapshot.docs[0].id
+                userRef = doc(db, 'users', foundDocId)
+                userDoc = await getDoc(userRef)
+                console.log('✅ Using user document found by email:', foundDocId)
+              }
+            }
+          }
+          
+          // Nếu chưa tìm thấy, thử tìm bằng username với prefix user_ (format khi đăng ký)
+          if (!userDoc || !userDoc.exists()) {
+            if (uname) {
+              // Thử với prefix user_ (format khi đăng ký)
+              const userIdWithPrefix = `user_${uname.toLowerCase().replace(/[^a-z0-9]/g, '_')}`
+              userRef = doc(db, 'users', userIdWithPrefix)
+              userDoc = await getDoc(userRef)
+              
+              if (userDoc.exists()) {
+                foundDocId = userIdWithPrefix
+                console.log('✅ Found user document by username with prefix:', foundDocId)
+              } else {
+                // Thử không có prefix (legacy format)
+                userRef = doc(db, 'users', uname)
+                userDoc = await getDoc(userRef)
+                if (userDoc.exists()) {
+                  foundDocId = uname
+                  console.log('✅ Found user document by username (legacy):', foundDocId)
+                }
               }
             }
           }
@@ -758,7 +807,13 @@ export function UserDataProvider({ children }: { children: React.ReactNode }) {
             }
           } else {
             // KHÔNG tự động tạo document - chỉ log warning
-            console.warn('⚠️ User document not found in Firestore. User must register first. Using email prefix as username:', uname)
+            // QUAN TRỌNG: Không set uname và không tạo document
+            console.warn('⚠️ User document not found in Firestore. User must register first.')
+            // Đảm bảo không có uname để tránh các component khác tạo document
+            if (uname && !isAdminUser) {
+              console.warn('⚠️ Clearing uname to prevent document creation:', uname)
+              uname = ''
+            }
           }
         }
       } catch (e) {

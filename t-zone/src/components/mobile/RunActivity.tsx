@@ -68,7 +68,7 @@ export function RunActivity() {
   }>({ open: false, message: '', severity: 'info' })
 
   // Refs
-  const intervalRef = useRef<number | null>(null)
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const startTimeRef = useRef<number | null>(null)
   const lastAltitudeRef = useRef<number | null>(null)
   const lastSyncRef = useRef<number>(0)
@@ -444,6 +444,28 @@ export function RunActivity() {
   // Handle distance updates from MapView
   const handleDistanceUpdate = useCallback((_distance: number) => { setDistanceKm(_distance) }, [])
 
+  // Handle location errors from MapView
+  const handleLocationError = useCallback((error: GeolocationPositionError) => {
+    console.error('Location error in RunActivity:', error)
+    let errorMessage = 'Không thể lấy vị trí GPS. '
+    
+    switch (error.code) {
+      case error.PERMISSION_DENIED:
+        errorMessage += 'Vui lòng cấp quyền truy cập vị trí cho ứng dụng trong cài đặt trình duyệt.'
+        break
+      case error.POSITION_UNAVAILABLE:
+        errorMessage += 'Vị trí không khả dụng. Vui lòng thử lại ở nơi có tín hiệu GPS tốt hơn (ngoài trời).'
+        break
+      case error.TIMEOUT:
+        errorMessage += 'Định vị GPS quá thời gian. Vui lòng kiểm tra kết nối và thử lại.'
+        break
+      default:
+        errorMessage += 'Lỗi không xác định. Vui lòng thử lại.'
+    }
+    
+    setSnackbar({ open: true, message: errorMessage, severity: 'error' })
+  }, [])
+
   // No need to track full route on main screen
 
   // No calorie calculation displayed here
@@ -527,6 +549,7 @@ export function RunActivity() {
           isRunning={isRunning}
           onLocationUpdate={handleLocationUpdate}
           onDistanceUpdate={handleDistanceUpdate}
+          onLocationError={handleLocationError}
           bottomPadding={0}
           topPadding={0}
           onMapTap={(e:any) => {
@@ -745,23 +768,23 @@ export function RunActivity() {
         {/* Bottom Start Bar like screenshot */}
         {!isRunning && (
           <Box sx={{ position: 'fixed', left: 0, right: 0, bottom: 12, px: 2, zIndex: 1300 }}>
-            <Button
-              fullWidth
-              onClick={!isRunning ? handleStart : handlePause}
-              sx={{
-                py: 2,
-                borderRadius: '16px',
-                background: '#22c55e',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: '16px',
-                textTransform: 'none',
-                boxShadow: '0 8px 20px rgba(34,197,94,0.45)',
-                '&:hover': { background: '#16a34a' }
-              }}
-            >
-              {!isRunning ? 'Bắt đầu' : (isPaused ? 'Tiếp tục' : 'Tạm dừng')}
-            </Button>
+              <Button
+                fullWidth
+                onClick={!isRunning ? handleStart : handlePause}
+                sx={{
+                  py: 2,
+                  borderRadius: '16px',
+                  background: '#22c55e',
+                  color: '#fff',
+                  fontWeight: 800,
+                  fontSize: '16px',
+                  textTransform: 'none',
+                  boxShadow: '0 8px 20px rgba(34,197,94,0.45)',
+                  '&:hover': { background: '#16a34a' }
+                }}
+              >
+                {!isRunning ? 'Bắt đầu' : (isPaused ? 'Tiếp tục' : 'Tạm dừng')}
+              </Button>
           </Box>
         )}
 
@@ -776,7 +799,7 @@ export function RunActivity() {
       {mapExpanded && (
         <Box sx={{ position: 'fixed', inset: 0, zIndex: 5000, background: '#0b1118' }}>
           <Box sx={{ position: 'absolute', inset: 0 }}>
-            <MapView isRunning={isRunning} onLocationUpdate={handleLocationUpdate} onDistanceUpdate={handleDistanceUpdate} bottomPadding={0} topPadding={0} centerOnUserKey={centerKey} mapStyle={mapStyle} controlledCenter={syncedCenter} controlledZoom={syncedZoom} onViewChange={(v)=>{ setSyncedCenter(v.center); setSyncedZoom(v.zoom) }} />
+            <MapView isRunning={isRunning} onLocationUpdate={handleLocationUpdate} onDistanceUpdate={handleDistanceUpdate} onLocationError={handleLocationError} bottomPadding={0} topPadding={0} centerOnUserKey={centerKey} mapStyle={mapStyle} controlledCenter={syncedCenter} controlledZoom={syncedZoom} onViewChange={(v)=>{ setSyncedCenter(v.center); setSyncedZoom(v.zoom) }} />
             {/* Dark tint for night style */}
             <Box sx={{ position: 'absolute', inset: 0, background: 'rgba(8,12,20,0.35)', pointerEvents: 'none' }} />
           </Box>
@@ -785,7 +808,13 @@ export function RunActivity() {
             <IconButton onClick={(e)=>{ e.stopPropagation(); setMapStyle(s => s==='standard' ? 'satellite' : 'standard') }} sx={{ width: 60, height: 60, borderRadius: '50%', background: 'rgba(0,0,0,0.65)', color: '#fff', boxShadow: '0 10px 24px rgba(0,0,0,0.5)', border: '1px solid rgba(255,255,255,0.25)', '&:hover': { background: 'rgba(0,0,0,0.65)' } }}>
               <Layers />
             </IconButton>
-            <IconButton onClick={(e)=>{ e.stopPropagation(); setCenterKey(k => k + 1) }} sx={{ width: 60, height: 60, borderRadius: '50%', background: 'rgba(0,0,0,0.65)', color: '#fff', boxShadow: '0 10px 24px rgba(0,0,0,0.5)', border: '1px solid rgba(255,255,255,0.25)', '&:hover': { background: 'rgba(0,0,0,0.65)' } }}>
+            <IconButton
+              onClick={(e)=>{
+                e.stopPropagation()
+                // Tăng centerKey để MapView tự xử lý center về currentLocation (hoặc tự lấy GPS nếu chưa có)
+                setCenterKey(k => k + 1)
+              }}
+              sx={{ width: 60, height: 60, borderRadius: '50%', background: 'rgba(0,0,0,0.65)', color: '#fff', boxShadow: '0 10px 24px rgba(0,0,0,0.5)', border: '1px solid rgba(255,255,255,0.25)', '&:hover': { background: 'rgba(0,0,0,0.65)' } }}>
               <MyLocation sx={{ fontSize: 32 }} />
             </IconButton>
             <IconButton onClick={(e)=>{ e.stopPropagation(); setMapExpanded(false) }} sx={{ width: 60, height: 60, borderRadius: '50%', background: 'rgba(0,0,0,0.65)', color: '#fff', boxShadow: '0 10px 24px rgba(0,0,0,0.5)', border: '1px solid rgba(255,255,255,0.25)', '&:hover': { background: 'rgba(0,0,0,0.65)' } }}>

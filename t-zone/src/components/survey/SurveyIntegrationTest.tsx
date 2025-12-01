@@ -22,6 +22,7 @@ const SurveyIntegrationTest: React.FC = () => {
     setTestResults([]);
 
     const testUserId = 'test-user-' + Date.now();
+    const surveyDocId = `su_${testUserId}`;
     const testSurveyData: SurveyData = {
       gender: 'male',
       age: 25,
@@ -43,12 +44,12 @@ const SurveyIntegrationTest: React.FC = () => {
     try {
       // Test 1: Save survey data
       addTestResult('Firebase Save', 'success', 'Starting Firebase save test...');
-      await surveyService.saveSurveyData(testUserId, testSurveyData);
+      await surveyService.saveSurveyData(testUserId, testSurveyData, surveyDocId);
       addTestResult('Firebase Save', 'success', 'Survey data saved to Firebase successfully');
 
       // Test 2: Get survey data
       addTestResult('Firebase Get', 'success', 'Starting Firebase get test...');
-      const retrievedData = await surveyService.getSurveyData(testUserId);
+      const retrievedData = await surveyService.getSurveyData(testUserId, surveyDocId);
       if (retrievedData) {
         addTestResult('Firebase Get', 'success', 'Survey data retrieved from Firebase successfully', retrievedData);
       } else {
@@ -57,12 +58,12 @@ const SurveyIntegrationTest: React.FC = () => {
 
       // Test 3: Update survey data
       addTestResult('Firebase Update', 'success', 'Starting Firebase update test...');
-      await surveyService.updateSurveyData(testUserId, { age: 26, goals: ['weight_loss', 'muscle_gain', 'better_sleep'] });
+      await surveyService.updateSurveyData(testUserId, { age: 26, goals: ['weight_loss', 'muscle_gain', 'better_sleep'] }, surveyDocId);
       addTestResult('Firebase Update', 'success', 'Survey data updated in Firebase successfully');
 
       // Test 4: Mark as completed
       addTestResult('Firebase Complete', 'success', 'Starting Firebase complete test...');
-      await surveyService.markSurveyCompleted(testUserId);
+      await surveyService.markSurveyCompleted(testUserId, surveyDocId);
       addTestResult('Firebase Complete', 'success', 'Survey marked as completed in Firebase');
 
       // Test 5: Sync to backend

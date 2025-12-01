@@ -102,13 +102,13 @@ export default function Challenges() {
                 const challengeType = categoryToType[challengeCategory] || challengeCategory
                 
                 return {
-                  id: challenge.id || challenge.challengeId || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
-                  title: challenge.title || 'Thử thách',
-                  description: challenge.description || '',
+                id: challenge.id || challenge.challengeId || crypto.randomUUID?.() || Math.random().toString(36).slice(2),
+                title: challenge.title || 'Thử thách',
+                description: challenge.description || '',
                   category: (challengeCategory) as Challenge['category'],
                   difficulty: normalizedDifficulty,
                   type: challengeType, // Add type field
-                  duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
+                duration: typeof challenge.duration === 'number' ? challenge.duration : 7,
                 rewardPoints: typeof challenge.rewardPoints === 'number' ? challenge.rewardPoints : 100,
                 targetValue: typeof challenge.targetValue === 'number' ? challenge.targetValue : undefined,
                 targetUnit: typeof challenge.targetUnit === 'string' ? challenge.targetUnit : undefined,

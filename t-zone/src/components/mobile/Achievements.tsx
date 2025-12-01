@@ -18,31 +18,58 @@ type UserAchievementsDoc = {
 }
 
 type UiCard = {
-  id: AchievementKey
+  id: string
   title: string
-  group: 'consistency' | 'energy' | 'challenge'
   icon: string
+  category: string
+  categoryLabel: string
+  progressKey?: AchievementKey
   progress: AchievementProgress
+  showProgress: boolean
 }
 
-const DEFAULT_CARDS_META: Omit<UiCard, 'progress'>[] = [
-  { id: '7days', title: '7 ngày liên tiếp', group: 'consistency', icon: '🏅' },
-  { id: '30days', title: '30 ngày liên tiếp', group: 'consistency', icon: '🥇' },
-  { id: '50sessions', title: '50 buổi tập', group: 'consistency', icon: '🏆' },
-  { id: '3000kcal', title: '3000 kcal đốt cháy', group: 'energy', icon: '⚡' },
-  { id: '5000kcal', title: '5000 kcal đốt cháy', group: 'energy', icon: '🔥' },
-  { id: '100km', title: '100 km chạy', group: 'energy', icon: '👟' },
-  { id: '200km', title: '200 km chạy', group: 'energy', icon: '🚀' },
-  { id: '10challenges', title: 'Hoàn thành 10 thử thách', group: 'challenge', icon: '🎯' },
-  { id: '5community', title: 'Tham gia 5 hoạt động cộng đồng', group: 'challenge', icon: '🤝' },
+type UiCardMeta = {
+  id: string
+  title: string
+  icon: string
+  category: string
+  categoryLabel: string
+  progressKey?: AchievementKey
+}
+
+const DEFAULT_CATEGORY_LABELS: Record<string, string> = {
+  consistency: 'Liên tục & Kiên trì',
+  energy: 'Năng lượng & Vận động',
+  challenge: 'Thử thách & Kết quả',
+}
+
+const ADMIN_CATEGORY_LABELS: Record<string, string> = {
+  running: 'Chạy bộ',
+  meditation: 'Thiền',
+  nutrition: 'Dinh dưỡng',
+  strength: 'Sức mạnh',
+  social: 'Cộng đồng',
+  challenge: 'Thử thách & Kết quả',
+}
+
+const DEFAULT_CARDS_META: UiCardMeta[] = [
+  { id: 'ach-001', title: '7 ngày liên tiếp', category: 'consistency', categoryLabel: DEFAULT_CATEGORY_LABELS.consistency, icon: '🏅', progressKey: '7days' },
+  { id: 'ach-002', title: '30 ngày liên tiếp', category: 'consistency', categoryLabel: DEFAULT_CATEGORY_LABELS.consistency, icon: '🥇', progressKey: '30days' },
+  { id: 'ach-003', title: '50 buổi tập', category: 'consistency', categoryLabel: DEFAULT_CATEGORY_LABELS.consistency, icon: '🏆', progressKey: '50sessions' },
+  { id: 'ach-004', title: '3000 kcal đốt cháy', category: 'energy', categoryLabel: DEFAULT_CATEGORY_LABELS.energy, icon: '⚡', progressKey: '3000kcal' },
+  { id: 'ach-005', title: '5000 kcal đốt cháy', category: 'energy', categoryLabel: DEFAULT_CATEGORY_LABELS.energy, icon: '🔥', progressKey: '5000kcal' },
+  { id: 'ach-006', title: '100 km chạy', category: 'energy', categoryLabel: DEFAULT_CATEGORY_LABELS.energy, icon: '👟', progressKey: '100km' },
+  { id: 'ach-007', title: '200 km chạy', category: 'energy', categoryLabel: DEFAULT_CATEGORY_LABELS.energy, icon: '🚀', progressKey: '200km' },
+  { id: 'ach-008', title: 'Hoàn thành 10 thử thách', category: 'challenge', categoryLabel: DEFAULT_CATEGORY_LABELS.challenge, icon: '🎯', progressKey: '10challenges' },
+  { id: 'ach-009', title: 'Tham gia 5 hoạt động cộng đồng', category: 'challenge', categoryLabel: DEFAULT_CATEGORY_LABELS.challenge, icon: '🤝', progressKey: '5community' },
 ]
 
 export function Achievements() {
   const navigate = useNavigate()
   const { auth, db } = getFirebase()
   const [ua, setUa] = useState<UserAchievementsDoc | null>(null)
-  const [templates, setTemplates] = useState<Array<{ docId: string; title?: string; icon?: string }>>([])
-  const [filter, setFilter] = useState<'all' | UiCard['group']>('all')
+  const [templates, setTemplates] = useState<Array<{ docId: string; title?: string; icon?: string; progressKey?: string; category?: string }>>([])
+  const [filter, setFilter] = useState<string>('all')
   const [unlockedPopup, setUnlockedPopup] = useState<UiCard | null>(null)
   const [showGuide, setShowGuide] = useState(false)
   const [selectedGuide, setSelectedGuide] = useState<AchievementKey | null>(null)
@@ -62,10 +89,10 @@ export function Achievements() {
     // Always subscribe templates for titles/icons from admin collection
     const achievementsCol = collection(db, 'achievements')
     const stopTemplates = onSnapshot(achievementsCol, (snap) => {
-      const arr: Array<{ docId: string; title?: string; icon?: string }> = []
+      const arr: Array<{ docId: string; title?: string; icon?: string; progressKey?: string; category?: string }> = []
       snap.forEach((d) => {
         const data = d.data() as any
-        arr.push({ docId: d.id, title: data?.title, icon: data?.icon })
+        arr.push({ docId: d.id, title: data?.title, icon: data?.icon, progressKey: data?.progressKey, category: data?.category })
       })
       setTemplates(arr)
     })
@@ -75,9 +102,9 @@ export function Achievements() {
       const stop = onSnapshot(achievementsCol, (snap) => {
         const map: Partial<Record<AchievementKey, AchievementProgress>> = {}
         snap.forEach((d) => {
-          const key = mapLegacyIdToKey(d.id) || mapTitleToKey((d.data() as any)?.title)
-          if (!key) return
           const val = d.data() as any
+          const key = resolveAchievementKey(d.id, val?.title, val?.progressKey)
+          if (!key) return
           const current = Number(val.current ?? val.progress ?? 0)
           const goal = Number(val.goal ?? val.targetValue ?? inferGoalFromId(key))
           const completed = Boolean(val.completed ?? val.isUnlocked ?? (goal > 0 && current >= goal))
@@ -137,7 +164,7 @@ export function Achievements() {
               qs.forEach((d) => {
                 const docData = d.data() as any
                 const achievementId = docData.achievementId || d.id
-                const key = mapLegacyIdToKey(achievementId)
+                const key = resolveAchievementKey(achievementId, docData?.title, docData?.progressKey)
                 if (!key) return
                 const current = Number(docData.progress ?? docData.current ?? 0)
                 const goal = Number(docData.goal ?? inferGoalFromId(key))
@@ -154,9 +181,9 @@ export function Achievements() {
               const achievementsSnapshot = await getDocs(achievementsCol)
               const map: Partial<Record<AchievementKey, AchievementProgress>> = {}
               achievementsSnapshot.forEach((d) => {
-                const key = mapLegacyIdToKey(d.id) || mapTitleToKey((d.data() as any)?.title)
-                if (!key) return
                 const val = d.data() as any
+                const key = resolveAchievementKey(d.id, val?.title, val?.progressKey)
+                if (!key) return
                 // Check if this doc has user-specific progress fields
                 const userId = val.userId || val.user_id
                 if (userId && userId !== uid) return // Skip if belongs to different user
@@ -178,9 +205,9 @@ export function Achievements() {
             getDocs(achievementsCol).then((snap) => {
               const map: Partial<Record<AchievementKey, AchievementProgress>> = {}
               snap.forEach((d) => {
-                const key = mapLegacyIdToKey(d.id) || mapTitleToKey((d.data() as any)?.title)
-                if (!key) return
                 const val = d.data() as any
+                const key = resolveAchievementKey(d.id, val?.title, val?.progressKey)
+                if (!key) return
                 const userId = val.userId || val.user_id
                 if (userId && userId !== uid) return
                 const current = Number(val.current ?? val.progress ?? 0)
@@ -211,25 +238,37 @@ export function Achievements() {
 
   const cards: UiCard[] = useMemo(() => {
     const progress = ua?.achievements || {}
-    // Merge templates into meta when possible
-    const metaFromTemplates: Omit<UiCard, 'progress'>[] = []
-    const seen = new Set<AchievementKey>()
-    for (const t of templates) {
-      const key = mapLegacyIdToKey(t.docId) || mapTitleToKey(t.title)
-      if (!key || seen.has(key)) continue
-      seen.add(key)
-      metaFromTemplates.push({
-        id: key,
-        title: t.title || getDefaultTitle(key),
-        group: getGroupFromKey(key),
-        icon: t.icon || getDefaultIcon(key),
-      })
-    }
+
+    const metaFromTemplates: UiCardMeta[] = templates.map((t) => {
+      const progressKey = resolveAchievementKey(t.docId, t.title, t.progressKey) || undefined
+      const { category, label } = resolveCategoryMeta(t.category, progressKey)
+      return {
+        id: t.docId,
+        title: t.title || (progressKey ? getDefaultTitle(progressKey) : 'Thành tích'),
+        icon: t.icon || (progressKey ? getDefaultIcon(progressKey) : '🏆'),
+        category,
+        categoryLabel: label,
+        progressKey,
+      }
+    })
+
     const base = metaFromTemplates.length ? metaFromTemplates : DEFAULT_CARDS_META
-    return base.map((m) => ({
-      ...m,
-      progress: progress[m.id] || { current: 0, goal: inferGoalFromId(m.id), completed: false },
-    }))
+
+    return base.map((meta) => {
+      const key = meta.progressKey
+      const stat = key ? progress[key] : undefined
+      const fallbackGoal = key ? inferGoalFromId(key) : 1
+      const goal = key ? (stat?.goal ?? fallbackGoal ?? 1) : 1
+      const current = key ? (stat?.current ?? 0) : 0
+      const completed = key ? Boolean(stat?.completed ?? (goal > 0 && current >= goal)) : false
+
+      return {
+        ...meta,
+        progressKey: key,
+        progress: { current, goal, completed },
+        showProgress: Boolean(key),
+      }
+    })
   }, [ua, templates])
 
   // Detect newly completed items → show popup + confetti
@@ -256,7 +295,55 @@ export function Achievements() {
     return Math.round((ratios.reduce((a, b) => a + b, 0) / cards.length) * 100)
   }, [cards])
 
-  const filtered = filter === 'all' ? cards : cards.filter(c => c.group === filter)
+  const filterOptions = useMemo(() => {
+    const map = new Map<string, string>()
+    cards.forEach(card => {
+      if (!map.has(card.category)) {
+        map.set(card.category, card.categoryLabel)
+      }
+    })
+    const entries = Array.from(map.entries()).map(([value, label]) => ({ value, label }))
+    return [{ value: 'all', label: 'Tất cả' }, ...entries]
+  }, [cards])
+
+  useEffect(() => {
+    if (!filterOptions.some(opt => opt.value === filter)) {
+      setFilter('all')
+    }
+  }, [filterOptions, filter])
+
+  const filtered = filter === 'all' ? cards : cards.filter(c => c.category === filter)
+
+  const sections = useMemo(() => {
+    const grouped = new Map<string, { label: string; items: UiCard[] }>()
+    filtered.forEach(card => {
+      if (!grouped.has(card.category)) {
+        grouped.set(card.category, { label: card.categoryLabel, items: [] })
+      }
+      grouped.get(card.category)!.items.push(card)
+    })
+
+    const orderKeys = filter === 'all'
+      ? filterOptions.filter(opt => opt.value !== 'all').map(opt => opt.value)
+      : [filter]
+
+    return orderKeys
+      .map(key => {
+        const group = grouped.get(key)
+        if (!group) return null
+        return { key, label: group.label, items: group.items }
+      })
+      .filter((section): section is { key: string; label: string; items: UiCard[] } => Boolean(section))
+  }, [filtered, filter, filterOptions])
+
+  const currentFilterLabel = filterOptions.find(opt => opt.value === filter)?.label || 'Tất cả'
+
+  const cycleFilter = () => {
+    if (!filterOptions.length) return
+    const idx = filterOptions.findIndex(opt => opt.value === filter)
+    const next = filterOptions[(idx + 1) % filterOptions.length]
+    setFilter(next?.value || 'all')
+  }
 
   return (
     <Container maxWidth={false} sx={{ px: 0, py: 2, pb: 10 }}>
@@ -283,7 +370,7 @@ export function Achievements() {
           <Typography variant="h6" fontWeight={800} sx={{ letterSpacing: 0.3 }}>Thành tích🏅</Typography>
           <Chip size="small" label={`${completedCount}/${cards.length}`} sx={{ ml: 1, bgcolor: 'rgba(0,255,200,0.08)', color: '#00ffc8', border: '1px solid rgba(0,255,200,0.35)' }} />
           <Box sx={{ flex: 1 }} />
-          <Chip icon={<FilterListIcon />} label={filterLabel(filter)} onClick={() => cycleFilter(setFilter, filter)} variant="outlined" sx={{ color: '#00e676', borderColor: 'rgba(0,230,118,0.5)', '& .MuiChip-icon': { color: '#00e676' } }} />
+          <Chip icon={<FilterListIcon />} label={currentFilterLabel} onClick={cycleFilter} variant="outlined" sx={{ color: '#00e676', borderColor: 'rgba(0,230,118,0.5)', '& .MuiChip-icon': { color: '#00e676' } }} />
       </Stack>
         <Box sx={{ mt: 1.5 }}>
           <LinearProgress variant="determinate" value={percentOverall} sx={{ height: 8, borderRadius: 999, bgcolor: 'rgba(255,255,255,0.06)', '& .MuiLinearProgress-bar': { background: 'linear-gradient(90deg, #00e676, #00ffc8)' } }} />
@@ -294,28 +381,30 @@ export function Achievements() {
         </Box>
       </Paper>
 
-      {/* Groups */}
-      <Section title="Liên tục & Kiên trì">
-        <CardsGrid 
-          items={filtered.filter(c => c.group === 'consistency' || filter !== 'all')} 
-          filter={filter}
-          onSelectGuide={(id) => { setSelectedGuide(id); setShowGuide(true) }}
-        />
-      </Section>
-      <Section title="Năng lượng & Vận động">
-        <CardsGrid 
-          items={filtered.filter(c => c.group === 'energy' || filter !== 'all')} 
-          filter={filter}
-          onSelectGuide={(id) => { setSelectedGuide(id); setShowGuide(true) }}
-        />
-      </Section>
-      <Section title="Thử thách & Kết quả">
-        <CardsGrid 
-          items={filtered.filter(c => c.group === 'challenge' || filter !== 'all')} 
-          filter={filter}
-          onSelectGuide={(id) => { setSelectedGuide(id); setShowGuide(true) }}
-        />
-      </Section>
+      {sections.length === 0 ? (
+        <Paper
+          elevation={0}
+          sx={{
+            p: 3,
+            borderRadius: 2,
+            bgcolor: 'rgba(18,18,18,0.7)',
+            border: '1px solid rgba(255,255,255,0.06)',
+            textAlign: 'center',
+            color: 'rgba(255,255,255,0.6)'
+          }}
+        >
+          Chưa có thành tích nào trong danh mục này.
+        </Paper>
+      ) : (
+        sections.map((section) => (
+          <Section title={section.label} key={section.key}>
+            <CardsGrid
+              items={section.items}
+              onSelectGuide={(id) => { setSelectedGuide(id); setShowGuide(true) }}
+            />
+          </Section>
+        ))
+      )}
 
       {/* Unlocked popup */}
       <Dialog open={!!unlockedPopup} onClose={() => setUnlockedPopup(null)} PaperProps={{ sx: { borderRadius: 2, bgcolor: '#0b0b0b', border: '1px solid rgba(0,255,200,0.2)' } }}>
@@ -423,10 +512,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-function CardsGrid({ items, filter, onSelectGuide }: { items: UiCard[]; filter: 'all' | UiCard['group']; onSelectGuide: (id: AchievementKey) => void }) {
-  if (filter !== 'all') {
-    // Only render items already filtered by caller
-  }
+function CardsGrid({ items, onSelectGuide }: { items: UiCard[]; onSelectGuide: (id: AchievementKey) => void }) {
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(2, 1fr)', sm: 'repeat(3, 1fr)' }, gap: 1.25 }}>
       {items.map((c) => (
@@ -437,11 +523,12 @@ function CardsGrid({ items, filter, onSelectGuide }: { items: UiCard[]; filter: 
 }
 
 function AchievementCard({ card, onSelectGuide }: { card: UiCard; onSelectGuide: (id: AchievementKey) => void }) {
-  const percent = Math.max(0, Math.min(100, Math.round((card.progress.current / (card.progress.goal || 1)) * 100)))
+  const percent = card.showProgress ? Math.max(0, Math.min(100, Math.round((card.progress.current / (card.progress.goal || 1)) * 100))) : 0
   const achieved = card.progress.completed
+  const clickable = card.showProgress && card.progressKey
   return (
     <Box
-      onClick={() => onSelectGuide(card.id)}
+      onClick={clickable ? () => onSelectGuide(card.progressKey!) : undefined}
       sx={{
         p: 1.25,
         borderRadius: 1.5,
@@ -452,7 +539,7 @@ function AchievementCard({ card, onSelectGuide }: { card: UiCard; onSelectGuide:
         boxShadow: achieved ? '0 0 20px rgba(0,230,118,0.2)' : 'none',
         transform: 'translateZ(0)',
         transition: 'transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease',
-        cursor: 'pointer',
+        cursor: clickable ? 'pointer' : 'default',
         '&:hover': { transform: 'scale(1.04)', boxShadow: '0 10px 30px rgba(0,255,200,0.12)' }
       }}
     >
@@ -468,16 +555,26 @@ function AchievementCard({ card, onSelectGuide }: { card: UiCard; onSelectGuide:
         <Typography variant="caption" align="center" sx={{ minHeight: 28, color: achieved ? '#eafffb' : 'rgba(255,255,255,0.7)', fontWeight: 700 }}>
           {card.title}
         </Typography>
-        <LinearProgress
-          variant="determinate"
-          value={percent}
-          sx={{
-            width: '100%', height: 8, borderRadius: 999,
-            bgcolor: 'rgba(255,255,255,0.06)',
-            '& .MuiLinearProgress-bar': { background: 'linear-gradient(90deg, #00e676, #00ffc8)' }
-          }}
-        />
-        <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontWeight: 600 }}>{card.progress.current}/{card.progress.goal}</Typography>
+        {card.showProgress ? (
+          <>
+            <LinearProgress
+              variant="determinate"
+              value={percent}
+              sx={{
+                width: '100%', height: 8, borderRadius: 999,
+                bgcolor: 'rgba(255,255,255,0.06)',
+                '& .MuiLinearProgress-bar': { background: 'linear-gradient(90deg, #00e676, #00ffc8)' }
+              }}
+            />
+            <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.7)', fontWeight: 600 }}>
+              {card.progress.current}/{card.progress.goal}
+            </Typography>
+          </>
+        ) : (
+          <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.5)', fontStyle: 'italic', minHeight: 28 }}>
+            Chưa thiết lập tiến độ
+          </Typography>
+        )}
       </Stack>
       {achieved && (
         <Box sx={{ position: 'absolute', inset: 0, borderRadius: 1.5, boxShadow: 'inset 0 0 40px rgba(0,255,200,0.08)', pointerEvents: 'none' }} />
@@ -502,6 +599,20 @@ function inferGoalFromId(id: AchievementKey): number {
 }
 
 // Map legacy Firestore doc ids (e.g., ach-001) to canonical keys used by UI
+const ALL_PROGRESS_KEYS: AchievementKey[] = ['7days','30days','50sessions','3000kcal','5000kcal','100km','200km','10challenges','5community']
+
+function isAchievementKey(value?: string | null): value is AchievementKey {
+  if (!value) return false
+  return ALL_PROGRESS_KEYS.includes(value as AchievementKey)
+}
+
+function resolveAchievementKey(id: string, title?: string, explicitKey?: string): AchievementKey | null {
+  if (explicitKey && isAchievementKey(explicitKey)) return explicitKey
+  const fromTitle = mapTitleToKey(title)
+  if (fromTitle) return fromTitle
+  return mapLegacyIdToKey(id)
+}
+
 function mapLegacyIdToKey(id: string): AchievementKey | null {
   const norm = (id || '').trim().toLowerCase().replace(/_/g, '-')
   switch (norm) {
@@ -580,18 +691,16 @@ function getDefaultIcon(key: AchievementKey): string {
   }
 }
 
-function filterLabel(f: 'all' | UiCard['group']) {
-  if (f === 'all') return 'Tất cả'
-  if (f === 'consistency') return 'Kiên trì'
-  if (f === 'energy') return 'Năng lượng'
-  return 'Thử thách'
-}
-
-function cycleFilter(setter: (v: any) => void, current: 'all' | UiCard['group']) {
-  const order: ('all' | UiCard['group'])[] = ['all', 'consistency', 'energy', 'challenge']
-  const idx = order.indexOf(current)
-  const next = order[(idx + 1) % order.length]
-  setter(next)
+function resolveCategoryMeta(rawCategory?: string, progressKey?: AchievementKey) {
+  const normalized = (rawCategory || '').toLowerCase().trim()
+  if (normalized && ADMIN_CATEGORY_LABELS[normalized]) {
+    return { category: normalized, label: ADMIN_CATEGORY_LABELS[normalized] }
+  }
+  if (progressKey) {
+    const fallback = getGroupFromKey(progressKey)
+    return { category: fallback, label: DEFAULT_CATEGORY_LABELS[fallback] }
+  }
+  return { category: 'challenge', label: ADMIN_CATEGORY_LABELS.challenge || DEFAULT_CATEGORY_LABELS.challenge }
 }
 
 // Minimal soft confetti without external deps

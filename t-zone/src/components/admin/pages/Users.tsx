@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { getFirebase } from '../../../lib/firebase'
-import { collection, getDocs, doc, deleteDoc, setDoc, getDoc } from 'firebase/firestore'
+import { collection, getDocs, doc, deleteDoc, setDoc, getDoc, query, where } from 'firebase/firestore'
 import { useUserData } from '../../../services/userData'
-import { slugifyFullname, ensureUniqueUserId } from '../../../utils/userIdUtils'
+import { ensureUniqueUserId } from '../../../utils/userIdUtils'
 
 type User = {
   id: string
@@ -158,15 +158,53 @@ export default function Users() {
         return
       }
 
+      // Check for duplicate email (only for new users or if email changed)
+      const emailLower = formData.email.toLowerCase().trim()
+      if (!editingUser || editingUser.email !== emailLower) {
+        const usersCol = collection(db, 'users')
+        const adminCol = collection(db, 'admin')
+        const emailQuery = query(usersCol, where('email', '==', emailLower))
+        const adminEmailQuery = query(adminCol, where('email', '==', emailLower))
+        const [usersSnapshot, adminSnapshot] = await Promise.all([
+          getDocs(emailQuery),
+          getDocs(adminEmailQuery)
+        ])
+        
+        // Check if email exists in users collection (and not the current user being edited)
+        const existingUser = usersSnapshot.docs.find(doc => {
+          if (editingUser) {
+            return doc.id !== editingUser.id
+          }
+          return true
+        })
+        
+        // Check if email exists in admin collection (and not the current user being edited)
+        const existingAdmin = adminSnapshot.docs.find(doc => {
+          if (editingUser) {
+            return doc.id !== editingUser.id
+          }
+          return true
+        })
+        
+        if (existingUser || existingAdmin) {
+          alert('Email này đã được sử dụng bởi tài khoản khác')
+          return
+        }
+      }
+
       console.log('💾 Saving user:', formData)
       const targetCollection = (formData.role === 'admin' ? 'admin' : 'users') as 'users' | 'admin'
       let userRef
       let userId: string
 
+      // Use username to generate user ID (consistent with signup flow)
+      // Format: user_{username} (same as signUpWithEmail)
+      const baseUsername = formData.username.toLowerCase().trim()
+      const baseUserId = `user_${baseUsername.replace(/[^a-z0-9]/g, '_')}`
+
       if (editingUser) {
         const originalCollection = editingUser.collection
-        // Generate user ID from fullname
-        const baseUserId = slugifyFullname(formData.fullName)
+        
         userId = await ensureUniqueUserId(
           baseUserId,
           async (id: string) => {
@@ -186,7 +224,7 @@ export default function Users() {
           await deleteDoc(doc(db, originalCollection, editingUser.id))
           userRef = doc(db, targetCollection, userId)
         } else if (editingUser.id !== userId) {
-          // If user ID changed (fullname changed), move to new document
+          // If user ID changed (username changed), move to new document
           console.log(`🔄 Moving user to new ID: ${editingUser.id} -> ${userId}`)
           const oldRef = doc(db, originalCollection, editingUser.id)
           const oldSnap = await getDoc(oldRef)
@@ -200,8 +238,7 @@ export default function Users() {
           userRef = doc(db, originalCollection, editingUser.id)
         }
       } else {
-        // Generate user ID from fullname for new user
-        const baseUserId = slugifyFullname(formData.fullName)
+        // Generate user ID from username for new user (consistent with signup)
         userId = await ensureUniqueUserId(
           baseUserId,
           async (id: string) => {
@@ -216,7 +253,7 @@ export default function Users() {
       const dataToSave: any = {
         username: formData.username,
         fullName: formData.fullName,
-        email: formData.email,
+        email: emailLower, // Store lowercase email for consistency
         phone: formData.phone || null,
         gender: formData.gender || 'other',
         role: formData.role || 'user',
@@ -250,7 +287,8 @@ export default function Users() {
   }
 
   async function handleDelete(user: User) {
-    if (!confirm(`Bạn có chắc muốn xóa ${user.fullName}?`)) return
+    const userName = user.fullName || user.username || 'người dùng này'
+    if (!confirm(`Bạn có chắc muốn xóa ${userName}?`)) return
 
     try {
       const { db, auth } = getFirebase()
@@ -262,41 +300,178 @@ export default function Users() {
       
       let deletedViaApi = false
 
+      // Try Admin API first if configured, but with timeout to avoid hanging
       if (API_BASE && ENABLE_ADMIN_API) {
         try {
-          const token = await auth.currentUser.getIdToken()
-          const response = await fetch(`${API_BASE}/api/admin-dashboard/users/${user.id}`, {
-            method: 'DELETE',
-            mode: 'cors',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(token ? { Authorization: `Bearer ${token}` } : {})
-            },
-            body: JSON.stringify({
-              email: user.email || null,
-              authUid: undefined
-            })
+          console.log('🌐 Attempting to delete via Admin API:', {
+            apiBase: API_BASE,
+            userId: user.id,
+            email: user.email
           })
+          
+          const token = await auth.currentUser.getIdToken()
+          
+          // Add timeout to API call (5 seconds)
+          const controller = new AbortController()
+          const timeoutId = setTimeout(() => controller.abort(), 5000)
+          
+          try {
+            const response = await fetch(`${API_BASE}/api/admin-dashboard/users/${user.id}`, {
+              method: 'DELETE',
+              mode: 'cors',
+              signal: controller.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {})
+              },
+              body: JSON.stringify({
+                email: user.email || null,
+                authUid: undefined
+              })
+            })
 
-          if (!response.ok) {
-            const payload = await response.json().catch(() => null)
-            throw new Error(payload?.error || `Status ${response.status}`)
+            clearTimeout(timeoutId)
+
+            if (!response.ok) {
+              const payload = await response.json().catch(() => null)
+              const errorMsg = payload?.error || `Status ${response.status}`
+              console.warn('⚠️ Admin API returned error:', errorMsg)
+              throw new Error(errorMsg)
+            }
+
+            deletedViaApi = true
+            console.log('✅ User deleted via Admin API')
+          } catch (fetchError: any) {
+            clearTimeout(timeoutId)
+            if (fetchError.name === 'AbortError') {
+              console.warn('⚠️ Admin API request timeout, falling back to Firestore')
+            } else {
+              throw fetchError
+            }
           }
-
-          deletedViaApi = true
-          console.log('✅ User deleted via Admin API')
-        } catch (apiError) {
-          console.warn('⚠️ Admin API delete failed, falling back to Firestore cleanup', apiError)
+        } catch (apiError: any) {
+          console.warn('⚠️ Admin API delete failed, falling back to Firestore cleanup:', {
+            error: apiError?.message || apiError,
+            code: apiError?.code,
+            name: apiError?.name,
+            willUseFirestore: true
+          })
+          // Continue to Firestore delete fallback
         }
+      } else {
+        console.log('ℹ️ Admin API not configured, using Firestore delete directly:', {
+          hasApiBase: !!API_BASE,
+          enableAdminApi: ENABLE_ADMIN_API
+        })
       }
 
       if (!deletedViaApi) {
         const userCollection = user.role === 'admin' ? 'admin' : 'users'
-        const userRef = doc(db, userCollection, user.id || user.username)
+        // Use the exact document ID from the loaded user (doc.id)
+        // This ensures we're using the correct ID format (could be user_username or just username)
+        const userId = user.id
         
-        console.log('🗑️ Deleting user:', userRef.path)
-        await deleteDoc(userRef)
-        console.log('✅ User deleted from Firestore')
+        if (!userId) {
+          throw new Error('Không thể xác định ID người dùng để xóa')
+        }
+        
+        const userRef = doc(db, userCollection, userId)
+        
+        console.log('🗑️ Deleting user via Firestore:', {
+          path: userRef.path,
+          collection: userCollection,
+          userId: userId,
+          userObject: {
+            id: user.id,
+            username: user.username,
+            email: user.email,
+            role: user.role,
+            collection: user.collection
+          },
+          currentUser: {
+            uid: auth.currentUser?.uid,
+            email: auth.currentUser?.email,
+            emailVerified: auth.currentUser?.emailVerified
+          }
+        })
+        
+        // Verify document exists before deleting
+        try {
+          const userSnap = await getDoc(userRef)
+          if (!userSnap.exists()) {
+            console.warn('⚠️ User document does not exist:', userRef.path)
+            alert('Không tìm thấy người dùng để xóa. Có thể đã bị xóa trước đó.')
+            await loadUsers() // Refresh list
+            return
+          }
+          
+          // Log document data for debugging
+          const userData = userSnap.data()
+          console.log('📄 User document exists, data:', {
+            id: userSnap.id,
+            email: userData?.email,
+            uid: userData?.uid,
+            username: userData?.username,
+            role: userData?.role
+          })
+        } catch (getError: any) {
+          console.error('❌ Error checking document existence:', {
+            code: getError?.code,
+            message: getError?.message,
+            path: userRef.path
+          })
+          throw new Error(`Không thể kiểm tra document: ${getError?.message}`)
+        }
+        
+        try {
+          console.log('🗑️ Attempting Firestore delete operation...')
+          console.log('🔍 Delete details:', {
+            documentPath: userRef.path,
+            collection: userCollection,
+            documentId: userId,
+            currentUserUid: auth.currentUser?.uid,
+            currentUserEmail: auth.currentUser?.email,
+            timestamp: new Date().toISOString()
+          })
+          
+          await deleteDoc(userRef)
+          console.log('✅ User deleted from Firestore successfully')
+        } catch (deleteError: any) {
+          console.error('❌ Delete operation failed:', {
+            code: deleteError?.code,
+            message: deleteError?.message,
+            path: userRef.path,
+            collection: userCollection,
+            userId: userId,
+            currentUserUid: auth.currentUser?.uid,
+            currentUserEmail: auth.currentUser?.email,
+            errorName: deleteError?.name,
+            errorStack: deleteError?.stack,
+            timestamp: new Date().toISOString()
+          })
+          
+          // Log detailed error for debugging
+          if (deleteError?.code === 'permission-denied') {
+            console.error('🔒 Permission denied - Detailed info:', {
+              documentPath: userRef.path,
+              currentUser: {
+                uid: auth.currentUser?.uid,
+                email: auth.currentUser?.email,
+                emailVerified: auth.currentUser?.emailVerified,
+                isAnonymous: auth.currentUser?.isAnonymous
+              },
+              userToDelete: {
+                id: userId,
+                collection: userCollection,
+                role: user.role,
+                email: user.email
+              },
+              firestoreRulesNote: 'Check if isAdmin() function allows delete for authenticated users'
+            })
+          }
+          
+          throw deleteError
+        }
       }
       
       await loadUsers()
@@ -307,7 +482,10 @@ export default function Users() {
       const errorMessage = error?.message || 'Lỗi không xác định'
       
       if (errorCode === 'permission-denied') {
-        alert('Không có quyền xóa. Vui lòng kiểm tra Firestore rules.')
+        alert('Không có quyền xóa. Vui lòng kiểm tra Firestore rules hoặc đảm bảo bạn đã đăng nhập với tài khoản admin.')
+      } else if (errorCode === 'not-found') {
+        alert('Không tìm thấy người dùng để xóa. Có thể đã bị xóa trước đó.')
+        await loadUsers() // Refresh list
       } else {
         alert(`Lỗi khi xóa người dùng: ${errorMessage}`)
       }

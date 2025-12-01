@@ -63,11 +63,13 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
     }
   }, [uid, auth])
 
-  // Load chat history: prefer ai_{username} as the single chat document
+  // Load chat history: prefer uid as the single chat document ID (aligned with Firestore rules)
   useEffect(() => {
-    // Wait until we have username to avoid creating duplicate streams
-    if (!uid || !username) return
-    const chatId = `ai_${username}`
+    // Wait until we have uid to avoid creating duplicate streams
+    if (!uid) return
+    // IMPORTANT: Use uid as document ID so it matches Firestore rules:
+    // match /ai_chat/{docId} { allow read, write: if request.auth.uid == docId || ... }
+    const chatId = uid
     
     console.log('🔍 Loading AI chat for ID:', chatId)
     
@@ -96,8 +98,15 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
             await Promise.allSettled(deletions)
           } catch {}
         } else {
-          // Try migrate from legacy documents: full uid or u_{last8}
-          const legacyIds = [uid!, `u_${uid!.slice(-8)}`]
+          // Try migrate from legacy documents:
+          // - ai_{username} (old format)
+          // - full uid (legacy)
+          // - u_{last8} (legacy short)
+          const legacyIds = [
+            username ? `ai_${username}` : null,
+            uid!,
+            `u_${uid!.slice(-8)}`
+          ].filter(Boolean) as string[]
           for (const oldId of legacyIds) {
             const legacyRef = doc(db, 'ai_chat', oldId)
             const legacySnap = await getDoc(legacyRef)
@@ -107,7 +116,7 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
               // Ensure we can delete legacy after migration
               try { await deleteDoc(legacyRef) } catch {}
               setMessages((data.messages || []) as AIMessage[])
-              console.log('✅ Migrated AI chat from legacy doc to ai_{username}')
+              console.log('✅ Migrated AI chat from legacy doc to uid-based chatId')
               return
             }
           }
@@ -320,7 +329,7 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
   async function handleSend(text?: string) {
     const value = (text ?? input).trim()
     if (!value || loading) return
-    if (!uid || !username) {
+    if (!uid) {
       console.warn('AIChat: No authenticated user; skipping save until auth is ready')
       return
     }
@@ -328,7 +337,8 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
     setTyping(true)
     setLoading(true)
     
-    const chatId = `ai_${username}`
+    // Use uid-based chatId to align with Firestore rules
+    const chatId = uid
     
     try {
       const userMsg: AIMessage = { sender: 'user', text: value, type: 'text', timestamp: new Date().toISOString() }

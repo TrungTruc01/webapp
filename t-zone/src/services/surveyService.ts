@@ -1,13 +1,13 @@
-import { doc, setDoc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, updateDoc, serverTimestamp, collection, query, where, getDocs, limit } from 'firebase/firestore';
 import { getFirebase } from '../lib/firebase';
 import { SurveyData } from '../types/survey';
 
 export interface SurveyService {
-  saveSurveyData: (userId: string, data: SurveyData) => Promise<void>;
-  getSurveyData: (userId: string) => Promise<SurveyData | null>;
-  updateSurveyData: (userId: string, data: Partial<SurveyData>) => Promise<void>;
-  markSurveyCompleted: (userId: string) => Promise<void>;
-  markSurveySkipped: (userId: string) => Promise<void>;
+  saveSurveyData: (userUid: string, data: SurveyData, docId?: string) => Promise<void>;
+  getSurveyData: (userUid: string, docId?: string) => Promise<SurveyData | null>;
+  updateSurveyData: (userUid: string, data: Partial<SurveyData>, docId?: string) => Promise<void>;
+  markSurveyCompleted: (userUid: string, docId?: string) => Promise<void>;
+  markSurveySkipped: (userUid: string, docId?: string) => Promise<void>;
   syncToBackend: (userId: string, data: SurveyData) => Promise<void>;
 }
 
@@ -31,41 +31,176 @@ class SurveyServiceImpl implements SurveyService {
     return true;
   }
 
-  async saveSurveyData(userId: string, data: SurveyData): Promise<void> {
+  /**
+   * Lấy username từ userUid (có thể là uid hoặc username)
+   * Trả về username để tạo docId format su_username
+   */
+  private async getUsernameFromUid(userUid: string): Promise<string | null> {
     try {
-      const authorized = await this.isAuthorizedForUser(userId);
-      if (!authorized) return; // Gracefully no-op when not authorized
+      const db = await this.getFirestore();
+      
+      // Nếu userUid đã là format su_username, trả về username
+      if (userUid.startsWith('su_')) {
+        return userUid.substring(3); // Bỏ prefix 'su_'
+      }
+      
+      // Thử tìm user document bằng userUid (có thể là username hoặc UID)
+      const userRef = doc(db, 'users', userUid);
+      const userDoc = await getDoc(userRef);
+      
+      if (userDoc.exists()) {
+        // userUid là username, trả về luôn
+        return userUid;
+      }
+      
+      // Nếu không tìm thấy, thử query bằng uid field
+      const usersRef = collection(db, 'users');
+      const q = query(usersRef, where('uid', '==', userUid), limit(1));
+      const snapshot = await getDocs(q);
+      
+      if (!snapshot.empty) {
+        // Tìm thấy user với uid, lấy username (document ID)
+        return snapshot.docs[0].id;
+      }
+      
+      // Fallback: nếu userUid ngắn (< 30 ký tự), giả định là username
+      if (userUid.length < 30 && !userUid.includes('@')) {
+        return userUid;
+      }
+      
+      return null;
+    } catch (error) {
+      console.error('Error getting username from uid:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Resolve document ID cho survey data
+   * Luôn trả về format su_username nếu có thể
+   */
+  private async resolveDocId(userUid: string, docId?: string): Promise<string> {
+    // Nếu docId đã được cung cấp và có format su_username, dùng luôn
+    if (docId && docId.trim()) {
+      const trimmed = docId.trim();
+      if (trimmed.startsWith('su_')) {
+        return trimmed;
+      }
+      // Nếu docId không có prefix su_, thêm vào
+      return `su_${trimmed}`;
+    }
+    
+    // Nếu không có docId, lấy username từ userUid
+    const username = await this.getUsernameFromUid(userUid);
+    if (username) {
+      return `su_${username}`;
+    }
+    
+    // Fallback: dùng userUid với prefix su_
+    return `su_${userUid}`;
+  }
+
+  async saveSurveyData(userUid: string, data: SurveyData, docId?: string): Promise<void> {
+    try {
+      const authorized = await this.isAuthorizedForUser(userUid);
+      if (!authorized) {
+        const errorMsg = '[SurveyService] Not authorized to save survey data';
+        console.warn(errorMsg, { userUid, docId });
+        throw new Error(errorMsg);
+      }
 
       const db = await this.getFirestore();
-      const surveyRef = doc(db, 'survey_data', userId);
+      const surveyDocId = await this.resolveDocId(userUid, docId);
+      console.log('[SurveyService] Saving survey data:', { userUid, docId, surveyDocId });
+      
+      const surveyRef = doc(db, 'survey_data', surveyDocId);
       
       const surveyData = {
         ...data,
-        userId,
+        userId: userUid,
         updatedAt: serverTimestamp(),
         syncedToBackend: false
       };
 
       await setDoc(surveyRef, surveyData, { merge: true });
+      console.log('✅ Survey data saved to Firebase:', { surveyDocId, data });
       
       // Sync to backend
-      await this.syncToBackend(userId, data);
-      
-      console.log('✅ Survey data saved to Firebase:', data);
-    } catch (error) {
+      await this.syncToBackend(userUid, data);
+    } catch (error: any) {
       console.error('❌ Error saving survey data to Firebase:', error);
+      // Log more details for debugging
+      if (error.code) {
+        console.error('Firestore error code:', error.code);
+      }
+      if (error.message) {
+        console.error('Error message:', error.message);
+      }
       throw error;
     }
   }
 
-  async getSurveyData(userId: string): Promise<SurveyData | null> {
+  async getSurveyData(userUid: string, docId?: string): Promise<SurveyData | null> {
     try {
-      const authorized = await this.isAuthorizedForUser(userId);
+      const authorized = await this.isAuthorizedForUser(userUid);
       if (!authorized) return null;
 
       const db = await this.getFirestore();
-      const surveyRef = doc(db, 'survey_data', userId);
-      const surveySnap = await getDoc(surveyRef);
+      const surveyDocId = await this.resolveDocId(userUid, docId);
+      const surveyRef = doc(db, 'survey_data', surveyDocId);
+      let surveySnap = await getDoc(surveyRef);
+      
+      // Fallback: thử tìm với các format khác nếu không tìm thấy
+      if (!surveySnap.exists()) {
+        // Thử với userUid trực tiếp (legacy)
+        const legacyRef = doc(db, 'survey_data', userUid);
+        const legacySnap = await getDoc(legacyRef);
+        if (legacySnap.exists()) {
+          surveySnap = legacySnap;
+          // Migrate to su_username format
+          try {
+            await setDoc(
+              surveyRef,
+              {
+                ...legacySnap.data(),
+                userId: userUid,
+                migratedFrom: userUid,
+                updatedAt: serverTimestamp()
+              },
+              { merge: true }
+            );
+            console.log(`🔁 Migrated survey_data/${userUid} -> survey_data/${surveyDocId}`);
+          } catch (copyError) {
+            console.warn('⚠️ Unable to migrate survey document to new ID:', copyError);
+          }
+        } else {
+          // Thử với format su_userUid (fallback)
+          const fallbackDocId = `su_${userUid}`;
+          if (fallbackDocId !== surveyDocId) {
+            const fallbackRef = doc(db, 'survey_data', fallbackDocId);
+            const fallbackSnap = await getDoc(fallbackRef);
+            if (fallbackSnap.exists()) {
+              surveySnap = fallbackSnap;
+              // Migrate to correct su_username format
+              try {
+                await setDoc(
+                  surveyRef,
+                  {
+                    ...fallbackSnap.data(),
+                    userId: userUid,
+                    migratedFrom: fallbackDocId,
+                    updatedAt: serverTimestamp()
+                  },
+                  { merge: true }
+                );
+                console.log(`🔁 Migrated survey_data/${fallbackDocId} -> survey_data/${surveyDocId}`);
+              } catch (copyError) {
+                console.warn('⚠️ Unable to migrate survey document to new ID:', copyError);
+              }
+            }
+          }
+        }
+      }
       
       if (surveySnap.exists()) {
         const data = surveySnap.data() as SurveyData;
@@ -80,20 +215,21 @@ class SurveyServiceImpl implements SurveyService {
     }
   }
 
-  async updateSurveyData(userId: string, data: Partial<SurveyData>): Promise<void> {
+  async updateSurveyData(userUid: string, data: Partial<SurveyData>, docId?: string): Promise<void> {
     try {
-      const authorized = await this.isAuthorizedForUser(userId);
+      const authorized = await this.isAuthorizedForUser(userUid);
       if (!authorized) return;
 
       const db = await this.getFirestore();
-      const surveyRef = doc(db, 'survey_data', userId);
+      const surveyDocId = await this.resolveDocId(userUid, docId);
+      const surveyRef = doc(db, 'survey_data', surveyDocId);
       
       const updateData = {
         ...data,
         updatedAt: serverTimestamp()
       };
 
-      await updateDoc(surveyRef, { ...updateData, userId });
+      await updateDoc(surveyRef, { ...updateData, userId: userUid });
       
       console.log('✅ Survey data updated in Firebase:', data);
     } catch (error) {
@@ -102,16 +238,17 @@ class SurveyServiceImpl implements SurveyService {
     }
   }
 
-  async markSurveyCompleted(userId: string): Promise<void> {
+  async markSurveyCompleted(userUid: string, docId?: string): Promise<void> {
     try {
-      const authorized = await this.isAuthorizedForUser(userId);
+      const authorized = await this.isAuthorizedForUser(userUid);
       if (!authorized) return;
 
       const db = await this.getFirestore();
-      const surveyRef = doc(db, 'survey_data', userId);
+      const surveyDocId = await this.resolveDocId(userUid, docId);
+      const surveyRef = doc(db, 'survey_data', surveyDocId);
       
       await updateDoc(surveyRef, {
-        userId,
+        userId: userUid,
         survey_completed: true,
         survey_skipped: false,
         completed_at: serverTimestamp(),
@@ -125,16 +262,17 @@ class SurveyServiceImpl implements SurveyService {
     }
   }
 
-  async markSurveySkipped(userId: string): Promise<void> {
+  async markSurveySkipped(userUid: string, docId?: string): Promise<void> {
     try {
-      const authorized = await this.isAuthorizedForUser(userId);
+      const authorized = await this.isAuthorizedForUser(userUid);
       if (!authorized) return;
 
       const db = await this.getFirestore();
-      const surveyRef = doc(db, 'survey_data', userId);
+      const surveyDocId = await this.resolveDocId(userUid, docId);
+      const surveyRef = doc(db, 'survey_data', surveyDocId);
       
       await updateDoc(surveyRef, {
-        userId,
+        userId: userUid,
         survey_completed: false,
         survey_skipped: true,
         skipped_at: serverTimestamp(),
@@ -155,7 +293,7 @@ class SurveyServiceImpl implements SurveyService {
       // Allow configuring backend base URL; if not set, skip backend sync in dev
       const API_BASE = (import.meta as any)?.env?.VITE_API_BASE as string | undefined;
       if (!API_BASE) {
-        console.warn('⏭️ Skipping backend /api/survey/sync (no VITE_API_BASE set)');
+        // Silently skip backend sync if API_BASE is not configured (normal in dev mode)
         return;
       }
       // Call backend API to sync with MySQL

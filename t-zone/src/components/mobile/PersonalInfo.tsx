@@ -183,6 +183,25 @@ export function PersonalInfo() {
     return translated.length ? translated.join(', ') : '-'
   }
 
+  const formatPreferredWorkoutDays = (value?: any): { text: string; isNumber: boolean } => {
+    if (value === null || value === undefined || value === '') {
+      return { text: '-', isNumber: false }
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return { text: String(value), isNumber: true }
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim()
+      if (trimmed) {
+        const numeric = Number(trimmed)
+        if (!Number.isNaN(numeric) && /^-?\d+(\.\d+)?$/.test(trimmed)) {
+          return { text: String(numeric), isNumber: true }
+        }
+      }
+    }
+    return { text: translateList(workoutDayMap, value), isNumber: false }
+  }
+
   // Survey data state
   const [survey, setSurvey] = useState<any | null>(null)
 
@@ -504,7 +523,8 @@ export function PersonalInfo() {
   const handleSave = async () => {
     try {
       const uid = auth.currentUser?.uid
-      const surveyDocId = username ? `su_${username}` : uid
+      // Luôn dùng format su_username hoặc su_uid
+      const surveyDocId = username ? `su_${username}` : (uid ? `su_${uid}` : null)
       // Map English codes to Vietnamese for saving survey fields
       const genderVi = ((): string | undefined => {
         if (gender === 'male') return 'Nam'
@@ -696,7 +716,12 @@ export function PersonalInfo() {
   const formattedEatingHabits = translateList(eatingHabitMap, survey?.eating_habits)
   const formattedFoodAllergies = translateList(foodAllergyMap, survey?.food_allergies)
   const formattedGoals = translateList(goalMap, survey?.goals)
-  const formattedPreferredDays = translateList(workoutDayMap, survey?.preferred_workout_days)
+  const preferredWorkoutDaysMeta = formatPreferredWorkoutDays(
+    survey?.preferred_workout_days ??
+    survey?.preferredWorkoutDays ??
+    data?.preferred_workout_days ??
+    data?.preferredWorkoutDays
+  )
   const preferredTimeLabel = translateValue(
     workoutTimeMap,
     survey?.preferred_time ?? survey?.preferredTime ?? survey?.preferredWorkoutTime ?? null
@@ -713,7 +738,7 @@ export function PersonalInfo() {
     eating_habits: formattedEatingHabits,
     food_allergies: formattedFoodAllergies,
     goals: formattedGoals,
-    preferred_workout_days: formattedPreferredDays,
+    preferred_workout_days: preferredWorkoutDaysMeta.text,
     preferred_time: preferredTimeLabel || '-',
     email: email,
     phone: phone
@@ -1103,8 +1128,14 @@ export function PersonalInfo() {
           </Paper>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2 }}>
             <Paper sx={{ p: 2, borderRadius: 2, bgcolor: 'rgba(255,255,255,0.04)' }}>
-              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Ngày tập ưa thích</Typography>
-              <Typography variant="body1" fontWeight={600}>{info.preferred_workout_days}</Typography>
+              <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Số ngày tập mỗi tuần</Typography>
+              <Typography variant="body1" fontWeight={600}>
+                {info.preferred_workout_days === '-' 
+                  ? '-' 
+                  : preferredWorkoutDaysMeta.isNumber 
+                    ? `${info.preferred_workout_days} ngày/tuần` 
+                    : info.preferred_workout_days}
+              </Typography>
             </Paper>
             <Paper sx={{ p: 2, borderRadius: 1, bgcolor: 'rgba(255,255,255,0.04)' }}>
               <Typography variant="caption" sx={{ color: 'rgba(255,255,255,0.6)', mb: 1, display: 'block' }}>Thời gian ưa thích</Typography>

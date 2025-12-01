@@ -1,6 +1,8 @@
 import { Box, Container, IconButton, Paper, Stack, Typography, ToggleButtonGroup, ToggleButton, LinearProgress, Button } from '@mui/material'
 import IosShareIcon from '@mui/icons-material/IosShare'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
+import ChevronLeftIcon from '@mui/icons-material/ChevronLeft'
+import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import { LineChart, Line, XAxis, YAxis, ResponsiveContainer, BarChart, Bar, Tooltip, CartesianGrid, Brush } from 'recharts'
 import { motion } from 'framer-motion'
 import { useMemo, useState, useEffect, useRef, useCallback } from 'react'
@@ -21,6 +23,7 @@ export function Reports() {
   const [aiAdvice, setAiAdvice] = useState<string>('')
   const [aiLoading, setAiLoading] = useState(false)
   const [aiError, setAiError] = useState<string | null>(null)
+  const [selectedMonth, setSelectedMonth] = useState<Date>(() => new Date())
 
   const getAIModePreference = (): 'friendly' | 'strict' | 'cold' => {
     try {
@@ -125,9 +128,9 @@ export function Reports() {
 
   const monthData = useMemo(() => {
     // Build data for the current calendar month in ascending day order (1..N)
-    const now = new Date()
-    const year = now.getFullYear()
-    const month = now.getMonth() // 0-based
+    const target = new Date(selectedMonth)
+    const year = target.getFullYear()
+    const month = target.getMonth() // 0-based
     const daysInMonth = new Date(year, month + 1, 0).getDate()
 
     const dataByDay = Array.from({ length: daysInMonth }, (_, i) => {
@@ -150,7 +153,7 @@ export function Reports() {
     })
 
     return dataByDay
-  }, [activityLogs])
+  }, [activityLogs, selectedMonth])
 
   const goals = {
     daily_steps_goal: 10000,
@@ -160,6 +163,36 @@ export function Reports() {
   }
 
   const loading = logsLoading
+
+  const currentRange = useMemo(() => {
+    const now = new Date()
+    if (scope === 'week') {
+      const weekday = (now.getDay() + 6) % 7
+      const start = new Date(now)
+      start.setDate(now.getDate() - weekday)
+      start.setHours(0, 0, 0, 0)
+      const end = new Date(start)
+      end.setDate(start.getDate() + 6)
+      end.setHours(23, 59, 59, 999)
+      return { start, end }
+    }
+    const base = new Date(selectedMonth)
+    const start = new Date(base.getFullYear(), base.getMonth(), 1)
+    const end = new Date(base.getFullYear(), base.getMonth() + 1, 0)
+    end.setHours(23, 59, 59, 999)
+    return { start, end }
+  }, [scope, selectedMonth])
+
+  const scopedActivityLogs = useMemo(() => {
+    if (!activityLogs.length) return []
+    const startMs = currentRange.start.getTime()
+    const endMs = currentRange.end.getTime()
+    return activityLogs.filter(log => {
+      if (!log.date) return false
+      const time = new Date(log.date).getTime()
+      return time >= startMs && time <= endMs
+    })
+  }, [activityLogs, currentRange])
 
   // Calculate activities by type from Firebase data
   const activitiesByType = useMemo(() => {
@@ -199,7 +232,7 @@ export function Reports() {
     }
 
     // Calculate values from activity logs
-    activityLogs.forEach(log => {
+    scopedActivityLogs.forEach(log => {
       if (!types[log.type]) return
       if (log.type === 'nutrition') {
         types.nutrition.value += 1
@@ -211,7 +244,7 @@ export function Reports() {
     })
 
     return Object.values(types)
-  }, [activityLogs])
+  }, [scopedActivityLogs])
 
   // Calculate totals
   const totals = useMemo(() => {
@@ -225,7 +258,7 @@ export function Reports() {
   }, [weekData, monthData, scope])
 
   const generateAiAdvice = useCallback(async () => {
-    if (!activityLogs.length) {
+    if (!scopedActivityLogs.length) {
       setAiAdvice(getNoDataAdvice())
       return
     }
@@ -264,15 +297,15 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
     } finally {
       setAiLoading(false)
     }
-  }, [activityLogs, scope, weekData, monthData, totals, activitiesByType])
+  }, [scopedActivityLogs, scope, weekData, monthData, totals, activitiesByType])
 
   useEffect(() => {
-    if (!activityLogs.length) {
+    if (!scopedActivityLogs.length) {
       setAiAdvice(getNoDataAdvice())
       return
     }
     generateAiAdvice()
-  }, [activityLogs, scope, generateAiAdvice])
+  }, [scopedActivityLogs, generateAiAdvice])
 
   // Pinch/zoom + pan state (month only)
   const [range, setRange] = useState<{ start: number; end: number }>({ start: 0, end: 0 })
@@ -355,6 +388,25 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
     return monthData.slice(start, end + 1)
   }, [scope, weekData, monthData, range])
   const maxSteps = useMemo(() => currentData.reduce((m, d) => Math.max(m, d.steps || 0), 0), [currentData])
+
+  const handleMonthNavigate = (direction: 'prev' | 'next') => {
+    setSelectedMonth(prev => {
+      const next = new Date(prev)
+      next.setMonth(prev.getMonth() + (direction === 'prev' ? -1 : 1))
+      return next
+    })
+  }
+
+  const formattedMonthLabel = useMemo(() => {
+    if (scope !== 'month') return ''
+    return selectedMonth.toLocaleDateString('vi-VN', { month: 'long', year: 'numeric' })
+  }, [scope, selectedMonth])
+
+  useEffect(() => {
+    if (scope === 'week') {
+      setSelectedMonth(new Date())
+    }
+  }, [scope])
 
   const CustomTooltip = ({ active, payload, label }: any) => {
     if (!active || !payload || !payload.length) return null
@@ -628,6 +680,27 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
             <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
               Biểu đồ hoạt động
             </Typography>
+            {scope === 'month' && (
+              <Stack direction="row" spacing={1} alignItems="center">
+                <IconButton
+                  size="small"
+                  sx={{ color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.2)' }}
+                  onClick={() => handleMonthNavigate('prev')}
+                >
+                  <ChevronLeftIcon fontSize="small" />
+                </IconButton>
+                <Typography sx={{ minWidth: 140, textAlign: 'center', fontWeight: 600 }}>
+                  {formattedMonthLabel}
+                </Typography>
+                <IconButton
+                  size="small"
+                  sx={{ color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.2)' }}
+                  onClick={() => handleMonthNavigate('next')}
+                >
+                  <ChevronRightIcon fontSize="small" />
+                </IconButton>
+              </Stack>
+            )}
             <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center">
               <ToggleButtonGroup value={metric} exclusive onChange={(_, v) => v && setMetric(v)} size="small">
                 <ToggleButton value="steps" sx={{ color: 'rgba(255,255,255,0.7)' }}>Bước</ToggleButton>
@@ -760,7 +833,7 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
             size="small"
             variant="outlined"
             onClick={generateAiAdvice}
-            disabled={aiLoading || !activityLogs.length}
+            disabled={aiLoading || !scopedActivityLogs.length}
             sx={{
               borderRadius: 999,
               textTransform: 'none',

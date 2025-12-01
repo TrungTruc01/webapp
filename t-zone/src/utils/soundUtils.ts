@@ -16,6 +16,17 @@ function getAIMode(): 'friendly' | 'strict' | 'cold' {
   return 'friendly'
 }
 
+export function isAiVoiceEnabled(): boolean {
+  try {
+    const prefs = localStorage.getItem('tz-preferences')
+    if (prefs) {
+      const parsed = JSON.parse(prefs)
+      return !!parsed.aiVoiceEnabled
+    }
+  } catch {}
+  return false
+}
+
 /**
  * Plays a celebration sound using Web Audio API
  */
@@ -142,6 +153,11 @@ export const getRandomCongratulation = (): string => {
  */
 export const speakCongratulation = (message: string) => {
   try {
+    if (!isAiVoiceEnabled()) {
+      console.log('🔇 AI voice playback disabled; skipping speech.')
+      return
+    }
+
     // Check if browser supports speech synthesis
     if (!('speechSynthesis' in window)) {
       console.warn('Text-to-speech not supported in this browser')

@@ -9,7 +9,7 @@ USE tzone_app;
 -- 1. NGƯỜI DÙNG (Users)
 -- ===========================
 CREATE TABLE users (
-    id INT AUTO_INCREMENT PRIMARY KEY,
+    id VARCHAR(255) PRIMARY KEY,
     firebase_uid VARCHAR(64) UNIQUE NULL,
     username VARCHAR(30) UNIQUE NOT NULL,
     full_name VARCHAR(100) NOT NULL,
@@ -19,6 +19,10 @@ CREATE TABLE users (
     gender ENUM('male', 'female', 'other') DEFAULT 'other',
     accepted_terms BOOLEAN DEFAULT FALSE,
     birthday DATE DEFAULT NULL,
+    -- Height/weight fields used by admin dashboard & analytics
+    height DECIMAL(5,2) DEFAULT NULL,
+    weight DECIMAL(5,2) DEFAULT NULL,
+    -- Legacy/body-measure fields kept for backwards compatibility
     height_cm DECIMAL(5,2) DEFAULT NULL,
     weight_kg DECIMAL(5,2) DEFAULT NULL,
     avatar_url VARCHAR(255) DEFAULT NULL,
@@ -26,7 +30,7 @@ CREATE TABLE users (
     role ENUM('user', 'admin') DEFAULT 'user',
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_users_firebase_uid (firebase_uid),
     INDEX idx_users_email (email),
     INDEX idx_users_username (username)
@@ -56,7 +60,7 @@ CREATE TABLE user_profiles (
 -- ===========================
 CREATE TABLE personal_info (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     occupation VARCHAR(100),
     activity_level ENUM('low', 'medium', 'high') DEFAULT 'medium',
     health_condition TEXT,
@@ -104,7 +108,7 @@ CREATE TABLE workout_logs (
 -- ===========================
 CREATE TABLE activity_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     type ENUM('running','workout','meditation','nutrition','general') DEFAULT 'general',
     title VARCHAR(150) DEFAULT NULL,
     date DATETIME NOT NULL,
@@ -112,6 +116,8 @@ CREATE TABLE activity_logs (
     distance_km DECIMAL(6,2) DEFAULT 0,
     steps INT DEFAULT NULL,
     calories INT DEFAULT NULL,
+    -- Điểm quy đổi cho bảng xếp hạng
+    points_earned INT DEFAULT 0,
     notes TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
@@ -125,7 +131,7 @@ CREATE TABLE activity_logs (
 -- ===========================
 CREATE TABLE run_activities (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     start_time DATETIME DEFAULT NULL,
     end_time DATETIME DEFAULT NULL,
     duration_seconds INT DEFAULT 0,
@@ -145,7 +151,7 @@ CREATE TABLE run_activities (
 -- ===========================
 CREATE TABLE nutrition_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     meal_type ENUM('breakfast', 'lunch', 'dinner', 'snack') DEFAULT 'lunch',
     food_name VARCHAR(100),
     calories INT DEFAULT 0,
@@ -206,7 +212,7 @@ CREATE TABLE meditations (
 -- ===========================
 CREATE TABLE user_meditations (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     meditation_id INT NOT NULL,
     completed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
@@ -258,7 +264,7 @@ CREATE TABLE challenges (
 -- ===========================
 CREATE TABLE user_challenges (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     challenge_id INT NOT NULL,
     progress_value INT DEFAULT 0,
     progress_percent TINYINT DEFAULT 0,
@@ -278,7 +284,7 @@ CREATE TABLE user_challenges (
 -- ===========================
 CREATE TABLE rankings (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     total_points INT DEFAULT 0,
     total_workouts INT DEFAULT 0,
     total_distance DECIMAL(6,2) DEFAULT 0,
@@ -292,7 +298,7 @@ CREATE TABLE rankings (
 -- ===========================
 CREATE TABLE reports (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     total_calories INT DEFAULT 0,
     total_duration INT DEFAULT 0,
     total_distance DECIMAL(6,2) DEFAULT 0,
@@ -308,7 +314,7 @@ CREATE TABLE reports (
 -- ===========================
 CREATE TABLE user_reports (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     report_date DATE NOT NULL,
     total_steps INT DEFAULT 0,
     total_distance DECIMAL(6,2) DEFAULT 0,
@@ -330,7 +336,7 @@ CREATE TABLE user_reports (
 -- ===========================
 CREATE TABLE user_stats (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     weekly_percentage TINYINT DEFAULT 0,
     total_steps_week INT DEFAULT 0,
     total_distance_week DECIMAL(6,2) DEFAULT 0,
@@ -345,7 +351,7 @@ CREATE TABLE user_stats (
 -- ===========================
 CREATE TABLE notifications (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     title VARCHAR(100),
     message TEXT,
     is_read BOOLEAN DEFAULT FALSE,
@@ -384,7 +390,7 @@ CREATE TABLE admin_notifications (
 -- ===========================
 CREATE TABLE smartwatch_data (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     heart_rate INT DEFAULT NULL,
     steps INT DEFAULT 0,
     sleep_hours DECIMAL(4,2) DEFAULT 0,
@@ -398,7 +404,7 @@ CREATE TABLE smartwatch_data (
 -- ===========================
 CREATE TABLE settings (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
+    user_id VARCHAR(255) NOT NULL,
     dark_mode BOOLEAN DEFAULT TRUE,
     notification_enabled BOOLEAN DEFAULT TRUE,
     language VARCHAR(10) DEFAULT 'vi',
@@ -477,13 +483,19 @@ CREATE TABLE survey_history (
 -- 25. ACHIEVEMENTS (Achievements)
 -- ===========================
 CREATE TABLE achievements (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    code VARCHAR(50) UNIQUE NOT NULL,
-    title VARCHAR(100) NOT NULL,
+    id VARCHAR(128) PRIMARY KEY,
+    title VARCHAR(200) NOT NULL,
     description TEXT,
-    icon_url VARCHAR(255) DEFAULT NULL,
+    icon_url VARCHAR(500),
+    tier ENUM('bronze','silver','gold','platinum','diamond') DEFAULT 'bronze',
+    category ENUM('running','workout','nutrition','meditation','streak','social') DEFAULT 'running',
+    reward_points INT DEFAULT 0,
+    requirements JSON NULL,
+    unlock_condition VARCHAR(500),
+    unlocked_count INT DEFAULT 0,
+    is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_achievements_code (code)
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===========================
@@ -491,8 +503,8 @@ CREATE TABLE achievements (
 -- ===========================
 CREATE TABLE user_achievements (
     id INT AUTO_INCREMENT PRIMARY KEY,
-    user_id INT NOT NULL,
-    achievement_id INT NOT NULL,
+    user_id VARCHAR(128) NOT NULL,
+    achievement_id VARCHAR(128) NOT NULL,
     unlocked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
     FOREIGN KEY (achievement_id) REFERENCES achievements(id) ON DELETE CASCADE,
@@ -502,12 +514,92 @@ CREATE TABLE user_achievements (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- ===========================
+-- 26. SUPPORT REQUESTS (User Support Tickets for Admin Dashboard)
+-- ===========================
+CREATE TABLE IF NOT EXISTS support_requests (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id VARCHAR(255) NOT NULL,
+    username VARCHAR(100) DEFAULT NULL,
+    email VARCHAR(150) DEFAULT NULL,
+    subject VARCHAR(255) NOT NULL,
+    message TEXT,
+    category ENUM('technical', 'account', 'billing', 'feature_request', 'bug_report', 'other') DEFAULT 'other',
+    priority ENUM('low', 'medium', 'high', 'urgent') DEFAULT 'medium',
+    status ENUM('new', 'in_progress', 'resolved', 'closed') DEFAULT 'new',
+    response TEXT NULL,
+    responded_by VARCHAR(100) NULL,
+    responded_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_support_status (status),
+    INDEX idx_support_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Optional: legacy support_tickets table used only for cleanup helpers
+CREATE TABLE IF NOT EXISTS support_tickets (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id VARCHAR(255) NOT NULL,
+    username VARCHAR(100) DEFAULT NULL,
+    email VARCHAR(150) DEFAULT NULL,
+    subject VARCHAR(255) NOT NULL,
+    message TEXT,
+    category VARCHAR(50) DEFAULT 'other',
+    priority VARCHAR(50) DEFAULT 'medium',
+    status VARCHAR(50) DEFAULT 'new',
+    response TEXT NULL,
+    responded_by VARCHAR(100) NULL,
+    responded_at TIMESTAMP NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_support_tickets_status (status),
+    INDEX idx_support_tickets_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===========================
+-- 27. GUIDES (Onboarding & Help Content)
+-- ===========================
+CREATE TABLE IF NOT EXISTS guides (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    description TEXT,
+    category VARCHAR(100) DEFAULT 'getting-started',
+    content LONGTEXT,
+    video_url VARCHAR(500) DEFAULT NULL,
+    image_url VARCHAR(500) DEFAULT NULL,
+    tags JSON NULL,
+    `order` INT DEFAULT 0,
+    is_published BOOLEAN DEFAULT FALSE,
+    views INT DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===========================
+-- 28. MEDIA LIBRARY (Reusable Media for Guides/Workouts)
+-- ===========================
+CREATE TABLE IF NOT EXISTS media_library (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    title VARCHAR(255) NOT NULL,
+    type ENUM('video','audio','image','document') NOT NULL DEFAULT 'video',
+    url TEXT NOT NULL,
+    description TEXT,
+    tags JSON,
+    category VARCHAR(100) DEFAULT 'general',
+    duration INT DEFAULT 0,
+    size INT DEFAULT 0,
+    uploaded_by VARCHAR(100),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ===========================
 -- DỮ LIỆU MẪU (Sample Data)
 -- ===========================
 
 -- Sample user
-INSERT INTO users (firebase_uid, username, full_name, email, password, gender, accepted_terms, role)
-VALUES ('demo-uid-001', 'nguyen_van_a', 'Nguyễn Văn A', 'user@tzone.com', '$2b$10$examplehash', 'male', TRUE, 'user')
+INSERT INTO users (id, firebase_uid, username, full_name, email, password, gender, accepted_terms, role)
+VALUES ('user_demo_001', 'demo-uid-001', 'nguyen_van_a', 'Nguyễn Văn A', 'user@tzone.com', '$2b$10$examplehash', 'male', TRUE, 'user')
 ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
 
 -- Sample workout

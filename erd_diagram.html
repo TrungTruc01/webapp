@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ERD - T-Zone Database</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #2a2a2a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: auto;
+            padding: 20px;
+        }
+
+        .erd-container {
+            position: relative;
+            width: 100%;
+            min-height: 100vh;
+            background: #2a2a2a;
+        }
+
+        .table-box {
+            position: absolute;
+            background: #1e1e1e;
+            border: 2px solid #4a9eff;
+            border-radius: 8px;
+            min-width: 220px;
+            max-width: 280px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+            cursor: move;
+            user-select: none;
+        }
+
+        .table-header {
+            background: #2a3a4a;
+            padding: 10px;
+            border-bottom: 1px solid #4a9eff;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .table-icon {
+            width: 16px;
+            height: 16px;
+            background: #4a9eff;
+            border-radius: 2px;
+            position: relative;
+        }
+
+        .table-icon::before {
+            content: '';
+            position: absolute;
+            width: 100%;
+            height: 2px;
+            background: #1e1e1e;
+            top: 3px;
+        }
+
+        .table-icon::after {
+            content: '+';
+            position: absolute;
+            color: #1e1e1e;
+            font-size: 10px;
+            top: -2px;
+            left: 3px;
+        }
+
+        .table-name {
+            color: white;
+            font-weight: 600;
+            font-size: 14px;
+        }
+
+        .table-fields {
+            padding: 8px;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .field-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 4px 0;
+            color: white;
+            font-size: 12px;
+        }
+
+        .field-icon {
+            width: 18px;
+            height: 18px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+            border-radius: 3px;
+            flex-shrink: 0;
+        }
+
+        .icon-number {
+            background: #4a9eff;
+            color: #1e1e1e;
+            font-weight: bold;
+        }
+
+        .icon-text {
+            background: #6bcf7f;
+            color: #1e1e1e;
+            font-weight: bold;
+        }
+
+        .icon-date {
+            background: #ffa94d;
+            color: #1e1e1e;
+        }
+
+        .field-name {
+            flex: 1;
+            font-family: 'Courier New', monospace;
+        }
+
+        .field-name.primary-key {
+            font-weight: bold;
+            color: #ffd700;
+        }
+
+        .connection-line {
+            position: absolute;
+            stroke: #4a9eff;
+            stroke-width: 2;
+            fill: none;
+            pointer-events: none;
+            z-index: 1;
+        }
+
+        /* Scrollbar styling */
+        .table-fields::-webkit-scrollbar {
+            width: 6px;
+        }
+
+        .table-fields::-webkit-scrollbar-track {
+            background: #1e1e1e;
+        }
+
+        .table-fields::-webkit-scrollbar-thumb {
+            background: #4a9eff;
+            border-radius: 3px;
+        }
+
+        .controls {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            background: rgba(30, 30, 30, 0.9);
+            border: 2px solid #4a9eff;
+            border-radius: 8px;
+            padding: 15px;
+            z-index: 1000;
+        }
+
+        .controls h3 {
+            color: white;
+            margin-bottom: 10px;
+            font-size: 14px;
+        }
+
+        .controls button {
+            background: #4a9eff;
+            color: white;
+            border: none;
+            padding: 8px 15px;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px 0;
+            width: 100%;
+            font-size: 12px;
+        }
+
+        .controls button:hover {
+            background: #3a8eef;
+        }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <h3>Controls</h3>
+        <button onclick="resetLayout()">Reset Layout</button>
+        <button onclick="centerUsers()">Center Users</button>
+        <button onclick="toggleConnections()">Toggle Connections</button>
+    </div>
+
+    <svg class="connection-layer" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 1;"></svg>
+    
+    <div class="erd-container" id="erdContainer"></div>
+
+    <script>
+        // Table definitions with fields - Chỉ các bảng chính
+        const tables = {
+            users: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'firebase_uid', type: 'text' },
+                    { name: 'username', type: 'text' },
+                    { name: 'full_name', type: 'text' },
+                    { name: 'email', type: 'text' },
+                    { name: 'phone', type: 'text' },
+                    { name: 'password', type: 'text' },
+                    { name: 'gender', type: 'text' },
+                    { name: 'accepted_terms', type: 'number' },
+                    { name: 'birthday', type: 'date' },
+                    { name: 'height_cm', type: 'number' },
+                    { name: 'weight_kg', type: 'number' },
+                    { name: 'avatar_url', type: 'text' },
+                    { name: 'goal', type: 'text' },
+                    { name: 'role', type: 'text' },
+                    { name: 'is_active', type: 'number' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 400, y: 300 }
+            },
+            user_profiles: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'user_id', type: 'text' },
+                    { name: 'fitness_level', type: 'text' },
+                    { name: 'total_points', type: 'number' },
+                    { name: 'total_workouts', type: 'number' },
+                    { name: 'total_distance', type: 'number' },
+                    { name: 'total_calories', type: 'number' },
+                    { name: 'streak_days', type: 'number' },
+                    { name: 'max_streak_days', type: 'number' },
+                    { name: 'notification_enabled', type: 'number' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 100, y: 300 }
+            },
+            workouts: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'title', type: 'text' },
+                    { name: 'description', type: 'text' },
+                    { name: 'category', type: 'text' },
+                    { name: 'duration', type: 'number' },
+                    { name: 'calories', type: 'number' },
+                    { name: 'image_url', type: 'text' },
+                    { name: 'created_at', type: 'date' }
+                ],
+                position: { x: 800, y: 100 }
+            },
+            workout_logs: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'user_id', type: 'text' },
+                    { name: 'template_id', type: 'number' },
+                    { name: 'exercise_name', type: 'text' },
+                    { name: 'exercise_category', type: 'text' },
+                    { name: 'duration', type: 'number' },
+                    { name: 'calories', type: 'number' },
+                    { name: 'difficulty', type: 'text' },
+                    { name: 'heart_rate_avg', type: 'number' },
+                    { name: 'heart_rate_max', type: 'number' },
+                    { name: 'notes', type: 'text' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 800, y: 300 }
+            },
+            nutrition_logs: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'user_id', type: 'number' },
+                    { name: 'meal_type', type: 'text' },
+                    { name: 'food_name', type: 'text' },
+                    { name: 'calories', type: 'number' },
+                    { name: 'protein', type: 'number' },
+                    { name: 'fat', type: 'number' },
+                    { name: 'carbs', type: 'number' },
+                    { name: 'date', type: 'date' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 100, y: 100 }
+            },
+            nutrition_foods: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'name', type: 'text' },
+                    { name: 'category', type: 'text' },
+                    { name: 'calories', type: 'number' },
+                    { name: 'protein', type: 'number' },
+                    { name: 'carbs', type: 'number' },
+                    { name: 'fat', type: 'number' },
+                    { name: 'fiber', type: 'number' },
+                    { name: 'serving_size', type: 'text' },
+                    { name: 'description', type: 'text' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 100, y: 500 }
+            },
+            meditations: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'name', type: 'text' },
+                    { name: 'description', type: 'text' },
+                    { name: 'duration', type: 'number' },
+                    { name: 'level', type: 'text' },
+                    { name: 'type', type: 'text' },
+                    { name: 'status', type: 'text' },
+                    { name: 'audio_url', type: 'text' },
+                    { name: 'image_url', type: 'text' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 800, y: 500 }
+            },
+            user_meditations: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'user_id', type: 'number' },
+                    { name: 'meditation_id', type: 'number' },
+                    { name: 'completed_at', type: 'date' }
+                ],
+                position: { x: 500, y: 500 }
+            },
+            challenges: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'title', type: 'text' },
+                    { name: 'description', type: 'text' },
+                    { name: 'type', type: 'text' },
+                    { name: 'target_value', type: 'number' },
+                    { name: 'target_unit', type: 'text' },
+                    { name: 'duration_days', type: 'number' },
+                    { name: 'difficulty', type: 'text' },
+                    { name: 'start_date', type: 'date' },
+                    { name: 'end_date', type: 'date' },
+                    { name: 'reward_points', type: 'number' },
+                    { name: 'is_active', type: 'number' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 1100, y: 300 }
+            },
+            user_challenges: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'user_id', type: 'number' },
+                    { name: 'challenge_id', type: 'number' },
+                    { name: 'progress_value', type: 'number' },
+                    { name: 'progress_percent', type: 'number' },
+                    { name: 'status', type: 'text' },
+                    { name: 'points', type: 'number' },
+                    { name: 'completed_at', type: 'date' },
+                    { name: 'created_at', type: 'date' },
+                    { name: 'updated_at', type: 'date' }
+                ],
+                position: { x: 1100, y: 500 }
+            },
+            achievements: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'code', type: 'text' },
+                    { name: 'title', type: 'text' },
+                    { name: 'description', type: 'text' },
+                    { name: 'icon_url', type: 'text' },
+                    { name: 'created_at', type: 'date' }
+                ],
+                position: { x: 400, y: 100 }
+            },
+            user_achievements: {
+                fields: [
+                    { name: 'id', type: 'number', primary: true },
+                    { name: 'user_id', type: 'number' },
+                    { name: 'achievement_id', type: 'number' },
+                    { name: 'unlocked_at', type: 'date' }
+                ],
+                position: { x: 400, y: 500 }
+            }
+        };
+
+        // Foreign key relationships - Chỉ các quan hệ giữa bảng chính
+        const relationships = [
+            { from: 'user_profiles', fromField: 'user_id', to: 'users', toField: 'id' },
+            { from: 'workout_logs', fromField: 'user_id', to: 'users', toField: 'id' },
+            { from: 'workout_logs', fromField: 'template_id', to: 'workouts', toField: 'id' },
+            { from: 'nutrition_logs', fromField: 'user_id', to: 'users', toField: 'id' },
+            { from: 'user_meditations', fromField: 'user_id', to: 'users', toField: 'id' },
+            { from: 'user_meditations', fromField: 'meditation_id', to: 'meditations', toField: 'id' },
+            { from: 'user_challenges', fromField: 'user_id', to: 'users', toField: 'id' },
+            { from: 'user_challenges', fromField: 'challenge_id', to: 'challenges', toField: 'id' },
+            { from: 'user_achievements', fromField: 'user_id', to: 'users', toField: 'id' },
+            { from: 'user_achievements', fromField: 'achievement_id', to: 'achievements', toField: 'id' }
+        ];
+
+        let showConnections = true;
+        let draggedElement = null;
+        let offset = { x: 0, y: 0 };
+
+        function getFieldIcon(field) {
+            if (field.type === 'number') return '<span class="field-icon icon-number">123</span>';
+            if (field.type === 'date') return '<span class="field-icon icon-date">🕐</span>';
+            return '<span class="field-icon icon-text">A-Z</span>';
+        }
+
+        function createTableBox(tableName, tableData) {
+            const box = document.createElement('div');
+            box.className = 'table-box';
+            box.id = `table-${tableName}`;
+            box.style.left = tableData.position.x + 'px';
+            box.style.top = tableData.position.y + 'px';
+
+            const header = document.createElement('div');
+            header.className = 'table-header';
+            header.innerHTML = `
+                <div class="table-icon"></div>
+                <div class="table-name">${tableName}</div>
+            `;
+
+            const fields = document.createElement('div');
+            fields.className = 'table-fields';
+            tableData.fields.forEach(field => {
+                const row = document.createElement('div');
+                row.className = 'field-row';
+                row.innerHTML = `
+                    ${getFieldIcon(field)}
+                    <span class="field-name ${field.primary ? 'primary-key' : ''}">${field.name}</span>
+                `;
+                fields.appendChild(row);
+            });
+
+            box.appendChild(header);
+            box.appendChild(fields);
+
+            // Make draggable
+            header.addEventListener('mousedown', (e) => {
+                draggedElement = box;
+                const rect = box.getBoundingClientRect();
+                offset.x = e.clientX - rect.left;
+                offset.y = e.clientY - rect.top;
+                document.addEventListener('mousemove', onMouseMove);
+                document.addEventListener('mouseup', onMouseUp);
+            });
+
+            return box;
+        }
+
+        function onMouseMove(e) {
+            if (!draggedElement) return;
+            draggedElement.style.left = (e.clientX - offset.x) + 'px';
+            draggedElement.style.top = (e.clientY - offset.y) + 'px';
+            if (showConnections) drawConnections();
+        }
+
+        function onMouseUp() {
+            draggedElement = null;
+            document.removeEventListener('mousemove', onMouseMove);
+            document.removeEventListener('mouseup', onMouseUp);
+        }
+
+        function getTableCenter(tableName) {
+            const box = document.getElementById(`table-${tableName}`);
+            if (!box) return null;
+            const rect = box.getBoundingClientRect();
+            const containerRect = document.getElementById('erdContainer').getBoundingClientRect();
+            return {
+                x: rect.left - containerRect.left + rect.width / 2,
+                y: rect.top - containerRect.top + rect.height / 2
+            };
+        }
+
+        function drawConnections() {
+            const svg = document.querySelector('.connection-layer');
+            svg.innerHTML = '';
+
+            relationships.forEach(rel => {
+                const fromCenter = getTableCenter(rel.from);
+                const toCenter = getTableCenter(rel.to);
+                if (!fromCenter || !toCenter) return;
+
+                const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                line.setAttribute('x1', fromCenter.x);
+                line.setAttribute('y1', fromCenter.y);
+                line.setAttribute('x2', toCenter.x);
+                line.setAttribute('y2', toCenter.y);
+                line.setAttribute('class', 'connection-line');
+                svg.appendChild(line);
+            });
+        }
+
+        function initialize() {
+            const container = document.getElementById('erdContainer');
+            Object.keys(tables).forEach(tableName => {
+                const box = createTableBox(tableName, tables[tableName]);
+                container.appendChild(box);
+            });
+            if (showConnections) drawConnections();
+        }
+
+        function resetLayout() {
+            Object.keys(tables).forEach(tableName => {
+                const box = document.getElementById(`table-${tableName}`);
+                if (box) {
+                    box.style.left = tables[tableName].position.x + 'px';
+                    box.style.top = tables[tableName].position.y + 'px';
+                }
+            });
+            if (showConnections) drawConnections();
+        }
+
+        function centerUsers() {
+            const usersBox = document.getElementById('table-users');
+            if (usersBox) {
+                const container = document.getElementById('erdContainer');
+                const containerRect = container.getBoundingClientRect();
+                usersBox.style.left = (containerRect.width / 2 - 140) + 'px';
+                usersBox.style.top = (containerRect.height / 2 - 200) + 'px';
+                if (showConnections) drawConnections();
+            }
+        }
+
+        function toggleConnections() {
+            showConnections = !showConnections;
+            const svg = document.querySelector('.connection-layer');
+            svg.style.display = showConnections ? 'block' : 'none';
+        }
+
+        // Initialize on load
+        window.addEventListener('load', () => {
+            initialize();
+            window.addEventListener('resize', () => {
+                if (showConnections) drawConnections();
+            });
+        });
+    </script>
+</body>
+</html>

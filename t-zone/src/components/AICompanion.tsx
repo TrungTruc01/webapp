@@ -5,6 +5,7 @@ import { addDoc, collection, doc, getDoc, serverTimestamp } from 'firebase/fires
 import { db } from '../lib/firebase'
 import { useUserData } from '../services/userData.tsx'
 import { sendAIMessage } from '../services/aiChat'
+import { isAiVoiceEnabled } from '../utils/soundUtils'
 
 // Get AI mode from user preferences
 function getAIMode(): 'friendly' | 'strict' | 'cold' {
@@ -28,6 +29,10 @@ const SPEAK_COOLDOWN_MS = 30_000
 
 function speakVi(text: string) {
   try {
+    if (!isAiVoiceEnabled()) {
+      console.log('🔇 AI voice disabled, skipping AI Companion speech')
+      return
+    }
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return
     const utter = new SpeechSynthesisUtterance(text)
     utter.lang = 'vi-VN'

@@ -27,30 +27,53 @@ const SurveyModal: React.FC<SurveyModalProps> = ({
   initialData = {}
 }) => {
   const [currentStep, setCurrentStep] = useState(1);
-  const [surveyData, setSurveyData] = useState<Partial<SurveyData>>(initialData);
+  const [surveyData, setSurveyData] = useState<Partial<SurveyData>>({});
   const [isAnimating, setIsAnimating] = useState(false);
 
   const totalSteps = 7;
 
-  // Auto-save to localStorage
+  // Reset state when modal opens/closes
   useEffect(() => {
-    if (Object.keys(surveyData).length > 0) {
+    if (isVisible) {
+      // Reset to step 1 when modal opens
+      setCurrentStep(1);
+      
+      // Only use initialData if it's not empty and doesn't contain completed survey
+      const hasInitialData = initialData && Object.keys(initialData).length > 0;
+      const isCompleted = initialData?.survey_completed === true;
+      
+      if (hasInitialData && !isCompleted) {
+        // Use initialData if provided and not completed
+        setSurveyData(initialData);
+      } else {
+        // Otherwise, try to load draft from localStorage
+        const savedDraft = localStorage.getItem('survey_draft');
+        if (savedDraft) {
+          try {
+            const draftData = JSON.parse(savedDraft);
+            setSurveyData(draftData);
+          } catch (error) {
+            console.error('Error loading survey draft:', error);
+            setSurveyData({});
+          }
+        } else {
+          // Reset to empty if no draft
+          setSurveyData({});
+        }
+      }
+    } else {
+      // Reset when modal closes
+      setCurrentStep(1);
+      // Don't clear surveyData here to preserve draft
+    }
+  }, [isVisible, initialData]);
+
+  // Auto-save to localStorage (only if not completed)
+  useEffect(() => {
+    if (Object.keys(surveyData).length > 0 && !surveyData.survey_completed) {
       localStorage.setItem('survey_draft', JSON.stringify(surveyData));
     }
   }, [surveyData]);
-
-  // Load draft from localStorage on mount
-  useEffect(() => {
-    const savedDraft = localStorage.getItem('survey_draft');
-    if (savedDraft && Object.keys(initialData).length === 0) {
-      try {
-        const draftData = JSON.parse(savedDraft);
-        setSurveyData(draftData);
-      } catch (error) {
-        console.error('Error loading survey draft:', error);
-      }
-    }
-  }, [initialData]);
 
   const steps = [
     { id: 1, title: 'Giới tính & Tuổi', component: Step1GenderAge },
@@ -104,6 +127,10 @@ const SurveyModal: React.FC<SurveyModalProps> = ({
 
     // Clear draft from localStorage
     localStorage.removeItem('survey_draft');
+    
+    // Reset state after completing
+    setSurveyData({});
+    setCurrentStep(1);
     
     onComplete(completedData);
   };

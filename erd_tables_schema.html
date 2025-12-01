@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Database Schema - ERD Tables</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+            padding: 30px;
+        }
+
+        h1 {
+            color: #333;
+            text-align: center;
+            margin-bottom: 10px;
+            font-size: 2em;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 40px;
+            font-size: 1.1em;
+        }
+
+        .table-section {
+            margin-bottom: 50px;
+        }
+
+        .table-title {
+            font-size: 1.5em;
+            color: #2c3e50;
+            margin-bottom: 20px;
+            padding-bottom: 10px;
+            border-bottom: 2px solid #3498db;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 30px;
+            background: white;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        }
+
+        thead {
+            background: #34495e;
+            color: white;
+        }
+
+        th {
+            padding: 12px;
+            text-align: left;
+            font-weight: 600;
+            font-size: 0.95em;
+            border: 1px solid #2c3e50;
+        }
+
+        td {
+            padding: 10px 12px;
+            border: 1px solid #ddd;
+        }
+
+        tbody tr:nth-child(even) {
+            background-color: #f9f9f9;
+        }
+
+        tbody tr:hover {
+            background-color: #f0f0f0;
+        }
+
+        .stt {
+            text-align: center;
+            width: 60px;
+            font-weight: 600;
+            color: #2c3e50;
+        }
+
+        .field-name {
+            font-family: 'Courier New', monospace;
+            font-weight: 600;
+            color: #2c3e50;
+        }
+
+        .data-type {
+            font-family: 'Courier New', monospace;
+            color: #e74c3c;
+            font-weight: 500;
+        }
+
+        .description {
+            color: #555;
+            font-style: italic;
+        }
+
+        .notes {
+            color: #888;
+            font-size: 0.9em;
+        }
+
+        .empty-cell {
+            color: #ccc;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Database Schema Documentation</h1>
+        <p class="subtitle">Các bảng chính từ ERD Diagram</p>
+
+        <!-- Bảng users -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: users</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">firebase_uid</td>
+                        <td class="data-type">VARCHAR(64)</td>
+                        <td class="description">ID người dùng từ Firebase</td>
+                        <td class="notes">UNIQUE, có thể NULL, có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">username</td>
+                        <td class="data-type">VARCHAR(30)</td>
+                        <td class="description">Tên đăng nhập</td>
+                        <td class="notes">UNIQUE NOT NULL, có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">full_name</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Họ và tên đầy đủ</td>
+                        <td class="notes">NOT NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">email</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Email người dùng</td>
+                        <td class="notes">UNIQUE NOT NULL, có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">phone</td>
+                        <td class="data-type">VARCHAR(20)</td>
+                        <td class="description">Số điện thoại</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">password</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">Mật khẩu đã hash</td>
+                        <td class="notes">NOT NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">gender</td>
+                        <td class="data-type">VARCHAR(20)</td>
+                        <td class="description">Giới tính</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">accepted_terms</td>
+                        <td class="data-type">TINYINT</td>
+                        <td class="description">Đã chấp nhận điều khoản</td>
+                        <td class="notes">DEFAULT 0</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">birthday</td>
+                        <td class="data-type">DATE</td>
+                        <td class="description">Ngày sinh</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">11</td>
+                        <td class="field-name">height_cm</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Chiều cao (cm)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">12</td>
+                        <td class="field-name">weight_kg</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Cân nặng (kg)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">13</td>
+                        <td class="field-name">avatar_url</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">URL ảnh đại diện</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">14</td>
+                        <td class="field-name">goal</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">Mục tiêu tập luyện</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">15</td>
+                        <td class="field-name">role</td>
+                        <td class="data-type">VARCHAR(20)</td>
+                        <td class="description">Vai trò</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">16</td>
+                        <td class="field-name">is_active</td>
+                        <td class="data-type">TINYINT</td>
+                        <td class="description">Trạng thái hoạt động</td>
+                        <td class="notes">DEFAULT 1</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">17</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">18</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng nutrition_foods (foods) -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: nutrition_foods (foods)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">name</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">Tên thực phẩm</td>
+                        <td class="notes">NOT NULL, có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">category</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Danh mục thực phẩm</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">calories</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Lượng calo</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">protein</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Lượng protein (g)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">carbs</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Lượng carb (g)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">fat</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Lượng chất béo (g)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">fiber</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Lượng chất xơ (g)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">serving_size</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Kích thước khẩu phần</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">description</td>
+                        <td class="data-type">TEXT</td>
+                        <td class="description">Mô tả thực phẩm</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">11</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">12</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng nutrition_logs -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: nutrition_logs</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">user_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID người dùng</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến users(id), có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">meal_type</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Loại bữa ăn</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">food_name</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Tên thực phẩm</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">calories</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Lượng calo</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">protein</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Lượng protein (g)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">fat</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Lượng chất béo (g)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">carbs</td>
+                        <td class="data-type">DECIMAL(5,2)</td>
+                        <td class="description">Lượng carb (g)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">date</td>
+                        <td class="data-type">DATE</td>
+                        <td class="description">Ngày ghi nhận</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">11</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+
+        <!-- Bảng challenges -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: challenges</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">title</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Tiêu đề thách thức</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">description</td>
+                        <td class="data-type">TEXT</td>
+                        <td class="description">Mô tả thách thức</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">type</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Loại thách thức</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">target_value</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Giá trị mục tiêu</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">target_unit</td>
+                        <td class="data-type">VARCHAR(20)</td>
+                        <td class="description">Đơn vị mục tiêu</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">duration_days</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Thời gian (ngày)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">difficulty</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Độ khó</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">start_date</td>
+                        <td class="data-type">DATE</td>
+                        <td class="description">Ngày bắt đầu</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">end_date</td>
+                        <td class="data-type">DATE</td>
+                        <td class="description">Ngày kết thúc</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">11</td>
+                        <td class="field-name">reward_points</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Điểm thưởng</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">12</td>
+                        <td class="field-name">is_active</td>
+                        <td class="data-type">TINYINT</td>
+                        <td class="description">Trạng thái hoạt động</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">13</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">14</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng user_challenges -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: user_challenges</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">user_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID người dùng</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến users(id), có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">challenge_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID thách thức</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến challenges(id)</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">progress_value</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Giá trị tiến độ</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">progress_percent</td>
+                        <td class="data-type">TINYINT</td>
+                        <td class="description">Phần trăm tiến độ</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">status</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Trạng thái</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">points</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Điểm đạt được</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">completed_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm hoàn thành</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng achievements -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: achievements</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">code</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Mã thành tựu</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">title</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Tiêu đề thành tựu</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">description</td>
+                        <td class="data-type">TEXT</td>
+                        <td class="description">Mô tả thành tựu</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">icon_url</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">URL icon thành tựu</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng user_achievements -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: user_achievements</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">user_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID người dùng</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến users(id), có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">achievement_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID thành tựu</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến achievements(id), có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">unlocked_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm mở khóa</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng user_profiles -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: user_profiles</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">user_id</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">ID người dùng</td>
+                        <td class="notes">NOT NULL, có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">fitness_level</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Mức độ thể lực</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">total_points</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Tổng điểm</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">total_workouts</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Tổng số bài tập</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">total_distance</td>
+                        <td class="data-type">DECIMAL(10,2)</td>
+                        <td class="description">Tổng quãng đường (km)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">total_calories</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Tổng lượng calo</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">streak_days</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Số ngày liên tiếp</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">max_streak_days</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Số ngày liên tiếp tối đa</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">notification_enabled</td>
+                        <td class="data-type">TINYINT</td>
+                        <td class="description">Bật thông báo</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">11</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">12</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng workouts -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: workouts</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">title</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">Tiêu đề bài tập</td>
+                        <td class="notes">NOT NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">description</td>
+                        <td class="data-type">TEXT</td>
+                        <td class="description">Mô tả bài tập</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">category</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Danh mục bài tập</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">duration</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Thời lượng (phút)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">calories</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Lượng calo</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">image_url</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">URL hình ảnh</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng workout_logs -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: workout_logs</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">user_id</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">ID người dùng</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến users(id), có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">template_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID template bài tập</td>
+                        <td class="notes">FOREIGN KEY đến workouts(id), có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">exercise_name</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">Tên bài tập</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">exercise_category</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Danh mục bài tập</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">duration</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Thời lượng (phút)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">calories</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Lượng calo</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">difficulty</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Độ khó</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">heart_rate_avg</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Nhịp tim trung bình</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">heart_rate_max</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Nhịp tim tối đa</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">11</td>
+                        <td class="field-name">notes</td>
+                        <td class="data-type">TEXT</td>
+                        <td class="description">Ghi chú</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">12</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">13</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng meditations -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: meditations</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">name</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">Tên bài thiền</td>
+                        <td class="notes">NOT NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">description</td>
+                        <td class="data-type">TEXT</td>
+                        <td class="description">Mô tả bài thiền</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">duration</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">Thời lượng (phút)</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">5</td>
+                        <td class="field-name">level</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Mức độ</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">6</td>
+                        <td class="field-name">type</td>
+                        <td class="data-type">VARCHAR(100)</td>
+                        <td class="description">Loại thiền</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">7</td>
+                        <td class="field-name">status</td>
+                        <td class="data-type">VARCHAR(50)</td>
+                        <td class="description">Trạng thái</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">8</td>
+                        <td class="field-name">audio_url</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">URL file âm thanh</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">9</td>
+                        <td class="field-name">image_url</td>
+                        <td class="data-type">VARCHAR(255)</td>
+                        <td class="description">URL hình ảnh</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">10</td>
+                        <td class="field-name">created_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm tạo</td>
+                        <td class="notes">DEFAULT CURRENT_TIMESTAMP</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">11</td>
+                        <td class="field-name">updated_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm cập nhật</td>
+                        <td class="notes">ON UPDATE CURRENT_TIMESTAMP</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Bảng user_meditations -->
+        <div class="table-section">
+            <h2 class="table-title">Bảng: user_meditations</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>STT</th>
+                        <th>Tên trường</th>
+                        <th>Kiểu dữ liệu</th>
+                        <th>Mô tả</th>
+                        <th>Ghi chú</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td class="stt">1</td>
+                        <td class="field-name">id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID tự động tăng, khóa chính</td>
+                        <td class="notes">PRIMARY KEY AUTO_INCREMENT</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">2</td>
+                        <td class="field-name">user_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID người dùng</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến users(id), có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">3</td>
+                        <td class="field-name">meditation_id</td>
+                        <td class="data-type">INT</td>
+                        <td class="description">ID bài thiền</td>
+                        <td class="notes">NOT NULL, FOREIGN KEY đến meditations(id), có index</td>
+                    </tr>
+                    <tr>
+                        <td class="stt">4</td>
+                        <td class="field-name">completed_at</td>
+                        <td class="data-type">TIMESTAMP</td>
+                        <td class="description">Thời điểm hoàn thành</td>
+                        <td class="notes">Có thể NULL</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</body>
+</html>
