@@ -4,8 +4,9 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useState, useEffect } from 'react'
 import { useUserData } from '../../services/userData'
 import { useAuth } from '../../hooks/useFirebase'
-import { collection, getDocs, Timestamp } from 'firebase/firestore';
-import { getFirebase } from '../../lib/firebase';
+import { collection, getDocs, Timestamp } from 'firebase/firestore'
+import { getFirebase } from '../../lib/firebase'
+import { getApiBase, isBackendAvailable } from '../../utils/apiConfig'
 
 type UserRank = { 
   id: string
@@ -32,7 +33,7 @@ export function Ranking() {
     window.scrollTo(0, 0)
   }, [])
 
-  // Load rankings from Firebase
+  // Load rankings from backend (MySQL) with Firebase fallback
   useEffect(() => {
     loadRankings()
   }, [scope])
@@ -40,11 +41,52 @@ export function Ranking() {
   async function loadRankings() {
     try {
       setLoading(true)
-      const { db } = getFirebase();
+      const { auth } = getFirebase()
+      const API_BASE = getApiBase()
+
+      // Try backend /api/rankings (MySQL + Firestore) first
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const token = await auth.currentUser?.getIdToken()
+          const url = new URL(`${API_BASE}/api/rankings`)
+          url.searchParams.set('scope', scope)
+          if (currentUsername) {
+            url.searchParams.set('username', currentUsername)
+          }
+          const resp = await fetch(url.toString(), {
+            method: 'GET',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined
+          })
+
+          if (resp.ok) {
+            const payload = await resp.json()
+            const rows = Array.isArray(payload.rankings) ? payload.rankings : []
+            const fromApi: UserRank[] = rows.map((r: any) => ({
+              id: String(r.id ?? r.username ?? ''),
+              username: r.username || '',
+              name: r.name || r.full_name || r.username || '',
+              points: Number(r.points ?? r.total_points ?? 0),
+              avatar: r.avatar || r.avatar_url,
+              level: r.level
+            }))
+
+            setRankings(fromApi)
+            return
+          } else {
+            console.warn('[Mobile Ranking] API /api/rankings returned status', resp.status)
+          }
+        } catch (apiError) {
+          console.warn('[Mobile Ranking] Unable to load rankings from API, falling back to Firebase:', apiError)
+        }
+      }
+
+      // Fallback: build rankings directly from Firebase challenge state
+      const { db: fallbackDb } = getFirebase()
 
       // Lấy tất cả user_challenge_state (người dùng đã tham gia thử thách)
-      const userChallengeStateRef = collection(db, 'user_challenge_state');
-      const userChallengeStateSnap = await getDocs(userChallengeStateRef);
+      const userChallengeStateRef = collection(fallbackDb, 'user_challenge_state')
+      const userChallengeStateSnap = await getDocs(userChallengeStateRef)
 
       console.log('📊 Loading rankings - user_challenge_state count:', userChallengeStateSnap.docs.length);
 
@@ -110,7 +152,7 @@ export function Ranking() {
       }
 
       // Lấy thông tin user từ collection users
-      const usersRef = collection(db, 'users');
+      const usersRef = collection(fallbackDb, 'users')
       const usersSnap = await getDocs(usersRef);
       const usersMap = new Map<string, { username: string; name: string; avatar?: string; level?: string }>();
 

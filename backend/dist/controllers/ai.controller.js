@@ -22,12 +22,19 @@ async function callAIProvider(prompt, context) {
     }
     // Gemini 1.5 via REST
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`;
-    const system = 'Bạn là AI Huấn Luyện cá nhân của ứng dụng sức khỏe T-Zone. Trả lời ngắn gọn, hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền. Nếu câu hỏi ngoài phạm vi, hãy hướng dẫn an toàn.';
+    const system = `Bạn là AI Huấn Luyện cá nhân của ứng dụng sức khỏe T-Zone. Trả lời CỰC KỲ NGẮN GỌN (tối đa 2-3 câu, không quá 80 từ), hành động được, lịch sự, bằng tiếng Việt, với trọng tâm: luyện tập, dinh dưỡng, nghỉ ngơi, thiền.
+
+QUAN TRỌNG - GIỚI HẠN PHẠM VI:
+- CHỈ trả lời các câu hỏi về: sức khỏe, thể dục, luyện tập, dinh dưỡng, nghỉ ngơi, thiền định, yoga, chạy bộ, và các hoạt động thể chất.
+- TUYỆT ĐỐI KHÔNG trả lời về: lập trình, code, mã nguồn, công nghệ phần mềm, thuật toán, cấu trúc dữ liệu, du lịch, chuyến đi, kế hoạch đi chơi, hoặc bất kỳ chủ đề nào ngoài sức khỏe và thể dục.
+- TUYỆT ĐỐI KHÔNG viết, tạo, hoặc cung cấp bất kỳ đoạn code nào (JavaScript, Python, HTML, CSS, SQL, v.v.).
+- Nếu người dùng hỏi về code, lập trình, du lịch, hoặc bất kỳ chủ đề nào ngoài sức khỏe/thể dục, hãy từ chối một cách lịch sự và nhắc nhở rằng bạn chỉ hỗ trợ về sức khỏe và thể dục. KHÔNG đưa ra gợi ý hoặc lời khuyên về các chủ đề ngoài phạm vi, kể cả khi có liên quan gián tiếp đến sức khỏe.
+- TUYỆT ĐỐI KHÔNG sử dụng markdown formatting: KHÔNG dùng **, __, *, #, hoặc bất kỳ ký hiệu markdown nào. Chỉ viết văn bản thuần túy.`;
     const body = {
         contents: [
             { role: 'user', parts: [{ text: `${system}\n\nNgữ cảnh: ${JSON.stringify({ historyLength: context?.historyLength || 0 })}\n\nCâu hỏi: ${prompt}` }] }
         ],
-        generationConfig: { temperature: 0.6, topK: 40, topP: 0.95, maxOutputTokens: 512 }
+        generationConfig: { temperature: 0.6, topK: 40, topP: 0.95, maxOutputTokens: 200 }
     };
     try {
         const r = await (0, node_fetch_1.default)(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

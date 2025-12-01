@@ -120,6 +120,331 @@ export const getContentStats = async (req: Request, res: Response) => {
   }
 };
 
+// ===== Achievements CRUD (MySQL primary with Firestore sync) =====
+
+export const createAchievement = async (req: Request, res: Response) => {
+  try {
+    const {
+      title,
+      description,
+      tier = 'bronze',
+      category = 'running',
+      rewardPoints = 0,
+      requirements = [],
+      icon = '🏆',
+      isActive = true,
+      unlockedCount = 0,
+      progressKey,
+    } = req.body || {};
+
+    if (!title || !description) {
+      return res.status(400).json({ error: 'title và description là bắt buộc' });
+    }
+
+    const safeRequirements = Array.isArray(requirements)
+      ? requirements.map((r: any) => String(r))
+      : [];
+
+    async function doInsert() {
+      const [result] = await query<import('mysql2/promise').ResultSetHeader>(
+        `INSERT INTO achievements (
+          title,
+          description,
+          tier,
+          category,
+          reward_points,
+          requirements,
+          icon,
+          unlocked_count,
+          is_active,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [
+          String(title),
+          String(description),
+          String(tier),
+          String(category),
+          Number(rewardPoints ?? 0),
+          JSON.stringify(safeRequirements),
+          String(icon),
+          Number(unlockedCount ?? 0),
+          isActive ? 1 : 0,
+        ]
+      );
+      return result.insertId;
+    }
+
+    let insertedId: number;
+    try {
+      insertedId = await doInsert();
+    } catch (e: any) {
+      if (e?.code === 'ER_NO_SUCH_TABLE') {
+        await query(
+          `CREATE TABLE IF NOT EXISTS achievements (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            description TEXT NOT NULL,
+            tier VARCHAR(50) NOT NULL DEFAULT 'bronze',
+            category VARCHAR(100) NOT NULL DEFAULT 'running',
+            reward_points INT NOT NULL DEFAULT 0,
+            requirements JSON,
+            icon VARCHAR(50) DEFAULT '🏆',
+            unlocked_count INT NOT NULL DEFAULT 0,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+        );
+        insertedId = await doInsert();
+      } else {
+        console.error('createAchievement insert error:', e);
+        throw e;
+      }
+    }
+
+    const db = getAdminFirestore();
+    await dualWrite({
+      id: `achievement:${insertedId}`,
+      firestore: {
+        op: async () => {
+          await db
+            .collection('achievements')
+            .doc(String(insertedId))
+            .set({
+              title,
+              description,
+              tier,
+              category,
+              rewardPoints: Number(rewardPoints ?? 0),
+              requirements: safeRequirements,
+              icon,
+              unlockedCount: Number(unlockedCount ?? 0),
+              isActive: !!isActive,
+              progressKey: progressKey || null,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            });
+        },
+        description: 'Create achievement in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'achievements',
+          docId: String(insertedId),
+          data: {
+            title,
+            description,
+            tier,
+            category,
+            rewardPoints,
+            requirements: safeRequirements,
+            icon,
+            unlockedCount,
+            isActive,
+            progressKey: progressKey || null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {},
+        description: 'Achievement already inserted in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: '/* inserted */',
+          params: [],
+        },
+      },
+    });
+
+    res.json({
+      ok: true,
+      achievement: {
+        id: String(insertedId),
+        title,
+        description,
+        tier,
+        category,
+        rewardPoints,
+        requirements: safeRequirements,
+        icon,
+        unlockedCount,
+        isActive,
+        progressKey: progressKey || null,
+      },
+    });
+  } catch (error) {
+    console.error('Error creating achievement:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const updateAchievement = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const updateData = req.body || {};
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id thành tích' });
+    }
+
+    const fields: string[] = [];
+    const values: any[] = [];
+    const allowed = [
+      'title',
+      'description',
+      'tier',
+      'category',
+      'rewardPoints',
+      'requirements',
+      'icon',
+      'unlockedCount',
+      'isActive',
+    ];
+
+    for (const key of allowed) {
+      if (key in updateData) {
+        if (key === 'requirements') {
+          const safeReq = Array.isArray(updateData[key])
+            ? updateData[key].map((r: any) => String(r))
+            : [];
+          fields.push('requirements = ?');
+          values.push(JSON.stringify(safeReq));
+        } else if (key === 'rewardPoints') {
+          fields.push('reward_points = ?');
+          values.push(Number(updateData[key] ?? 0));
+        } else if (key === 'unlockedCount') {
+          fields.push('unlocked_count = ?');
+          values.push(Number(updateData[key] ?? 0));
+        } else if (key === 'isActive') {
+          fields.push('is_active = ?');
+          values.push(updateData[key] ? 1 : 0);
+        } else {
+          fields.push(`${key} = ?`);
+          values.push(updateData[key]);
+        }
+      }
+    }
+
+    if (fields.length === 0 && !('progressKey' in updateData)) {
+      return res.json({ ok: true, achievement: { id } });
+    }
+
+    values.push(id);
+
+    await dualWrite({
+      id: `achievement:${id}`,
+      firestore: {
+        op: async () => {
+          const db = getAdminFirestore();
+          const payload: any = {
+            ...updateData,
+            rewardPoints:
+              updateData.rewardPoints !== undefined
+                ? Number(updateData.rewardPoints ?? 0)
+                : undefined,
+            unlockedCount:
+              updateData.unlockedCount !== undefined
+                ? Number(updateData.unlockedCount ?? 0)
+                : undefined,
+            isActive:
+              updateData.isActive !== undefined
+                ? !!updateData.isActive
+                : undefined,
+            updatedAt: new Date(),
+          };
+          await db
+            .collection('achievements')
+            .doc(String(id))
+            .set(payload, { merge: true });
+        },
+        description: 'Update achievement in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'achievements',
+          docId: String(id),
+          data: {
+            ...updateData,
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          if (fields.length === 0) return;
+          await query(
+            `UPDATE achievements SET ${fields.join(
+              ', '
+            )}, created_at = created_at WHERE id = ?`,
+            values
+          );
+        },
+        description: 'Update achievement in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql:
+            fields.length === 0
+              ? '/* no-op */'
+              : `UPDATE achievements SET ${fields.join(
+                  ', '
+                )}, created_at = created_at WHERE id = ?`,
+          params: values,
+        },
+      },
+    });
+
+    res.json({ ok: true, achievement: { id, ...updateData } });
+  } catch (error) {
+    console.error('Error updating achievement:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const deleteAchievement = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id thành tích' });
+    }
+
+    await dualWrite({
+      id: `achievement:${id}`,
+      firestore: {
+        op: async () => {
+          const db = getAdminFirestore();
+          await db.collection('achievements').doc(String(id)).delete();
+        },
+        description: 'Delete achievement in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'achievements',
+          docId: String(id),
+          data: {},
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          await query('DELETE FROM achievements WHERE id = ?', [id]);
+        },
+        description: 'Delete achievement in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: 'DELETE FROM achievements WHERE id = ?',
+          params: [id],
+        },
+      },
+    });
+
+    res.json({ ok: true, deletedId: id });
+  } catch (error) {
+    console.error('Error deleting achievement:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
 // Xu hướng luyện tập (12 tháng gần nhất)
 export const getTrainingTrends = async (req: Request, res: Response) => {
   try {
@@ -148,6 +473,377 @@ export const getTrainingTrends = async (req: Request, res: Response) => {
   }
 };
 
+// ===== Challenges CRUD (MySQL primary with Firestore sync) =====
+
+export const createChallenge = async (req: Request, res: Response) => {
+  try {
+    const {
+      title,
+      description,
+      category = 'running',
+      difficulty = 'easy',
+      duration = 7,
+      rewardPoints = 0,
+      requirements = [],
+      isActive = true,
+      startDate,
+      endDate,
+      participants = 0,
+      completionRate = 0,
+      targetValue,
+      targetUnit,
+    } = req.body || {};
+
+    if (!title || !description) {
+      return res.status(400).json({ error: 'title và description là bắt buộc' });
+    }
+
+    const safeRequirements = Array.isArray(requirements)
+      ? requirements.map((r: any) => String(r))
+      : [];
+
+    async function doInsert() {
+      const [result] = await query<import('mysql2/promise').ResultSetHeader>(
+        `INSERT INTO challenges (
+          title,
+          description,
+          category,
+          difficulty,
+          duration,
+          reward_points,
+          requirements,
+          is_active,
+          start_date,
+          end_date,
+          participants,
+          completion_rate
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          String(title),
+          String(description),
+          String(category),
+          String(difficulty),
+          Number(duration ?? 7),
+          Number(rewardPoints ?? 0),
+          JSON.stringify(safeRequirements),
+          isActive ? 1 : 0,
+          startDate ? new Date(startDate) : new Date(),
+          endDate ? new Date(endDate) : new Date(),
+          Number(participants ?? 0),
+          Number(completionRate ?? 0),
+        ]
+      );
+      return result.insertId;
+    }
+
+    let insertedId: number;
+    try {
+      insertedId = await doInsert();
+    } catch (e: any) {
+      if (e?.code === 'ER_NO_SUCH_TABLE') {
+        await query(
+          `CREATE TABLE IF NOT EXISTS challenges (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(255) NOT NULL,
+            description TEXT NOT NULL,
+            category VARCHAR(100) NOT NULL DEFAULT 'running',
+            difficulty VARCHAR(50) NOT NULL DEFAULT 'easy',
+            duration INT NOT NULL DEFAULT 7,
+            reward_points INT NOT NULL DEFAULT 0,
+            requirements JSON,
+            is_active TINYINT(1) NOT NULL DEFAULT 1,
+            start_date DATE,
+            end_date DATE,
+            participants INT NOT NULL DEFAULT 0,
+            completion_rate INT NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+        );
+        insertedId = await doInsert();
+      } else {
+        console.error('createChallenge insert error:', e);
+        throw e;
+      }
+    }
+
+    const db = getAdminFirestore();
+    await dualWrite({
+      id: `challenge:${insertedId}`,
+      firestore: {
+        op: async () => {
+          await db
+            .collection('challenges')
+            .doc(String(insertedId))
+            .set({
+              title,
+              description,
+              category,
+              difficulty,
+              duration: Number(duration ?? 7),
+              rewardPoints: Number(rewardPoints ?? 0),
+              requirements: safeRequirements,
+              isActive: !!isActive,
+              startDate: startDate ? new Date(startDate) : new Date(),
+              endDate: endDate ? new Date(endDate) : new Date(),
+              participants: Number(participants ?? 0),
+              completionRate: Number(completionRate ?? 0),
+              targetValue:
+                targetValue !== undefined ? Number(targetValue) : undefined,
+              targetUnit: targetUnit || undefined,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            });
+        },
+        description: 'Create challenge in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'challenges',
+          docId: String(insertedId),
+          data: {
+            title,
+            description,
+            category,
+            difficulty,
+            duration,
+            rewardPoints,
+            requirements: safeRequirements,
+            isActive,
+            startDate: (startDate
+              ? new Date(startDate)
+              : new Date()
+            ).toISOString(),
+            endDate: (endDate ? new Date(endDate) : new Date()).toISOString(),
+            participants,
+            completionRate,
+            targetValue,
+            targetUnit,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {},
+        description: 'Challenge already inserted in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: '/* inserted */',
+          params: [],
+        },
+      },
+    });
+
+    res.json({
+      ok: true,
+      challenge: {
+        id: String(insertedId),
+        title,
+        description,
+        category,
+        difficulty,
+        duration,
+        rewardPoints,
+        requirements: safeRequirements,
+        isActive,
+        startDate,
+        endDate,
+        participants,
+        completionRate,
+        targetValue,
+        targetUnit,
+      },
+    });
+  } catch (error) {
+    console.error('Error creating challenge:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const updateChallenge = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const updateData = req.body || {};
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id thử thách' });
+    }
+
+    const fields: string[] = [];
+    const values: any[] = [];
+    const allowed = [
+      'title',
+      'description',
+      'category',
+      'difficulty',
+      'duration',
+      'rewardPoints',
+      'requirements',
+      'isActive',
+      'startDate',
+      'endDate',
+      'participants',
+      'completionRate',
+    ];
+
+    for (const key of allowed) {
+      if (key in updateData) {
+        if (key === 'requirements') {
+          const safeReq = Array.isArray(updateData[key])
+            ? updateData[key].map((r: any) => String(r))
+            : [];
+          fields.push('requirements = ?');
+          values.push(JSON.stringify(safeReq));
+        } else if (key === 'rewardPoints') {
+          fields.push('reward_points = ?');
+          values.push(Number(updateData[key] ?? 0));
+        } else if (key === 'duration') {
+          fields.push('duration = ?');
+          values.push(Number(updateData[key] ?? 0));
+        } else if (key === 'participants') {
+          fields.push('participants = ?');
+          values.push(Number(updateData[key] ?? 0));
+        } else if (key === 'completionRate') {
+          fields.push('completion_rate = ?');
+          values.push(Number(updateData[key] ?? 0));
+        } else if (key === 'isActive') {
+          fields.push('is_active = ?');
+          values.push(updateData[key] ? 1 : 0);
+        } else if (key === 'startDate') {
+          fields.push('start_date = ?');
+          values.push(new Date(updateData[key]));
+        } else if (key === 'endDate') {
+          fields.push('end_date = ?');
+          values.push(new Date(updateData[key]));
+        } else {
+          fields.push(`${key} = ?`);
+          values.push(updateData[key]);
+        }
+      }
+    }
+
+    if (fields.length === 0) {
+      return res.json({ ok: true, challenge: { id } });
+    }
+
+    values.push(id);
+
+    await dualWrite({
+      id: `challenge:${id}`,
+      firestore: {
+        op: async () => {
+          const db = getAdminFirestore();
+          const payload: any = {
+            ...updateData,
+            duration:
+              updateData.duration !== undefined
+                ? Number(updateData.duration ?? 0)
+                : undefined,
+            rewardPoints:
+              updateData.rewardPoints !== undefined
+                ? Number(updateData.rewardPoints ?? 0)
+                : undefined,
+            participants:
+              updateData.participants !== undefined
+                ? Number(updateData.participants ?? 0)
+                : undefined,
+            completionRate:
+              updateData.completionRate !== undefined
+                ? Number(updateData.completionRate ?? 0)
+                : undefined,
+            isActive:
+              updateData.isActive !== undefined
+                ? !!updateData.isActive
+                : undefined,
+            updatedAt: new Date(),
+          };
+          await db
+            .collection('challenges')
+            .doc(String(id))
+            .set(payload, { merge: true });
+        },
+        description: 'Update challenge in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'challenges',
+          docId: String(id),
+          data: {
+            ...updateData,
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          await query(
+            `UPDATE challenges SET ${fields.join(
+              ', '
+            )}, created_at = created_at WHERE id = ?`,
+            values
+          );
+        },
+        description: 'Update challenge in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: `UPDATE challenges SET ${fields.join(
+            ', '
+          )}, created_at = created_at WHERE id = ?`,
+          params: values,
+        },
+      },
+    });
+
+    res.json({ ok: true, challenge: { id, ...updateData } });
+  } catch (error) {
+    console.error('Error updating challenge:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const deleteChallenge = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id thử thách' });
+    }
+
+    await dualWrite({
+      id: `challenge:${id}`,
+      firestore: {
+        op: async () => {
+          const db = getAdminFirestore();
+          await db.collection('challenges').doc(String(id)).delete();
+        },
+        description: 'Delete challenge in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'challenges',
+          docId: String(id),
+          data: {},
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          await query('DELETE FROM challenges WHERE id = ?', [id]);
+        },
+        description: 'Delete challenge in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: 'DELETE FROM challenges WHERE id = ?',
+          params: [id],
+        },
+      },
+    });
+
+    res.json({ ok: true, deletedId: id });
+  } catch (error) {
+    console.error('Error deleting challenge:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
 // Phút tập / tuần (7 ngày qua)
 export const getWeeklyMinutes = async (req: Request, res: Response) => {
   try {
@@ -923,7 +1619,8 @@ export const createUser = async (req: Request, res: Response) => {
     // Create in Firebase first (primary for users)
     const adminDb = getAdminFirestore();
     const adminApp = getAdminApp();
-    const auth = adminApp.auth();
+    const { getAuth } = await import('firebase-admin/auth');
+    const auth = getAuth(adminApp);
     
     // Generate user ID from username with "user_" prefix
     const baseUserId = createUserDocumentId(username || email.split('@')[0]);
@@ -1067,7 +1764,8 @@ export const deleteUser = async (req: Request, res: Response) => {
 
     const adminDb = getAdminFirestore();
     const adminApp = getAdminApp();
-    const auth = adminApp.auth();
+    const { getAuth } = await import('firebase-admin/auth');
+    const auth = getAuth(adminApp);
     const authIdentifiers = await resolveAuthIdentifiers(adminDb, userId, {
       firebaseUid: providedAuthUid,
       email: providedEmail
@@ -2176,7 +2874,8 @@ type DispatchNotificationParams = {
 async function dispatchNotificationToUsers(params: DispatchNotificationParams): Promise<{ totalSent: number }> {
   try {
     const adminApp = getAdminApp();
-    const messaging = adminApp.messaging();
+    const { getMessaging } = await import('firebase-admin/messaging');
+    const messaging = getMessaging(adminApp);
     const adminDb = getAdminFirestore();
 
     const tokens = await collectFCMTokens(adminDb, params.target, params.targetUsers);
@@ -2216,7 +2915,7 @@ async function dispatchNotificationToUsers(params: DispatchNotificationParams): 
       successCount += response.successCount;
 
       const tokensToRemove: string[] = [];
-      response.responses.forEach((resp, idx) => {
+      response.responses.forEach((resp, idx: number) => {
         if (resp.error) {
           const errorCode = resp.error.code;
           if (
@@ -2647,6 +3346,1320 @@ export const deleteNutrition = async (req: Request, res: Response) => {
   } catch (error) {
     console.error('Error deleting nutrition:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+// Exercises CRUD operations (MySQL primary with Firestore sync)
+export const getExercises = async (req: Request, res: Response) => {
+  try {
+    let exercises: any[] = [];
+
+    try {
+      const [rows] = await query<import('mysql2/promise').RowDataPacket[]>(
+        `SELECT 
+          id,
+          name,
+          category,
+          muscle_group AS muscleGroup,
+          difficulty,
+          duration,
+          calories,
+          description,
+          video_url AS videoUrl,
+          image_url AS imageUrl,
+          equipment,
+          instructions,
+          benefits,
+          exercises,
+          created_at AS createdAt,
+          updated_at AS updatedAt
+        FROM exercises
+        ORDER BY created_at DESC`
+      );
+
+      exercises = rows.map((row: any) => ({
+        id: row.id,
+        name: row.name,
+        category: row.category,
+        muscleGroup: row.muscleGroup,
+        difficulty: row.difficulty,
+        duration: row.duration,
+        calories: row.calories,
+        description: row.description,
+        videoUrl: row.videoUrl,
+        imageUrl: row.imageUrl,
+        equipment: row.equipment ? JSON.parse(row.equipment) : [],
+        instructions: row.instructions ? JSON.parse(row.instructions) : [],
+        benefits: row.benefits ? JSON.parse(row.benefits) : [],
+        exercises: row.exercises ? JSON.parse(row.exercises) : [],
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
+    } catch (mysqlError) {
+      console.log('MySQL not available for exercises, trying Firestore:', mysqlError);
+      const adminDb = getAdminFirestore();
+      const snap = await adminDb.collection('exercises').get();
+      exercises = snap.docs.map((doc) => {
+        const data = doc.data() as any;
+        return {
+          id: doc.id,
+          name: data.name || '',
+          category: data.category || 'cardio',
+          muscleGroup: data.muscleGroup || '',
+          difficulty: data.difficulty || 'beginner',
+          duration: Number(data.duration ?? 0),
+          calories: Number(data.calories ?? 0),
+          description: data.description || '',
+          videoUrl: data.videoUrl || '',
+          imageUrl: data.imageUrl || '',
+          equipment: Array.isArray(data.equipment) ? data.equipment : [],
+          instructions: Array.isArray(data.instructions) ? data.instructions : [],
+          benefits: Array.isArray(data.benefits) ? data.benefits : [],
+          exercises: Array.isArray(data.exercises) ? data.exercises : [],
+          createdAt: data.createdAt || null,
+          updatedAt: data.updatedAt || null,
+        };
+      });
+    }
+
+    res.json({ exercises });
+  } catch (error) {
+    console.error('Error fetching exercises:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const createExercise = async (req: Request, res: Response) => {
+  try {
+    const {
+      name,
+      category = 'cardio',
+      muscleGroup = '',
+      difficulty = 'beginner',
+      duration = 0,
+      calories = 0,
+      description = '',
+      videoUrl = '',
+      imageUrl = '',
+      equipment = [],
+      instructions = [],
+      benefits = [],
+      exercises = [],
+    } = req.body || {};
+
+    if (!name) {
+      return res.status(400).json({ error: 'name là bắt buộc' });
+    }
+
+    const safeEquipment = Array.isArray(equipment)
+      ? equipment.map((e: any) => String(e))
+      : [];
+    const safeInstructions = Array.isArray(instructions)
+      ? instructions.map((e: any) => String(e))
+      : [];
+    const safeBenefits = Array.isArray(benefits)
+      ? benefits.map((e: any) => String(e))
+      : [];
+    const safeExercises = Array.isArray(exercises) ? exercises : [];
+
+    async function doInsert() {
+      const [result] = await query<import('mysql2/promise').ResultSetHeader>(
+        `INSERT INTO exercises (
+          name,
+          category,
+          muscle_group,
+          difficulty,
+          duration,
+          calories,
+          description,
+          video_url,
+          image_url,
+          equipment,
+          instructions,
+          benefits,
+          exercises,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [
+          String(name),
+          String(category),
+          String(muscleGroup),
+          String(difficulty),
+          Number(duration ?? 0),
+          Number(calories ?? 0),
+          String(description),
+          videoUrl ? String(videoUrl) : null,
+          imageUrl ? String(imageUrl) : null,
+          JSON.stringify(safeEquipment),
+          JSON.stringify(safeInstructions),
+          JSON.stringify(safeBenefits),
+          JSON.stringify(safeExercises),
+        ]
+      );
+      return result.insertId;
+    }
+
+    let insertedId: number;
+    try {
+      insertedId = await doInsert();
+    } catch (e: any) {
+      if (e?.code === 'ER_NO_SUCH_TABLE') {
+        await query(
+          `CREATE TABLE IF NOT EXISTS exercises (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            category VARCHAR(50) NOT NULL DEFAULT 'cardio',
+            muscle_group VARCHAR(100) NOT NULL DEFAULT '',
+            difficulty VARCHAR(50) NOT NULL DEFAULT 'beginner',
+            duration INT NOT NULL DEFAULT 0,
+            calories INT NOT NULL DEFAULT 0,
+            description TEXT,
+            video_url TEXT,
+            image_url TEXT,
+            equipment JSON,
+            instructions JSON,
+            benefits JSON,
+            exercises JSON,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+        );
+        insertedId = await doInsert();
+      } else {
+        console.error('createExercise insert error:', e);
+        throw e;
+      }
+    }
+
+    const adminDb = getAdminFirestore();
+    await dualWrite({
+      id: `exercise:${insertedId}`,
+      firestore: {
+        op: async () => {
+          await adminDb
+            .collection('exercises')
+            .doc(String(insertedId))
+            .set({
+              name,
+              category,
+              muscleGroup,
+              difficulty,
+              duration: Number(duration ?? 0),
+              calories: Number(calories ?? 0),
+              description,
+              videoUrl,
+              imageUrl,
+              equipment: safeEquipment,
+              instructions: safeInstructions,
+              benefits: safeBenefits,
+              exercises: safeExercises,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            });
+        },
+        description: 'Create exercise in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'exercises',
+          docId: String(insertedId),
+          data: {
+            name,
+            category,
+            muscleGroup,
+            difficulty,
+            duration,
+            calories,
+            description,
+            videoUrl,
+            imageUrl,
+            equipment: safeEquipment,
+            instructions: safeInstructions,
+            benefits: safeBenefits,
+            exercises: safeExercises,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {},
+        description: 'Exercise already inserted in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: '/* inserted */',
+          params: [],
+        },
+      },
+    });
+
+    res.json({
+      ok: true,
+      exercise: {
+        id: String(insertedId),
+        name,
+        category,
+        muscleGroup,
+        difficulty,
+        duration,
+        calories,
+        description,
+        videoUrl,
+        imageUrl,
+        equipment: safeEquipment,
+        instructions: safeInstructions,
+        benefits: safeBenefits,
+        exercises: safeExercises,
+      },
+    });
+  } catch (error) {
+    console.error('Error creating exercise:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const updateExercise = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const updateData = req.body || {};
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id bài tập' });
+    }
+
+    const fields: string[] = [];
+    const values: any[] = [];
+
+    const mapField = (key: string, value: any) => {
+      switch (key) {
+        case 'name':
+        case 'category':
+        case 'muscleGroup':
+        case 'difficulty':
+        case 'description':
+        case 'videoUrl':
+        case 'imageUrl':
+          return {
+            column:
+              key === 'muscleGroup'
+                ? 'muscle_group'
+                : key === 'videoUrl'
+                ? 'video_url'
+                : key === 'imageUrl'
+                ? 'image_url'
+                : key,
+            value: String(value),
+          };
+        case 'duration':
+        case 'calories':
+          return { column: key, value: Number(value ?? 0) };
+        case 'equipment':
+        case 'instructions':
+        case 'benefits':
+        case 'exercises':
+          return { column: key, value: JSON.stringify(value ?? []) };
+        default:
+          return null;
+      }
+    };
+
+    Object.keys(updateData).forEach((key) => {
+      const mapped = mapField(key, (updateData as any)[key]);
+      if (mapped) {
+        fields.push(`${mapped.column} = ?`);
+        values.push(mapped.value);
+      }
+    });
+
+    if (fields.length === 0) {
+      return res.json({ ok: true, exercise: { id } });
+    }
+
+    values.push(id);
+
+    await dualWrite({
+      id: `exercise:${id}`,
+      firestore: {
+        op: async () => {
+          const adminDb = getAdminFirestore();
+          const payload: any = {
+            ...updateData,
+            updatedAt: new Date(),
+          };
+          await adminDb
+            .collection('exercises')
+            .doc(String(id))
+            .set(payload, { merge: true });
+        },
+        description: 'Update exercise in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'exercises',
+          docId: String(id),
+          data: {
+            ...updateData,
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          await query(
+            `UPDATE exercises SET ${fields.join(
+              ', '
+            )}, updated_at = NOW() WHERE id = ?`,
+            values
+          );
+        },
+        description: 'Update exercise in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: `UPDATE exercises SET ${fields.join(
+            ', '
+          )}, updated_at = NOW() WHERE id = ?`,
+          params: values,
+        },
+      },
+    });
+
+    res.json({ ok: true, exercise: { id, ...updateData } });
+  } catch (error) {
+    console.error('Error updating exercise:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const deleteExercise = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id bài tập' });
+    }
+
+    await dualWrite({
+      id: `exercise:${id}`,
+      firestore: {
+        op: async () => {
+          const adminDb = getAdminFirestore();
+          await adminDb.collection('exercises').doc(String(id)).delete();
+        },
+        description: 'Delete exercise in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'exercises',
+          docId: String(id),
+          data: {},
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          await query('DELETE FROM exercises WHERE id = ?', [id]);
+        },
+        description: 'Delete exercise in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: 'DELETE FROM exercises WHERE id = ?',
+          params: [id],
+        },
+      },
+    });
+
+    res.json({ ok: true, deletedId: id });
+  } catch (error) {
+    console.error('Error deleting exercise:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+// Meditations CRUD operations (MySQL primary with Firestore sync)
+export const getMeditations = async (req: Request, res: Response) => {
+  try {
+    let meditations: any[] = [];
+
+    try {
+      const [rows] = await query<import('mysql2/promise').RowDataPacket[]>(
+        `SELECT
+          id,
+          name,
+          description,
+          duration,
+          level,
+          type,
+          status,
+          audio_url AS audioUrl,
+          image_url AS imageUrl,
+          created_at AS createdAt,
+          updated_at AS updatedAt
+        FROM meditations
+        ORDER BY created_at DESC`
+      );
+
+      meditations = rows.map((row: any) => ({
+        id: row.id,
+        name: row.name,
+        description: row.description,
+        duration: Number(row.duration ?? 0),
+        level: row.level,
+        type: row.type,
+        status: row.status,
+        audioUrl: row.audioUrl || '',
+        imageUrl: row.imageUrl || '',
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      }));
+    } catch (mysqlError) {
+      console.log('MySQL not available for meditations, trying Firestore:', mysqlError);
+      const adminDb = getAdminFirestore();
+      const snap = await adminDb.collection('meditations').get();
+      meditations = snap.docs.map((doc) => {
+        const data = doc.data() as any;
+        return {
+          id: Number(doc.id) || 0,
+          name: data.name || '',
+          description: data.description || '',
+          duration: Number(data.duration ?? 0),
+          level: data.level || 'dễ',
+          type: data.type || 'thiền chánh niệm',
+          status: data.status || 'hiển thị',
+          audioUrl: data.audioUrl || '',
+          imageUrl: data.imageUrl || '',
+          createdAt: data.createdAt || null,
+          updatedAt: data.updatedAt || null,
+        };
+      });
+    }
+
+    res.json({ meditations });
+  } catch (error) {
+    console.error('Error fetching meditations:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const createMeditation = async (req: Request, res: Response) => {
+  try {
+    const {
+      name,
+      description = '',
+      duration = 0,
+      level = 'dễ',
+      type = 'thiền chánh niệm',
+      status = 'hiển thị',
+      audioUrl = '',
+      imageUrl = '',
+    } = req.body || {};
+
+    if (!name) {
+      return res.status(400).json({ error: 'name là bắt buộc' });
+    }
+
+    async function doInsert() {
+      const [result] = await query<import('mysql2/promise').ResultSetHeader>(
+        `INSERT INTO meditations (
+          name,
+          description,
+          duration,
+          level,
+          type,
+          status,
+          audio_url,
+          image_url,
+          created_at,
+          updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())`,
+        [
+          String(name),
+          String(description),
+          Number(duration ?? 0),
+          String(level),
+          String(type),
+          String(status),
+          audioUrl ? String(audioUrl) : null,
+          imageUrl ? String(imageUrl) : null,
+        ]
+      );
+      return result.insertId;
+    }
+
+    let insertedId: number;
+    try {
+      insertedId = await doInsert();
+    } catch (e: any) {
+      if (e?.code === 'ER_NO_SUCH_TABLE') {
+        await query(
+          `CREATE TABLE IF NOT EXISTS meditations (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            description TEXT NOT NULL,
+            duration INT NOT NULL COMMENT 'Duration in minutes',
+            level ENUM('dễ', 'trung bình', 'khó') NOT NULL,
+            type ENUM('thiền tập trung', 'thiền thư giãn', 'thiền hít thở', 'thiền chánh niệm', 'thiền yoga') NOT NULL,
+            status ENUM('hiển thị', 'ẩn') NOT NULL DEFAULT 'hiển thị',
+            audio_url VARCHAR(500) NULL,
+            image_url VARCHAR(500) NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+        );
+        insertedId = await doInsert();
+      } else {
+        console.error('createMeditation insert error:', e);
+        throw e;
+      }
+    }
+
+    const adminDb = getAdminFirestore();
+    await dualWrite({
+      id: `meditation:${insertedId}`,
+      firestore: {
+        op: async () => {
+          await adminDb
+            .collection('meditations')
+            .doc(String(insertedId))
+            .set({
+              name,
+              description,
+              duration: Number(duration ?? 0),
+              level,
+              type,
+              status,
+              audioUrl,
+              imageUrl,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            });
+        },
+        description: 'Create meditation in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'meditations',
+          docId: String(insertedId),
+          data: {
+            name,
+            description,
+            duration: Number(duration ?? 0),
+            level,
+            type,
+            status,
+            audioUrl,
+            imageUrl,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {},
+        description: 'Meditation already inserted in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: '/* inserted */',
+          params: [],
+        },
+      },
+    });
+
+    res.json({
+      ok: true,
+      meditation: {
+        id: insertedId,
+        name,
+        description,
+        duration,
+        level,
+        type,
+        status,
+        audioUrl,
+        imageUrl,
+      },
+    });
+  } catch (error) {
+    console.error('Error creating meditation:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const updateMeditation = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const updateData = req.body || {};
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id bài thiền' });
+    }
+
+    const fields: string[] = [];
+    const values: any[] = [];
+
+    const mapField = (key: string, value: any) => {
+      switch (key) {
+        case 'name':
+        case 'description':
+        case 'level':
+        case 'type':
+        case 'status':
+          return { column: key, value: String(value) };
+        case 'duration':
+          return { column: key, value: Number(value ?? 0) };
+        case 'audioUrl':
+          return { column: 'audio_url', value: value ? String(value) : null };
+        case 'imageUrl':
+          return { column: 'image_url', value: value ? String(value) : null };
+        default:
+          return null;
+      }
+    };
+
+    Object.keys(updateData).forEach((key) => {
+      const mapped = mapField(key, (updateData as any)[key]);
+      if (mapped) {
+        fields.push(`${mapped.column} = ?`);
+        values.push(mapped.value);
+      }
+    });
+
+    if (fields.length === 0) {
+      return res.json({ ok: true, meditation: { id } });
+    }
+
+    values.push(id);
+
+    await dualWrite({
+      id: `meditation:${id}`,
+      firestore: {
+        op: async () => {
+          const adminDb = getAdminFirestore();
+          const payload: any = {
+            ...updateData,
+            updatedAt: new Date(),
+          };
+          await adminDb
+            .collection('meditations')
+            .doc(String(id))
+            .set(payload, { merge: true });
+        },
+        description: 'Update meditation in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'meditations',
+          docId: String(id),
+          data: {
+            ...updateData,
+            updatedAt: new Date().toISOString(),
+          },
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          await query(
+            `UPDATE meditations SET ${fields.join(
+              ', '
+            )}, updated_at = NOW() WHERE id = ?`,
+            values
+          );
+        },
+        description: 'Update meditation in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: `UPDATE meditations SET ${fields.join(
+            ', '
+          )}, updated_at = NOW() WHERE id = ?`,
+          params: values,
+        },
+      },
+    });
+
+    res.json({ ok: true, meditation: { id, ...updateData } });
+  } catch (error) {
+    console.error('Error updating meditation:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+export const deleteMeditation = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    if (!id) {
+      return res.status(400).json({ error: 'Thiếu id bài thiền' });
+    }
+
+    await dualWrite({
+      id: `meditation:${id}`,
+      firestore: {
+        op: async () => {
+          const adminDb = getAdminFirestore();
+          await adminDb.collection('meditations').doc(String(id)).delete();
+        },
+        description: 'Delete meditation in Firestore',
+        serialize: {
+          type: 'firestore.set',
+          collection: 'meditations',
+          docId: String(id),
+          data: {},
+          merge: true,
+        },
+      },
+      mysql: {
+        op: async () => {
+          await query('DELETE FROM meditations WHERE id = ?', [id]);
+        },
+        description: 'Delete meditation in MySQL',
+        serialize: {
+          type: 'mysql.query',
+          sql: 'DELETE FROM meditations WHERE id = ?',
+          params: [id],
+        },
+      },
+    });
+
+    res.json({ ok: true, deletedId: id });
+  } catch (error) {
+    console.error('Error deleting meditation:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+// Full system sync: Firestore -> MySQL (best-effort, Firebase vẫn là nguồn chính)
+export const syncAllToMySQL = async (req: Request, res: Response) => {
+  const logs: string[] = [];
+
+  try {
+    // Ensure core tables exist in MySQL before syncing (idempotent, safe to call many lần)
+    try {
+      await query(
+        `CREATE TABLE IF NOT EXISTS users (
+          id VARCHAR(255) PRIMARY KEY,
+          firebase_uid VARCHAR(64) UNIQUE NULL,
+          username VARCHAR(30) UNIQUE NOT NULL,
+          full_name VARCHAR(100) NOT NULL,
+          email VARCHAR(100) UNIQUE NOT NULL,
+          phone VARCHAR(20) DEFAULT NULL,
+          password VARCHAR(255) NOT NULL,
+          gender ENUM('male', 'female', 'other') DEFAULT 'other',
+          accepted_terms BOOLEAN DEFAULT FALSE,
+          birthday DATE DEFAULT NULL,
+          height DECIMAL(5,2) DEFAULT NULL,
+          weight DECIMAL(5,2) DEFAULT NULL,
+          height_cm DECIMAL(5,2) DEFAULT NULL,
+          weight_kg DECIMAL(5,2) DEFAULT NULL,
+          avatar_url VARCHAR(255) DEFAULT NULL,
+          goal VARCHAR(255) DEFAULT NULL,
+          role ENUM('user', 'admin') DEFAULT 'user',
+          is_active BOOLEAN DEFAULT TRUE,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_users_firebase_uid (firebase_uid),
+          INDEX idx_users_email (email),
+          INDEX idx_users_username (username)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`
+      );
+
+      await query(
+        `CREATE TABLE IF NOT EXISTS meditations (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          name VARCHAR(255) NOT NULL,
+          description TEXT NOT NULL,
+          duration INT NOT NULL COMMENT 'Duration in minutes',
+          level ENUM('dễ', 'trung bình', 'khó') NOT NULL,
+          type ENUM('thiền tập trung', 'thiền thư giãn', 'thiền hít thở', 'thiền chánh niệm', 'thiền yoga') NOT NULL,
+          status ENUM('hiển thị', 'ẩn') NOT NULL DEFAULT 'hiển thị',
+          audio_url VARCHAR(500) NULL COMMENT 'URL to audio file',
+          image_url VARCHAR(500) NULL COMMENT 'URL to image file',
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_meditations_name (name),
+          INDEX idx_meditations_type (type),
+          INDEX idx_meditations_level (level),
+          INDEX idx_meditations_status (status),
+          INDEX idx_meditations_created_at (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`
+      );
+
+      await query(
+        `CREATE TABLE IF NOT EXISTS challenges (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          title VARCHAR(100) NOT NULL,
+          description TEXT,
+          type ENUM('running','meditation','workout','nutrition','general','cardio') DEFAULT 'general',
+          target_value INT DEFAULT 0,
+          target_unit VARCHAR(20) DEFAULT 'workouts',
+          duration_days INT DEFAULT 0,
+          difficulty ENUM('easy','medium','hard') DEFAULT 'easy',
+          start_date DATE,
+          end_date DATE,
+          reward_points INT DEFAULT 0,
+          is_active BOOLEAN DEFAULT TRUE,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`
+      );
+
+      await query(
+        `CREATE TABLE IF NOT EXISTS exercises (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          name VARCHAR(255) NOT NULL,
+          category VARCHAR(50) NOT NULL DEFAULT 'cardio',
+          muscle_group VARCHAR(100) NOT NULL DEFAULT '',
+          difficulty VARCHAR(50) NOT NULL DEFAULT 'beginner',
+          duration INT NOT NULL DEFAULT 0,
+          calories INT NOT NULL DEFAULT 0,
+          description TEXT,
+          video_url TEXT,
+          image_url TEXT,
+          equipment JSON,
+          instructions JSON,
+          benefits JSON,
+          exercises JSON,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;`
+      );
+
+      await query(
+        `CREATE TABLE IF NOT EXISTS achievements (
+          id VARCHAR(128) PRIMARY KEY,
+          title VARCHAR(200) NOT NULL,
+          description TEXT,
+          icon_url VARCHAR(500),
+          tier ENUM('bronze','silver','gold','platinum','diamond') DEFAULT 'bronze',
+          category ENUM('running','workout','nutrition','meditation','streak','social') DEFAULT 'running',
+          reward_points INT DEFAULT 0,
+          requirements JSON NULL,
+          unlock_condition VARCHAR(500),
+          unlocked_count INT DEFAULT 0,
+          is_active BOOLEAN DEFAULT TRUE,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`
+      );
+
+      await query(
+        `CREATE TABLE IF NOT EXISTS admin_notifications (
+          id INT AUTO_INCREMENT PRIMARY KEY,
+          title VARCHAR(255) NOT NULL,
+          message TEXT NOT NULL,
+          type ENUM('info', 'success', 'warning', 'announcement', 'update') DEFAULT 'info',
+          target ENUM('all', 'active', 'inactive', 'specific') DEFAULT 'all',
+          target_users JSON NULL,
+          link VARCHAR(500) NULL,
+          icon VARCHAR(10) DEFAULT '🔔',
+          sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          sent_by VARCHAR(100) DEFAULT 'admin',
+          read_count INT DEFAULT 0,
+          total_sent INT DEFAULT 0,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          INDEX idx_admin_notifications_type (type),
+          INDEX idx_admin_notifications_target (target),
+          INDEX idx_admin_notifications_created_at (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;`
+      );
+
+      logs.push('✅ Đã đảm bảo tồn tại các bảng core (users, meditations, challenges, achievements, admin_notifications)');
+    } catch (schemaError) {
+      console.error('[FullSync] Error ensuring core tables exist:', schemaError);
+      logs.push('⚠️ Không thể tạo/kiểm tra đầy đủ schema MySQL, tiếp tục sync best-effort');
+    }
+
+    const adminDb = getAdminFirestore();
+
+    // Helper to push log with prefix
+    const pushLog = (msg: string) => {
+      logs.push(msg);
+      console.log('[FullSync]', msg);
+    };
+
+    // 1) Users
+    try {
+      const usersSnap = await adminDb.collection('users').get();
+      pushLog(`Đang đồng bộ users: ${usersSnap.size} bản ghi...`);
+
+      for (const docSnap of usersSnap.docs) {
+        const data = docSnap.data() as any;
+        const id = String(data.id || docSnap.id);
+
+        if (!id) continue;
+
+        await query(
+          `INSERT INTO users (
+            id, firebase_uid, username, full_name, email, phone, password,
+            gender, accepted_terms, birthday, height, weight, avatar_url, goal, role, is_active, created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            firebase_uid = VALUES(firebase_uid),
+            username = VALUES(username),
+            full_name = VALUES(full_name),
+            email = VALUES(email),
+            phone = VALUES(phone),
+            gender = VALUES(gender),
+            accepted_terms = VALUES(accepted_terms),
+            birthday = VALUES(birthday),
+            height = VALUES(height),
+            weight = VALUES(weight),
+            avatar_url = VALUES(avatar_url),
+            goal = VALUES(goal),
+            role = VALUES(role),
+            is_active = VALUES(is_active),
+            updated_at = NOW()`,
+          [
+            id,
+            data.uid || null,
+            String(data.username || id),
+            String(data.fullName || data.name || data.username || id),
+            String(data.email || `${id}@example.com`),
+            data.phone || null,
+            // Password ở MySQL chỉ dùng cho admin login riêng; nếu không có thì set placeholder
+            String(data.passwordHash || data.password || 'firebase-only'),
+            String(data.gender || 'other'),
+            Boolean(data.acceptedTerms ?? data.accepted_terms ?? false),
+            data.birthday ? new Date(data.birthday) : null,
+            typeof data.height === 'number' ? data.height : null,
+            typeof data.weight === 'number' ? data.weight : null,
+            data.avatar || data.avatarUrl || null,
+            data.goal || null,
+            String(data.role || 'user'),
+            data.is_active === false ? 0 : 1,
+          ]
+        );
+      }
+      pushLog('✅ Đồng bộ users hoàn tất');
+    } catch (err) {
+      console.error('FullSync users error:', err);
+      pushLog('❌ Lỗi khi đồng bộ users (xem log server để biết chi tiết)');
+    }
+
+    // 2) Meditations
+    try {
+      const snap = await adminDb.collection('meditations').get();
+      pushLog(`Đang đồng bộ meditations: ${snap.size} bản ghi...`);
+
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as any;
+        const idNum = Number(data.id ?? data.seqId ?? docSnap.id);
+        const id = Number.isFinite(idNum) && idNum > 0 ? idNum : undefined;
+
+        const level = data.level || 'dễ';
+        const type = data.type || 'thiền chánh niệm';
+        const status = data.status || 'hiển thị';
+
+        await query(
+          `INSERT INTO meditations (
+            id, name, description, duration, level, type, status, audio_url, image_url, created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            name = VALUES(name),
+            description = VALUES(description),
+            duration = VALUES(duration),
+            level = VALUES(level),
+            type = VALUES(type),
+            status = VALUES(status),
+            audio_url = VALUES(audio_url),
+            image_url = VALUES(image_url),
+            updated_at = NOW()`,
+          [
+            id || null,
+            String(data.name || data.title || 'Bài thiền'),
+            String(data.description || ''),
+            Number(data.duration ?? 0),
+            String(level),
+            String(type),
+            String(status),
+            data.audioUrl || null,
+            data.imageUrl || null,
+          ]
+        );
+      }
+      pushLog('✅ Đồng bộ meditations hoàn tất');
+    } catch (err) {
+      console.error('FullSync meditations error:', err);
+      pushLog('❌ Lỗi khi đồng bộ meditations');
+    }
+
+    // 3) Challenges
+    try {
+      const snap = await adminDb.collection('challenges').get();
+      pushLog(`Đang đồng bộ challenges: ${snap.size} bản ghi...`);
+
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as any;
+        const idNum = Number(data.id ?? data.seqId ?? docSnap.id);
+        const id = Number.isFinite(idNum) && idNum > 0 ? idNum : undefined;
+
+        await query(
+          `INSERT INTO challenges (
+            id, title, description, type, target_value, target_unit, duration_days,
+            difficulty, start_date, end_date, reward_points, is_active, created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            title = VALUES(title),
+            description = VALUES(description),
+            type = VALUES(type),
+            target_value = VALUES(target_value),
+            target_unit = VALUES(target_unit),
+            duration_days = VALUES(duration_days),
+            difficulty = VALUES(difficulty),
+            start_date = VALUES(start_date),
+            end_date = VALUES(end_date),
+            reward_points = VALUES(reward_points),
+            is_active = VALUES(is_active),
+            updated_at = NOW()`,
+          [
+            id || null,
+            String(data.title || 'Thử thách'),
+            String(data.description || ''),
+            String(data.type || 'general'),
+            Number(data.targetValue ?? data.target_value ?? 0),
+            String(data.targetUnit || data.target_unit || 'workouts'),
+            Number(data.duration ?? data.duration_days ?? 0),
+            String(data.difficulty || 'easy'),
+            data.startDate ? new Date(data.startDate) : null,
+            data.endDate ? new Date(data.endDate) : null,
+            Number(data.rewardPoints ?? data.reward_points ?? 0),
+            data.isActive === false ? 0 : 1,
+          ]
+        );
+      }
+      pushLog('✅ Đồng bộ challenges hoàn tất');
+    } catch (err) {
+      console.error('FullSync challenges error:', err);
+      pushLog('❌ Lỗi khi đồng bộ challenges');
+    }
+
+    // 4) Exercises (bài tập)
+    try {
+      const snap = await adminDb.collection('exercises').get();
+      pushLog(`Đang đồng bộ exercises: ${snap.size} bản ghi...`);
+
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as any;
+        const rawId = data.id ?? docSnap.id;
+        const numericId = Number(rawId);
+        const id = Number.isFinite(numericId) && numericId > 0 ? numericId : undefined;
+
+        const safeArray = (value: any): any[] => {
+          if (!value) return [];
+          if (Array.isArray(value)) return value;
+          return [];
+        };
+
+        const safeJson = (value: any): string | null => {
+          try {
+            const arr = safeArray(value);
+            return JSON.stringify(arr);
+          } catch {
+            return null;
+          }
+        };
+
+        const safeExercises = (() => {
+          try {
+            const raw = data.exercises;
+            if (!raw) return null;
+            if (Array.isArray(raw)) return JSON.stringify(raw);
+            return null;
+          } catch {
+            return null;
+          }
+        })();
+
+        await query(
+          `INSERT INTO exercises (
+            id, name, category, muscle_group, difficulty, duration, calories,
+            description, video_url, image_url, equipment, instructions, benefits, exercises,
+            created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?,
+            ?, ?, ?, ?, ?, ?, ?,
+            NOW(), NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            name = VALUES(name),
+            category = VALUES(category),
+            muscle_group = VALUES(muscle_group),
+            difficulty = VALUES(difficulty),
+            duration = VALUES(duration),
+            calories = VALUES(calories),
+            description = VALUES(description),
+            video_url = VALUES(video_url),
+            image_url = VALUES(image_url),
+            equipment = VALUES(equipment),
+            instructions = VALUES(instructions),
+            benefits = VALUES(benefits),
+            exercises = VALUES(exercises),
+            updated_at = NOW()`,
+          [
+            id || null,
+            String(data.name || 'Bài tập'),
+            String(data.category || 'cardio'),
+            String(data.muscleGroup || data.muscle_group || ''),
+            String(data.difficulty || 'beginner'),
+            Number(data.duration ?? 0),
+            Number(data.calories ?? 0),
+            String(data.description || ''),
+            data.videoUrl || data.video_url || null,
+            data.imageUrl || data.image_url || null,
+            safeJson(data.equipment),
+            safeJson(data.instructions),
+            safeJson(data.benefits),
+            safeExercises,
+          ]
+        );
+      }
+      pushLog('✅ Đồng bộ exercises hoàn tất');
+    } catch (err) {
+      console.error('FullSync exercises error:', err);
+      pushLog('❌ Lỗi khi đồng bộ exercises');
+    }
+
+    // 5) Achievements (template)
+    try {
+      const snap = await adminDb.collection('achievements').get();
+      pushLog(`Đang đồng bộ achievements: ${snap.size} bản ghi...`);
+
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as any;
+        const id = String(docSnap.id);
+
+        // Chuẩn hoá category cho khớp ENUM trong MySQL
+        // ENUM trong DB: 'running','workout','nutrition','meditation','streak','social'
+        const rawCategory = String(data.category || '').toLowerCase();
+        const allowedCategories = new Set([
+          'running',
+          'workout',
+          'nutrition',
+          'meditation',
+          'streak',
+          'social',
+        ]);
+        let normalizedCategory = rawCategory || 'running';
+        if (!allowedCategories.has(normalizedCategory)) {
+          // Map một số alias phổ biến, còn lại đẩy về 'running'
+          if (rawCategory === 'milestone' || rawCategory === 'achievement') {
+            normalizedCategory = 'streak';
+          } else if (rawCategory === 'health' || rawCategory === 'body') {
+            normalizedCategory = 'nutrition';
+          } else {
+            normalizedCategory = 'running';
+          }
+        }
+
+        await query(
+          `INSERT INTO achievements (
+            id, title, description, icon_url, tier, category, reward_points, requirements,
+            unlock_condition, unlocked_count, is_active, created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            title = VALUES(title),
+            description = VALUES(description),
+            icon_url = VALUES(icon_url),
+            tier = VALUES(tier),
+            category = VALUES(category),
+            reward_points = VALUES(reward_points),
+            requirements = VALUES(requirements),
+            unlock_condition = VALUES(unlock_condition),
+            unlocked_count = VALUES(unlocked_count),
+            is_active = VALUES(is_active),
+            updated_at = NOW()`,
+          [
+            id,
+            String(data.title || 'Thành tích'),
+            String(data.description || ''),
+            data.icon || data.iconUrl || null,
+            String(data.tier || 'bronze'),
+            normalizedCategory,
+            Number(data.rewardPoints ?? data.reward_points ?? 0),
+            data.requirements ? JSON.stringify(data.requirements) : null,
+            data.unlockCondition || null,
+            Number(data.unlockedCount ?? 0),
+            data.isActive === false ? 0 : 1,
+          ]
+        );
+      }
+      pushLog('✅ Đồng bộ achievements hoàn tất');
+    } catch (err) {
+      console.error('FullSync achievements error:', err);
+      pushLog('❌ Lỗi khi đồng bộ achievements');
+    }
+
+    // 5) Admin notifications
+    try {
+      const snap = await adminDb.collection('admin_notifications').get();
+      pushLog(`Đang đồng bộ admin_notifications: ${snap.size} bản ghi...`);
+
+      for (const docSnap of snap.docs) {
+        const data = docSnap.data() as any;
+
+        await query(
+          `INSERT INTO admin_notifications (
+            id, title, message, type, target, target_users, link, icon,
+            sent_at, sent_by, read_count, total_sent, created_at, updated_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            title = VALUES(title),
+            message = VALUES(message),
+            type = VALUES(type),
+            target = VALUES(target),
+            target_users = VALUES(target_users),
+            link = VALUES(link),
+            icon = VALUES(icon),
+            sent_at = VALUES(sent_at),
+            sent_by = VALUES(sent_by),
+            read_count = VALUES(read_count),
+            total_sent = VALUES(total_sent),
+            updated_at = NOW()`,
+          [
+            Number(data.id ?? docSnap.id) || null,
+            String(data.title || 'Thông báo'),
+            String(data.message || data.body || ''),
+            String(data.type || 'info'),
+            String(data.target || 'all'),
+            data.targetUsers ? JSON.stringify(data.targetUsers) : null,
+            data.link || null,
+            data.icon || '🔔',
+            data.sentAt ? new Date(data.sentAt) : new Date(),
+            data.sentBy || 'admin',
+            Number(data.readCount ?? 0),
+            Number(data.totalSent ?? 0),
+          ]
+        );
+      }
+      pushLog('✅ Đồng bộ admin_notifications hoàn tất');
+    } catch (err) {
+      console.error('FullSync admin_notifications error:', err);
+      pushLog('❌ Lỗi khi đồng bộ admin_notifications');
+    }
+
+    return res.json({
+      ok: true,
+      message: 'Đồng bộ hoàn tất (best-effort). Firebase vẫn là nguồn dữ liệu chính.',
+      logs,
+    });
+  } catch (error) {
+    console.error('Full system sync error:', error);
+    logs.push('❌ Đồng bộ toàn hệ thống thất bại');
+    return res.status(500).json({
+      ok: false,
+      message: 'Đồng bộ thất bại. Xem log server để biết chi tiết.',
+      logs,
+    });
   }
 };
 

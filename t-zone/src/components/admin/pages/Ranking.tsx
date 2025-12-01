@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
 import { collection, getDocs } from 'firebase/firestore'
-import { db } from '../../../lib/firebase'
+import { db, getFirebase } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
+import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 
 type RankingUser = {
   id: string
@@ -51,51 +52,101 @@ export default function Ranking() {
   const loadRankings = async () => {
     try {
       setLoading(true)
-      // In real app, you'd filter by timePeriod in the query
-      const snapshot = await getDocs(collection(db, 'users'))
-      const data = snapshot.docs.map(doc => {
-        const d = doc.data() as any
-        const statsSource = (d.stats && typeof d.stats === 'object') ? d.stats : {}
+      const API_BASE = getApiBase()
+      const scopeParam: TimePeriod = timePeriod
+      let loadedFromApi = false
 
-        const toNumber = (value: any, fallback = 0): number => {
-          if (typeof value === 'number' && Number.isFinite(value)) return value
-          if (typeof value === 'string') {
-            const parsed = Number.parseFloat(value)
-            if (Number.isFinite(parsed)) return parsed
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const url = new URL(`${API_BASE}/api/rankings`)
+          if (scopeParam === 'week' || scopeParam === 'month') {
+            url.searchParams.set('scope', scopeParam)
+          } else {
+            url.searchParams.set('scope', 'all')
           }
-          return fallback
-        }
 
-        return {
-          id: doc.id,
-          username: d.username || doc.id,
-          fullName: d.fullName || d.username || 'Unknown',
-          avatar: d.avatar,
-          stats: {
-            totalPoints: toNumber(d.totalPoints ?? statsSource.totalPoints, 0),
-            totalDistance: toNumber(d.totalDistance ?? statsSource.totalDistance, 0),
-            totalWorkouts: toNumber(d.totalWorkouts ?? statsSource.totalWorkouts, 0),
-            totalChallenges: toNumber(d.totalChallenges ?? statsSource.totalChallenges, 0),
-            streak: toNumber(d.streak ?? statsSource.streak, 0),
-            achievements: toNumber(d.achievements ?? statsSource.achievements ?? (Array.isArray(d.badges) ? d.badges.length : 0), 0)
+          const resp = await fetch(url.toString(), {
+            method: 'GET',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+
+          if (resp.ok) {
+            const payload = await resp.json()
+            const rankings = Array.isArray(payload.rankings) ? payload.rankings : []
+            const fromApi: RankingUser[] = rankings.map((r: any) => ({
+              id: String(r.id),
+              username: r.username || '',
+              fullName: r.name || r.full_name || r.username || 'Unknown',
+              avatar: r.avatar || r.avatar_url,
+              stats: {
+                totalPoints: Number(r.points ?? r.total_points ?? 0),
+                totalDistance: Number(r.totalDistance ?? 0),
+                totalWorkouts: Number(r.totalWorkouts ?? 0),
+                totalChallenges: Number(r.totalChallenges ?? 0),
+                streak: Number(r.streak ?? 0),
+                achievements: Number(r.achievements ?? 0),
+              },
+              rank: Number(r.rank ?? 0) || undefined,
+            }))
+            setUsers(fromApi)
+            loadedFromApi = true
+          } else {
+            console.warn('[Ranking] API /api/rankings returned status', resp.status)
           }
-        } as RankingUser
-      })
-
-      // Sort based on selected leaderboard
-      const sorted = data.sort((a, b) => {
-        switch (leaderboard) {
-          case 'points': return b.stats.totalPoints - a.stats.totalPoints
-          case 'distance': return b.stats.totalDistance - a.stats.totalDistance
-          case 'workouts': return b.stats.totalWorkouts - a.stats.totalWorkouts
-          case 'challenges': return b.stats.totalChallenges - a.stats.totalChallenges
-          case 'streak': return b.stats.streak - a.stats.streak
-          case 'achievements': return b.stats.achievements - a.stats.achievements
-          default: return 0
+        } catch (apiErr) {
+          console.warn('[Ranking] Failed to load rankings from API, falling back to Firestore:', apiErr)
         }
-      }).map((u, i) => ({ ...u, rank: i + 1 }))
+      }
 
-      setUsers(sorted)
+      if (!loadedFromApi) {
+        // Firestore-only fallback
+        const snapshot = await getDocs(collection(db, 'users'))
+        const data = snapshot.docs.map(doc => {
+          const d = doc.data() as any
+          const statsSource = (d.stats && typeof d.stats === 'object') ? d.stats : {}
+
+          const toNumber = (value: any, fallback = 0): number => {
+            if (typeof value === 'number' && Number.isFinite(value)) return value
+            if (typeof value === 'string') {
+              const parsed = Number.parseFloat(value)
+              if (Number.isFinite(parsed)) return parsed
+            }
+            return fallback
+          }
+
+          return {
+            id: doc.id,
+            username: d.username || doc.id,
+            fullName: d.fullName || d.username || 'Unknown',
+            avatar: d.avatar,
+            stats: {
+              totalPoints: toNumber(d.totalPoints ?? statsSource.totalPoints, 0),
+              totalDistance: toNumber(d.totalDistance ?? statsSource.totalDistance, 0),
+              totalWorkouts: toNumber(d.totalWorkouts ?? statsSource.totalWorkouts, 0),
+              totalChallenges: toNumber(d.totalChallenges ?? statsSource.totalChallenges, 0),
+              streak: toNumber(d.streak ?? statsSource.streak, 0),
+              achievements: toNumber(d.achievements ?? statsSource.achievements ?? (Array.isArray(d.badges) ? d.badges.length : 0), 0)
+            }
+          } as RankingUser
+        })
+
+        const sorted = data.sort((a, b) => {
+          switch (leaderboard) {
+            case 'points': return b.stats.totalPoints - a.stats.totalPoints
+            case 'distance': return b.stats.totalDistance - a.stats.totalDistance
+            case 'workouts': return b.stats.totalWorkouts - a.stats.totalWorkouts
+            case 'challenges': return b.stats.totalChallenges - a.stats.totalChallenges
+            case 'streak': return b.stats.streak - a.stats.streak
+            case 'achievements': return b.stats.achievements - a.stats.achievements
+            default: return 0
+          }
+        }).map((u, i) => ({ ...u, rank: i + 1 }))
+
+        setUsers(sorted)
+      }
     } catch (error) {
       console.error('Error loading rankings:', error)
       toast.error('Không thể tải bảng xếp hạng')

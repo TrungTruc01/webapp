@@ -3,6 +3,7 @@ import meditationService, { type Meditation, type CreateMeditationData, type Upd
 import meditationStatsService, { type WeeklyStats, type OverallStats } from '../../../services/meditationStatsService'
 import { collection, getDocs } from 'firebase/firestore'
 import { getFirebase } from '../../../lib/firebase'
+import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 import { extractVideoId, fetchYouTubeVideoInfo, getYouTubeThumbnail, extractYouTubeChapters, fetchYouTubeAudioStream } from '../../../utils/youtubeUtils'
 import { uploadRemoteFile } from '../../../services/cloudinaryService'
 
@@ -32,7 +33,7 @@ export default function Meditation() {
   const [sortBy, setSortBy] = useState<'name' | 'duration' | 'createdAt'>('name')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc')
   const [loading, setLoading] = useState<LoadingState>({ loading: false, error: null })
-  const useFirebase = true // Always use Firebase
+  const useFirebase = true // Legacy flag: Firebase fallback is always enabled
   
   // Statistics data
   const [_weeklyStats, setWeeklyStats] = useState<WeeklyStats[]>(defaultWeek)
@@ -57,20 +58,63 @@ export default function Meditation() {
   const loadMeditations = useCallback(async () => {
     setLoading({ loading: true, error: null })
     try {
-      const filters: MeditationFilters = {
-        search: searchTerm || undefined,
-        type: filterType || undefined,
-        level: filterLevel || undefined,
-        sortBy,
-        sortOrder
+      const API_BASE = getApiBase()
+      let loadedFromApi = false
+
+      // Try backend API (MySQL primary) first
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/meditations`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined
+          })
+
+          if (resp.ok) {
+            const payload = await resp.json()
+            const items = Array.isArray(payload.meditations) ? payload.meditations : []
+            const mapped: Meditation[] = items.map((row: any) => ({
+              id: Number(row.id),
+              seqId: Number(row.id),
+              name: row.name || '',
+              description: row.description || '',
+              duration: Number(row.duration ?? 0),
+              level: row.level || 'dễ',
+              type: row.type || 'thiền chánh niệm',
+              status: row.status || 'hiển thị',
+              audioUrl: row.audioUrl || '',
+              imageUrl: row.imageUrl || '',
+              youtubeUrl: row.youtubeUrl || '',
+              createdAt: row.createdAt || new Date().toISOString()
+            }))
+
+            setMeditations(mapped)
+            loadedFromApi = true
+          }
+        } catch (apiError) {
+          console.warn('[Admin Meditation] Backend API not available, falling back to Firebase:', apiError)
+        }
       }
-      
-      const response = await meditationService.getAllMeditations(filters, true)
-      
-      if (response.success && response.data) {
-        setMeditations(response.data)
-      } else {
-        setLoading({ loading: false, error: response.error || 'Failed to load meditations' })
+
+      // Fallback to Firebase-only service if API not used / failed
+      if (!loadedFromApi) {
+        const filters: MeditationFilters = {
+          search: searchTerm || undefined,
+          type: filterType || undefined,
+          level: filterLevel || undefined,
+          sortBy,
+          sortOrder
+        }
+
+        const response = await meditationService.getAllMeditations(filters, true)
+
+        if (response.success && response.data) {
+          setMeditations(response.data)
+        } else {
+          setLoading({ loading: false, error: response.error || 'Failed to load meditations' })
+        }
       }
     } catch (error) {
       setLoading({ loading: false, error: error instanceof Error ? error.message : 'Unknown error' })
@@ -293,18 +337,54 @@ export default function Meditation() {
           imageUrl: formData.imageUrl,
           youtubeUrl: formData.youtubeUrl
         }
-        
-        const response = await meditationService.updateMeditation(editingMeditation.id, updateData)
-        
-        if (response.success && response.data) {
-          setMeditations(prev => prev.map(med => 
-            med.id === editingMeditation.id ? response.data! : med
-          ))
+        const API_BASE = getApiBase()
+        const { auth } = getFirebase()
+        const token = await auth.currentUser?.getIdToken()
+        const canUseBackend = API_BASE && await isBackendAvailable()
+
+        if (canUseBackend) {
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/meditations/${editingMeditation.id}`, {
+            method: 'PUT',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify(updateData)
+          })
+
+          if (!resp.ok) {
+            console.warn('[Admin Meditation] Backend updateMeditation failed, falling back to Firebase-only')
+            const response = await meditationService.updateMeditation(editingMeditation.id, updateData)
+            if (!response.success || !response.data) {
+              setLoading({ loading: false, error: response.error || 'Failed to update meditation' })
+              return
+            }
+            setMeditations(prev => prev.map(med =>
+              med.id === editingMeditation.id ? response.data! : med
+            ))
+          } else {
+            // Reload list from backend to ensure consistency
+            await loadMeditations()
+          }
+
           setShowModal(false)
           setEditingMeditation(null)
           resetForm()
         } else {
-          setLoading({ loading: false, error: response.error || 'Failed to update meditation' })
+          // Backend not available: keep Firebase-only behaviour
+          const response = await meditationService.updateMeditation(editingMeditation.id, updateData)
+          
+          if (response.success && response.data) {
+            setMeditations(prev => prev.map(med => 
+              med.id === editingMeditation.id ? response.data! : med
+            ))
+            setShowModal(false)
+            setEditingMeditation(null)
+            resetForm()
+          } else {
+            setLoading({ loading: false, error: response.error || 'Failed to update meditation' })
+          }
         }
       } else {
         // Add new meditation
@@ -319,19 +399,55 @@ export default function Meditation() {
           imageUrl: formData.imageUrl,
           youtubeUrl: formData.youtubeUrl
         }
-        
-        const response = await meditationService.createMeditation(createData)
-        
-        if (response.success && response.data) {
-          // After create, reload list from the selected source to reflect correct ID/seqId
-          await loadMeditations()
-          setShowModal(false)
-          resetForm()
-          if (response.firebaseSynced === false) {
-            setLoading({ loading: false, error: 'Đã tạo bài thiền nhưng chưa đồng bộ lên Firebase. Thử đồng bộ lại.' })
+        const API_BASE = getApiBase()
+        const { auth } = getFirebase()
+        const token = await auth.currentUser?.getIdToken()
+        const canUseBackend = API_BASE && await isBackendAvailable()
+
+        if (canUseBackend) {
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/meditations`, {
+            method: 'POST',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify(createData)
+          })
+
+          if (resp.ok) {
+            // Reload from backend to get real ID/seqId
+            await loadMeditations()
+            setShowModal(false)
+            resetForm()
+          } else {
+            console.warn('[Admin Meditation] Backend createMeditation failed, falling back to Firebase-only')
+            const response = await meditationService.createMeditation(createData)
+            if (response.success && response.data) {
+              await loadMeditations()
+              setShowModal(false)
+              resetForm()
+              if (response.firebaseSynced === false) {
+                setLoading({ loading: false, error: 'Đã tạo bài thiền nhưng chưa đồng bộ lên Firebase. Thử đồng bộ lại.' })
+              }
+            } else {
+              setLoading({ loading: false, error: response.error || 'Failed to create meditation' })
+            }
           }
         } else {
-          setLoading({ loading: false, error: response.error || 'Failed to create meditation' })
+          // Backend not available: Firebase-only behaviour
+          const response = await meditationService.createMeditation(createData)
+          
+          if (response.success && response.data) {
+            await loadMeditations()
+            setShowModal(false)
+            resetForm()
+            if (response.firebaseSynced === false) {
+              setLoading({ loading: false, error: 'Đã tạo bài thiền nhưng chưa đồng bộ lên Firebase. Thử đồng bộ lại.' })
+            }
+          } else {
+            setLoading({ loading: false, error: response.error || 'Failed to create meditation' })
+          }
         }
       }
     } catch (error) {
@@ -362,14 +478,38 @@ export default function Meditation() {
   const handleDelete = async (id: number) => {
     setLoading({ loading: true, error: null })
     try {
-      const response = await meditationService.deleteMeditation(id)
-      
-      if (response.success) {
-        setMeditations(prev => prev.filter(med => med.id !== id))
-        setDeleteConfirm(null)
-      } else {
-        setLoading({ loading: false, error: response.error || 'Failed to delete meditation' })
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+      let deletedViaApi = false
+
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/meditations/${id}`, {
+            method: 'DELETE',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined
+          })
+          if (resp.ok) {
+            deletedViaApi = true
+          } else {
+            console.warn('[Admin Meditation] Backend deleteMeditation failed, status:', resp.status)
+          }
+        } catch (apiError) {
+          console.warn('[Admin Meditation] Backend deleteMeditation error, falling back to Firebase:', apiError)
+        }
       }
+
+      if (!deletedViaApi) {
+        const response = await meditationService.deleteMeditation(id)
+        if (!response.success) {
+          setLoading({ loading: false, error: response.error || 'Failed to delete meditation' })
+          return
+        }
+      }
+
+      setMeditations(prev => prev.filter(med => med.id !== id))
+      setDeleteConfirm(null)
     } catch (error) {
       setLoading({ loading: false, error: error instanceof Error ? error.message : 'Unknown error' })
     } finally {
@@ -381,17 +521,49 @@ export default function Meditation() {
   const toggleStatus = async (id: number) => {
     setLoading({ loading: true, error: null })
     try {
-      const response = await meditationService.toggleMeditationStatus(id)
-      
-      if (response.success && response.data) {
-        setMeditations(prev => prev.map(med => 
-          med.id === id 
-            ? { ...med, status: response.data!.status as 'hiển thị' | 'ẩn' }
-            : med
-        ))
-      } else {
-        setLoading({ loading: false, error: response.error || 'Failed to toggle status' })
+      const current = meditations.find(m => m.id === id)
+      const nextStatus: Meditation['status'] =
+        current?.status === 'hiển thị' ? 'ẩn' : 'hiển thị'
+
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+      let updatedViaApi = false
+
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/meditations/${id}`, {
+            method: 'PUT',
+            mode: 'cors',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {})
+            },
+            body: JSON.stringify({ status: nextStatus })
+          })
+          if (resp.ok) {
+            updatedViaApi = true
+          } else {
+            console.warn('[Admin Meditation] Backend toggle status failed, status:', resp.status)
+          }
+        } catch (apiError) {
+          console.warn('[Admin Meditation] Backend toggle status error, falling back to Firebase:', apiError)
+        }
       }
+
+      if (!updatedViaApi) {
+        const response = await meditationService.toggleMeditationStatus(id)
+        if (!response.success || !response.data) {
+          setLoading({ loading: false, error: response.error || 'Failed to toggle status' })
+          return
+        }
+      }
+
+      setMeditations(prev => prev.map(med =>
+        med.id === id
+          ? { ...med, status: nextStatus }
+          : med
+      ))
     } catch (error) {
       setLoading({ loading: false, error: error instanceof Error ? error.message : 'Unknown error' })
     } finally {

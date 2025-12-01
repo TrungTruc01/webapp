@@ -2,6 +2,7 @@ import { createUserWithEmailAndPassword, updateProfile } from 'firebase/auth'
 import { collection, doc, serverTimestamp, setDoc, getDoc, query, where, getDocs } from 'firebase/firestore'
 import { getFirebase } from '../lib/firebase'
 import { ensureUniqueUserId } from '../utils/userIdUtils'
+import { getApiBase, isBackendAvailable } from '../utils/apiConfig'
 
 type SignUpPayload = {
   fullName: string
@@ -70,6 +71,33 @@ export async function signUpWithEmail(payload: SignUpPayload) {
     uid: user.uid,
     username: baseUsername, // Store the actual username without prefix
   }, { merge: true })
+
+  // Optional: sync hồ sơ cơ bản sang backend MySQL (Railway) qua API auth.register
+  try {
+    const API_BASE = getApiBase()
+    if (API_BASE && await isBackendAvailable()) {
+      await fetch(`${API_BASE}/api/auth/register`, {
+        method: 'POST',
+        mode: 'cors',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          full_name: payload.fullName,
+          email: payload.email,
+          password: payload.password,
+          gender: payload.gender || 'other',
+          phone: payload.phone || null,
+          accept: Boolean(payload.acceptedTerms),
+          username: baseUsername,
+        }),
+      }).catch((err) => {
+        console.warn('[signUpWithEmail] Backend /api/auth/register failed, Firebase sign-up still OK:', err)
+      })
+    }
+  } catch (err) {
+    console.warn('[signUpWithEmail] Error syncing to backend MySQL, ignoring:', err)
+  }
 
   return user
 }

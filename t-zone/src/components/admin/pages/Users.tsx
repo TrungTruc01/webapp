@@ -268,7 +268,52 @@ export default function Users() {
 
       console.log('💾 Saving to:', userRef.path, dataToSave)
       await setDoc(userRef, dataToSave, { merge: true })
-      console.log('✅ User saved successfully')
+      console.log('✅ User saved successfully (Firestore)')
+
+      // Optional: sync basic profile to MySQL (Railway) via Admin API
+      if (API_BASE && ENABLE_ADMIN_API) {
+        try {
+          const token = await auth.currentUser.getIdToken()
+          const mysqlPayload = {
+            id: userId,
+            username: formData.username,
+            fullName: formData.fullName,
+            email: emailLower,
+            phone: formData.phone || null,
+            gender: formData.gender || 'other',
+            role: formData.role || 'user',
+          }
+
+          const isEdit = !!editingUser
+          const url = isEdit
+            ? `${API_BASE}/api/admin/mysql/users/${userId}`
+            : `${API_BASE}/api/admin/mysql/users`
+          const method = isEdit ? 'PUT' : 'POST'
+
+          console.log('🌐 Syncing user to MySQL via Admin API:', { url, method, mysqlPayload })
+
+          const resp = await fetch(url, {
+            method,
+            headers: {
+              'Content-Type': 'application/json',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify(mysqlPayload),
+          })
+
+          if (!resp.ok) {
+            const payload = await resp.json().catch(() => null)
+            console.warn('⚠️ MySQL sync failed:', {
+              status: resp.status,
+              body: payload,
+            })
+          } else {
+            console.log('✅ Synced user to MySQL successfully')
+          }
+        } catch (syncError) {
+          console.warn('⚠️ MySQL sync threw error (Firestore save still OK):', syncError)
+        }
+      }
 
       setShowModal(false)
       await loadUsers()

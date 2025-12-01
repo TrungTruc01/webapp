@@ -28,6 +28,15 @@ const envSchema = zod_1.z.object({
     DB_USER: zod_1.z.string().default('root'),
     DB_PASSWORD: zod_1.z.string().default(''),
     DB_NAME: zod_1.z.string().default('tzone_app'),
+    // Extra support for Railway-style MySQL env vars
+    MYSQLHOST: zod_1.z.string().optional(),
+    MYSQLPORT: zod_1.z.string().optional(),
+    MYSQLUSER: zod_1.z.string().optional(),
+    MYSQLPASSWORD: zod_1.z.string().optional(),
+    MYSQLDATABASE: zod_1.z.string().optional(),
+    MYSQL_DATABASE: zod_1.z.string().optional(),
+    MYSQL_URL: zod_1.z.string().optional(),
+    MYSQL_PUBLIC_URL: zod_1.z.string().optional(),
     ALLOWED_ORIGINS: zod_1.z.string().optional(),
     ADMIN_EMAIL: zod_1.z.string().optional(),
     ADMIN_PASSWORD: zod_1.z.string().optional(),
@@ -70,8 +79,24 @@ const parseDatabaseUrl = (url) => {
         return null;
     }
 };
-const dbFromUrl = parseDatabaseUrl(parsed.data.DATABASE_URL);
-const dbConfig = dbFromUrl || {
+// Try to build DB config from URL-style envs first (DATABASE_URL, then Railway URLs)
+const dbFromUrl = parseDatabaseUrl(parsed.data.DATABASE_URL) ||
+    parseDatabaseUrl(parsed.data.MYSQL_PUBLIC_URL) ||
+    parseDatabaseUrl(parsed.data.MYSQL_URL);
+// Fallback: use Railway-style individual MYSQL* vars if available
+const dbFromMysqlVars = parsed.data.MYSQLHOST
+    ? {
+        host: parsed.data.MYSQLHOST,
+        port: parseInt(parsed.data.MYSQLPORT || '3306', 10),
+        user: parsed.data.MYSQLUSER || parsed.data.DB_USER,
+        password: parsed.data.MYSQLPASSWORD || parsed.data.DB_PASSWORD,
+        database: parsed.data.MYSQLDATABASE ||
+            parsed.data.MYSQL_DATABASE ||
+            parsed.data.DB_NAME,
+    }
+    : null;
+// Final fallback: classic DB_* vars (local dev, docker, etc.)
+const dbConfig = dbFromUrl || dbFromMysqlVars || {
     host: parsed.data.DB_HOST,
     port: parseInt(parsed.data.DB_PORT, 10),
     user: parsed.data.DB_USER,

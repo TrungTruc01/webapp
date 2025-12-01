@@ -8,7 +8,7 @@ USE tzone_app;
 -- ===========================
 -- 1. NGƯỜI DÙNG (Users)
 -- ===========================
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(255) PRIMARY KEY,
     firebase_uid VARCHAR(64) UNIQUE NULL,
     username VARCHAR(30) UNIQUE NOT NULL,
@@ -39,7 +39,7 @@ CREATE TABLE users (
 -- ===========================
 -- 2. USER PROFILES (User Profiles)
 -- ===========================
-CREATE TABLE user_profiles (
+CREATE TABLE IF NOT EXISTS users_profiles (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     fitness_level ENUM('beginner', 'intermediate', 'advanced') DEFAULT 'beginner',
@@ -58,7 +58,7 @@ CREATE TABLE user_profiles (
 -- ===========================
 -- 3. THÔNG TIN CÁ NHÂN (Personal Info)
 -- ===========================
-CREATE TABLE personal_info (
+CREATE TABLE IF NOT EXISTS personal_info (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     occupation VARCHAR(100),
@@ -71,7 +71,7 @@ CREATE TABLE personal_info (
 -- ===========================
 -- 4. BÀI TẬP (Workouts)
 -- ===========================
-CREATE TABLE workouts (
+CREATE TABLE IF NOT EXISTS workouts (
     id INT AUTO_INCREMENT PRIMARY KEY,
     title VARCHAR(100) NOT NULL,
     description TEXT,
@@ -85,7 +85,7 @@ CREATE TABLE workouts (
 -- ===========================
 -- 5. WORKOUT LOGS (Workout Logs)
 -- ===========================
-CREATE TABLE workout_logs (
+CREATE TABLE IF NOT EXISTS workout_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     template_id INT DEFAULT NULL,
@@ -106,7 +106,7 @@ CREATE TABLE workout_logs (
 -- ===========================
 -- 6. ACTIVITY LOGS (Activity Logs)
 -- ===========================
-CREATE TABLE activity_logs (
+CREATE TABLE IF NOT EXISTS activity_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     type ENUM('running','workout','meditation','nutrition','general') DEFAULT 'general',
@@ -129,7 +129,7 @@ CREATE TABLE activity_logs (
 -- ===========================
 -- 7. RUN ACTIVITIES (Running Sessions)
 -- ===========================
-CREATE TABLE run_activities (
+CREATE TABLE IF NOT EXISTS run_activities (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     start_time DATETIME DEFAULT NULL,
@@ -149,7 +149,7 @@ CREATE TABLE run_activities (
 -- ===========================
 -- 8. DINH DƯỠNG (Nutrition)
 -- ===========================
-CREATE TABLE nutrition_logs (
+CREATE TABLE IF NOT EXISTS nutrition_logs (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     meal_type ENUM('breakfast', 'lunch', 'dinner', 'snack') DEFAULT 'lunch',
@@ -168,7 +168,7 @@ CREATE TABLE nutrition_logs (
 -- ===========================
 -- 9. NUTRITION FOODS (Nutrition Foods Database)
 -- ===========================
-CREATE TABLE nutrition_foods (
+CREATE TABLE IF NOT EXISTS nutrition_foods (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     category ENUM('protein', 'carb', 'fat', 'vegetable', 'fruit', 'dairy', 'grain') NOT NULL DEFAULT 'protein',
@@ -188,7 +188,7 @@ CREATE TABLE nutrition_foods (
 -- ===========================
 -- 10. THIỀN (Meditations)
 -- ===========================
-CREATE TABLE meditations (
+CREATE TABLE IF NOT EXISTS meditations (
     id INT AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     description TEXT NOT NULL,
@@ -210,7 +210,7 @@ CREATE TABLE meditations (
 -- ===========================
 -- 11. USER MEDITATIONS (User Meditation Completions)
 -- ===========================
-CREATE TABLE user_meditations (
+CREATE TABLE IF NOT EXISTS user_meditations (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     meditation_id INT NOT NULL,
@@ -224,7 +224,7 @@ CREATE TABLE user_meditations (
 -- ===========================
 -- 12. USER MEDITATION SESSIONS (Meditation Sessions Tracking)
 -- ===========================
-CREATE TABLE user_meditation_sessions (
+CREATE TABLE IF NOT EXISTS user_meditation_sessions (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     meditation_id INT NOT NULL,
@@ -242,7 +242,7 @@ CREATE TABLE user_meditation_sessions (
 -- ===========================
 -- 13. THÁCH THỨC (Challenges)
 -- ===========================
-CREATE TABLE challenges (
+CREATE TABLE IF NOT EXISTS challenges (
     id INT AUTO_INCREMENT PRIMARY KEY,
     title VARCHAR(100) NOT NULL,
     description TEXT,
@@ -262,7 +262,7 @@ CREATE TABLE challenges (
 -- ===========================
 -- 14. USER CHALLENGES (User Challenge Progress)
 -- ===========================
-CREATE TABLE user_challenges (
+CREATE TABLE IF NOT EXISTS user_challenges (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     challenge_id INT NOT NULL,
@@ -282,7 +282,7 @@ CREATE TABLE user_challenges (
 -- ===========================
 -- 15. BẢNG XẾP HẠNG (Rankings)
 -- ===========================
-CREATE TABLE rankings (
+CREATE TABLE IF NOT EXISTS rankings (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     total_points INT DEFAULT 0,
@@ -296,7 +296,7 @@ CREATE TABLE rankings (
 -- ===========================
 -- 16. BÁO CÁO (Reports)
 -- ===========================
-CREATE TABLE reports (
+CREATE TABLE IF NOT EXISTS reports (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     total_calories INT DEFAULT 0,
@@ -312,7 +312,7 @@ CREATE TABLE reports (
 -- ===========================
 -- 17. USER REPORTS (User Daily Reports)
 -- ===========================
-CREATE TABLE user_reports (
+CREATE TABLE IF NOT EXISTS user_reports (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     report_date DATE NOT NULL,
@@ -334,7 +334,7 @@ CREATE TABLE user_reports (
 -- ===========================
 -- 18. USER STATS (User Statistics)
 -- ===========================
-CREATE TABLE user_stats (
+CREATE TABLE IF NOT EXISTS user_stats (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     weekly_percentage TINYINT DEFAULT 0,
@@ -349,7 +349,7 @@ CREATE TABLE user_stats (
 -- ===========================
 -- 19. THÔNG BÁO (Notifications)
 -- ===========================
-CREATE TABLE notifications (
+CREATE TABLE IF NOT EXISTS notifications (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     title VARCHAR(100),
@@ -365,7 +365,7 @@ CREATE TABLE notifications (
 -- ===========================
 -- 20. ADMIN NOTIFICATIONS (Admin Notifications)
 -- ===========================
-CREATE TABLE admin_notifications (
+CREATE TABLE IF NOT EXISTS admin_notifications (
     id INT AUTO_INCREMENT PRIMARY KEY,
     title VARCHAR(255) NOT NULL,
     message TEXT NOT NULL,
@@ -388,7 +388,7 @@ CREATE TABLE admin_notifications (
 -- ===========================
 -- 21. THIẾT BỊ THÔNG MINH (Smartwatch Data)
 -- ===========================
-CREATE TABLE smartwatch_data (
+CREATE TABLE IF NOT EXISTS smartwatch_data (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     heart_rate INT DEFAULT NULL,
@@ -402,7 +402,7 @@ CREATE TABLE smartwatch_data (
 -- ===========================
 -- 22. CÀI ĐẶT (Settings)
 -- ===========================
-CREATE TABLE settings (
+CREATE TABLE IF NOT EXISTS settings (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(255) NOT NULL,
     dark_mode BOOLEAN DEFAULT TRUE,
@@ -416,7 +416,7 @@ CREATE TABLE settings (
 -- ===========================
 -- 23. USER SURVEYS (Onboarding Survey)
 -- ===========================
-CREATE TABLE user_surveys (
+CREATE TABLE IF NOT EXISTS user_surveys (
     id INT PRIMARY KEY AUTO_INCREMENT,
     user_id VARCHAR(255) NOT NULL,
     
@@ -464,7 +464,7 @@ CREATE TABLE user_surveys (
 -- ===========================
 -- 24. SURVEY HISTORY (Survey Change History)
 -- ===========================
-CREATE TABLE survey_history (
+CREATE TABLE IF NOT EXISTS survey_history (
     id INT PRIMARY KEY AUTO_INCREMENT,
     user_id VARCHAR(255) NOT NULL,
     survey_id INT NOT NULL,
@@ -482,7 +482,7 @@ CREATE TABLE survey_history (
 -- ===========================
 -- 25. ACHIEVEMENTS (Achievements)
 -- ===========================
-CREATE TABLE achievements (
+CREATE TABLE IF NOT EXISTS achievements (
     id VARCHAR(128) PRIMARY KEY,
     title VARCHAR(200) NOT NULL,
     description TEXT,
@@ -501,7 +501,7 @@ CREATE TABLE achievements (
 -- ===========================
 -- 26. USER ACHIEVEMENTS (User Achievement Unlocks)
 -- ===========================
-CREATE TABLE user_achievements (
+CREATE TABLE IF NOT EXISTS user_achievements (
     id INT AUTO_INCREMENT PRIMARY KEY,
     user_id VARCHAR(128) NOT NULL,
     achievement_id VARCHAR(128) NOT NULL,
@@ -592,40 +592,6 @@ CREATE TABLE IF NOT EXISTS media_library (
     uploaded_by VARCHAR(100),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
--- ===========================
--- DỮ LIỆU MẪU (Sample Data)
--- ===========================
-
--- Sample user
-INSERT INTO users (id, firebase_uid, username, full_name, email, password, gender, accepted_terms, role)
-VALUES ('user_demo_001', 'demo-uid-001', 'nguyen_van_a', 'Nguyễn Văn A', 'user@tzone.com', '$2b$10$examplehash', 'male', TRUE, 'user')
-ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
-
--- Sample workout
-INSERT INTO workouts (title, description, category, duration, calories)
-VALUES ('Chạy bộ buổi sáng', 'Khởi động nhẹ, cải thiện tim mạch.', 'cardio', 30, 200)
-ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
-
--- Sample challenge
-INSERT INTO challenges (title, description, type, target_value, target_unit, duration_days, difficulty, reward_points)
-VALUES ('30 phút mỗi ngày', 'Duy trì thói quen tập thể dục liên tục 7 ngày', 'general', 30, 'minutes', 7, 'easy', 100)
-ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
-
--- Sample meditation
-INSERT INTO meditations (name, description, duration, level, type, status, audio_url, image_url)
-VALUES ('Thiền chánh niệm cơ bản', 'Bài thiền giúp bạn tập trung vào hơi thở và hiện tại', 10, 'dễ', 'thiền chánh niệm', 'hiển thị', '/audio/meditation1.mp3', '/images/meditation1.jpg')
-ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
-
--- Sample nutrition food
-INSERT INTO nutrition_foods (name, category, calories, protein, carbs, fat, fiber, serving_size, description)
-VALUES ('Ức gà', 'protein', 165, 31, 0, 3.6, 0, '100g', 'Nguồn protein chất lượng cao')
-ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
-
--- Minimal seed for user_stats for demo user
-INSERT INTO user_stats (user_id, weekly_percentage, total_steps_week, total_distance_week, total_calories_week)
-SELECT id, 0, 0, 0, 0 FROM users WHERE firebase_uid = 'demo-uid-001'
-ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP;
 
 -- ===========================
 -- VIEWS (Views for easier querying)

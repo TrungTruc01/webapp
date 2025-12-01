@@ -42,4 +42,24 @@ router.delete('/nutrition/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboar
 router.post('/media', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.createMedia);
 router.put('/media/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.updateMedia);
 router.delete('/media/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.deleteMedia);
+// Exercises CRUD routes
+router.get('/exercises', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.getExercises);
+router.post('/exercises', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.createExercise);
+router.put('/exercises/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.updateExercise);
+router.delete('/exercises/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.deleteExercise);
+// Meditations CRUD routes
+router.get('/meditations', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.getMeditations);
+router.post('/meditations', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.createMeditation);
+router.put('/meditations/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.updateMeditation);
+router.delete('/meditations/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.deleteMeditation);
+// Full sync (Firestore -> MySQL)
+router.post('/full-sync', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.syncAllToMySQL);
+// Achievements CRUD routes
+router.post('/achievements', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.createAchievement);
+router.put('/achievements/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.updateAchievement);
+router.delete('/achievements/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.deleteAchievement);
+// Challenges CRUD routes
+router.post('/challenges', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.createChallenge);
+router.put('/challenges/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.updateChallenge);
+router.delete('/challenges/:id', firebaseAuth_1.verifyFirebaseAuth, adminDashboard_controller_1.deleteChallenge);
 exports.default = router;

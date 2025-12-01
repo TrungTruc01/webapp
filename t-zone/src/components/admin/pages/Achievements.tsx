@@ -144,33 +144,110 @@ export default function Achievements() {
     }
 
     try {
-      if (editingAchievement) {
-        await updateDoc(doc(db, 'achievements', editingAchievement.id), formData as any)
-        alert('✅ Cập nhật thành công!')
-      } else {
-        // Auto-generate next ID in the form ach_001 based on existing docs
-        const snap = await getDocs(collection(db, 'achievements'))
-        const existingIds = new Set(snap.docs.map(d => d.id))
-        let maxNum = 0
-        existingIds.forEach(id => {
-          const match = id.match(/^ach[_-](\d{3,})$/)
-          if (match) {
-            const num = parseInt(match[1], 10)
-            if (!Number.isNaN(num)) maxNum = Math.max(maxNum, num)
-          }
-        })
-        let nextNum = maxNum + 1
-        let nextId = `ach_${String(nextNum).padStart(3, '0')}`
-        while (existingIds.has(nextId)) {
-          nextNum += 1
-          nextId = `ach_${String(nextNum).padStart(3, '0')}`
-        }
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
 
-        await setDoc(doc(db, 'achievements', nextId), {
-          ...formData,
-          createdAt: new Date()
-        } as any)
-        alert('✅ Thêm thành công!')
+      const payload: any = {
+        title: formData.title,
+        description: formData.description,
+        tier: formData.tier || 'bronze',
+        category: formData.category || 'running',
+        rewardPoints: formData.rewardPoints ?? 0,
+        requirements: Array.isArray(formData.requirements) ? formData.requirements : [],
+        icon: formData.icon || '🏆',
+        isActive: formData.isActive !== false,
+        progressKey: formData.progressKey || undefined,
+      }
+
+      const useBackend = API_BASE && await isBackendAvailable()
+
+      if (editingAchievement && useBackend) {
+        // Update via backend (MySQL + Firestore sync)
+        const resp = await fetch(`${API_BASE}/api/admin-dashboard/achievements/${editingAchievement.id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          mode: 'cors',
+          body: JSON.stringify(payload),
+        })
+
+        if (!resp.ok) {
+          console.warn('⚠️ Backend updateAchievement failed, falling back to Firestore only')
+          await updateDoc(doc(db, 'achievements', editingAchievement.id), formData as any)
+        }
+        alert('✅ Cập nhật thành công!')
+      } else if (!editingAchievement && useBackend) {
+        // Create via backend
+        const resp = await fetch(`${API_BASE}/api/admin-dashboard/achievements`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          mode: 'cors',
+          body: JSON.stringify(payload),
+        })
+
+        if (resp.ok) {
+          alert('✅ Thêm thành tích (MySQL + Firestore) thành công!')
+        } else {
+          console.warn('⚠️ Backend createAchievement failed, falling back to Firestore only')
+          // Fallback: create in Firestore as before
+          const snap = await getDocs(collection(db, 'achievements'))
+          const existingIds = new Set(snap.docs.map(d => d.id))
+          let maxNum = 0
+          existingIds.forEach(id => {
+            const match = id.match(/^ach[_-](\d{3,})$/)
+            if (match) {
+              const num = parseInt(match[1], 10)
+              if (!Number.isNaN(num)) maxNum = Math.max(maxNum, num)
+            }
+          })
+          let nextNum = maxNum + 1
+          let nextId = `ach_${String(nextNum).padStart(3, '0')}`
+          while (existingIds.has(nextId)) {
+            nextNum += 1
+            nextId = `ach_${String(nextNum).padStart(3, '0')}`
+          }
+
+          await setDoc(doc(db, 'achievements', nextId), {
+            ...formData,
+            createdAt: new Date()
+          } as any)
+          alert('✅ Thêm thành công!')
+        }
+      } else {
+        // Backend not available: keep current Firestore-only behaviour
+        if (editingAchievement) {
+          await updateDoc(doc(db, 'achievements', editingAchievement.id), formData as any)
+          alert('✅ Cập nhật thành công!')
+        } else {
+          const snap = await getDocs(collection(db, 'achievements'))
+          const existingIds = new Set(snap.docs.map(d => d.id))
+          let maxNum = 0
+          existingIds.forEach(id => {
+            const match = id.match(/^ach[_-](\d{3,})$/)
+            if (match) {
+              const num = parseInt(match[1], 10)
+              if (!Number.isNaN(num)) maxNum = Math.max(maxNum, num)
+            }
+          })
+          let nextNum = maxNum + 1
+          let nextId = `ach_${String(nextNum).padStart(3, '0')}`
+          while (existingIds.has(nextId)) {
+            nextNum += 1
+            nextId = `ach_${String(nextNum).padStart(3, '0')}`
+          }
+
+          await setDoc(doc(db, 'achievements', nextId), {
+            ...formData,
+            createdAt: new Date()
+          } as any)
+          alert('✅ Thêm thành công!')
+        }
       }
       setShowModal(false)
       loadAchievements()
@@ -183,7 +260,32 @@ export default function Achievements() {
   async function handleDelete(id: string) {
     if (!confirm('Bạn có chắc muốn xóa thành tích này?')) return
     try {
-      await deleteDoc(doc(db, 'achievements', id))
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+
+      let deletedViaApi = false
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/achievements/${id}`, {
+            method: 'DELETE',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            mode: 'cors',
+          })
+          if (resp.ok) {
+            deletedViaApi = true
+          } else {
+            console.warn('⚠️ Backend deleteAchievement failed, status:', resp.status)
+          }
+        } catch (err) {
+          console.warn('⚠️ Backend deleteAchievement threw error, falling back to Firestore:', err)
+        }
+      }
+
+      if (!deletedViaApi) {
+        await deleteDoc(doc(db, 'achievements', id))
+      }
+
       alert('✅ Đã xóa')
       loadAchievements()
     } catch (error) {

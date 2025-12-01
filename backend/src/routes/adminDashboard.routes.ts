@@ -34,7 +34,22 @@ import {
   deleteUser,
   createActivity,
   updateActivity,
-  deleteActivity
+  deleteActivity,
+  createAchievement,
+  updateAchievement,
+  deleteAchievement,
+  createChallenge,
+  updateChallenge,
+  deleteChallenge,
+  getExercises,
+  createExercise,
+  updateExercise,
+  deleteExercise,
+  getMeditations,
+  createMeditation,
+  updateMeditation,
+  deleteMeditation,
+  syncAllToMySQL
 } from '../controllers/adminDashboard.controller';
 
 const router = Router();
@@ -80,5 +95,30 @@ router.delete('/nutrition/:id', verifyFirebaseAuth, deleteNutrition);
 router.post('/media', verifyFirebaseAuth, createMedia);
 router.put('/media/:id', verifyFirebaseAuth, updateMedia);
 router.delete('/media/:id', verifyFirebaseAuth, deleteMedia);
+
+// Exercises CRUD routes
+router.get('/exercises', verifyFirebaseAuth, getExercises);
+router.post('/exercises', verifyFirebaseAuth, createExercise);
+router.put('/exercises/:id', verifyFirebaseAuth, updateExercise);
+router.delete('/exercises/:id', verifyFirebaseAuth, deleteExercise);
+
+// Meditations CRUD routes
+router.get('/meditations', verifyFirebaseAuth, getMeditations);
+router.post('/meditations', verifyFirebaseAuth, createMeditation);
+router.put('/meditations/:id', verifyFirebaseAuth, updateMeditation);
+router.delete('/meditations/:id', verifyFirebaseAuth, deleteMeditation);
+
+// Full sync (Firestore -> MySQL)
+router.post('/full-sync', verifyFirebaseAuth, syncAllToMySQL);
+
+// Achievements CRUD routes
+router.post('/achievements', verifyFirebaseAuth, createAchievement);
+router.put('/achievements/:id', verifyFirebaseAuth, updateAchievement);
+router.delete('/achievements/:id', verifyFirebaseAuth, deleteAchievement);
+
+// Challenges CRUD routes
+router.post('/challenges', verifyFirebaseAuth, createChallenge);
+router.put('/challenges/:id', verifyFirebaseAuth, updateChallenge);
+router.delete('/challenges/:id', verifyFirebaseAuth, deleteChallenge);
 
 export default router;

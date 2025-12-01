@@ -1,8 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
 import { collection, getDocs, updateDoc, deleteDoc, doc, setDoc } from 'firebase/firestore'
-import { db } from '../../../lib/firebase'
+import { db, getFirebase } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
+import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 import { extractYouTubeChapters, convertChaptersToExercises, detectCategory, detectDifficulty, fetchYouTubeVideoInfo, extractVideoId, getYouTubeThumbnail } from '../../../utils/youtubeUtils'
 
 type Exercise = {
@@ -91,22 +92,67 @@ export default function Exercises() {
     
     try {
       setLoading(true)
-      const snapshot = await getDocs(collection(db, 'exercises'))
-      const data = snapshot.docs.map(doc => {
-        const docData = doc.data()
-        return {
-          id: doc.id,
-          ...docData,
-          // Ensure arrays are properly formatted
-          equipment: Array.isArray(docData.equipment) ? docData.equipment : [],
-          instructions: Array.isArray(docData.instructions) ? docData.instructions : [],
-          benefits: Array.isArray(docData.benefits) ? docData.benefits : [],
-          exercises: Array.isArray(docData.exercises) ? docData.exercises : [],
-          createdAt: docData.createdAt?.toDate() || new Date(),
-          updatedAt: docData.updatedAt?.toDate() || new Date()
-        } as Exercise
-      })
-      setExercises(data.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()))
+      const API_BASE = getApiBase()
+      let loadedFromApi = false
+
+      // Try backend API (MySQL primary) first
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const { auth } = getFirebase()
+          const token = await auth.currentUser?.getIdToken()
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/exercises`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+          if (resp.ok) {
+            const payload = await resp.json()
+            const items = Array.isArray(payload.exercises) ? payload.exercises : []
+            const mapped: Exercise[] = items.map((row: any) => ({
+              id: String(row.id),
+              name: row.name || '',
+              category: row.category || 'cardio',
+              muscleGroup: row.muscleGroup || '',
+              difficulty: row.difficulty || 'beginner',
+              duration: Number(row.duration ?? 0),
+              calories: Number(row.calories ?? 0),
+              description: row.description || '',
+              videoUrl: row.videoUrl || '',
+              imageUrl: row.imageUrl || '',
+              equipment: Array.isArray(row.equipment) ? row.equipment : [],
+              instructions: Array.isArray(row.instructions) ? row.instructions : [],
+              benefits: Array.isArray(row.benefits) ? row.benefits : [],
+              exercises: Array.isArray(row.exercises) ? row.exercises : [],
+              createdAt: row.createdAt ? new Date(row.createdAt) : new Date(),
+              updatedAt: row.updatedAt ? new Date(row.updatedAt) : new Date(),
+            }))
+            setExercises(mapped.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()))
+            loadedFromApi = true
+          }
+        } catch (apiErr) {
+          console.warn('[Exercises] Backend API not available, falling back to Firestore:', apiErr)
+        }
+      }
+
+      // Fallback to Firestore collection if API not used / failed
+      if (!loadedFromApi) {
+        const snapshot = await getDocs(collection(db, 'exercises'))
+        const data = snapshot.docs.map(docSnap => {
+          const docData = docSnap.data()
+          return {
+            id: docSnap.id,
+            ...docData,
+            // Ensure arrays are properly formatted
+            equipment: Array.isArray(docData.equipment) ? docData.equipment : [],
+            instructions: Array.isArray(docData.instructions) ? docData.instructions : [],
+            benefits: Array.isArray(docData.benefits) ? docData.benefits : [],
+            exercises: Array.isArray(docData.exercises) ? docData.exercises : [],
+            createdAt: docData.createdAt?.toDate() || new Date(),
+            updatedAt: docData.updatedAt?.toDate() || new Date()
+          } as Exercise
+        })
+        setExercises(data.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()))
+      }
     } catch (error) {
       console.error('Error loading exercises:', error)
       toast.error('Không thể tải dữ liệu bài tập')
@@ -166,28 +212,102 @@ export default function Exercises() {
         updatedAt: new Date()
       }
 
-      if (editingExercise) {
-        // Update
-        await updateDoc(doc(db, 'exercises', editingExercise.id), exerciseData)
-        toast.success('✅ Đã cập nhật bài tập')
-      } else {
-        // Create with custom incremental ID: ex-001, ex-002, ...
-        const currentIds = exercises
-          .map(ex => ex.id)
-          .map(id => {
-            const m = /^ex-(\d{3,})$/.exec(id)
-            return m ? parseInt(m[1], 10) : null
-          })
-          .filter((n): n is number => n !== null)
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
 
-        const nextNumber = (currentIds.length ? Math.max(...currentIds) : 0) + 1
-        const nextId = `ex-${String(nextNumber).padStart(3, '0')}`
+      const payload: any = {
+        name: exerciseData.name,
+        category: exerciseData.category,
+        muscleGroup: exerciseData.muscleGroup,
+        difficulty: exerciseData.difficulty,
+        duration: exerciseData.duration,
+        calories: exerciseData.calories,
+        description: exerciseData.description,
+        videoUrl: exerciseData.videoUrl,
+        imageUrl: exerciseData.imageUrl,
+        equipment: exerciseData.equipment,
+        instructions: exerciseData.instructions,
+        benefits: exerciseData.benefits,
+        exercises: exerciseData.exercises,
+      }
 
-        await setDoc(doc(db, 'exercises', nextId), {
-          ...exerciseData,
-          createdAt: new Date()
+      const useBackend = API_BASE && await isBackendAvailable()
+
+      if (editingExercise && useBackend) {
+        // Update via backend
+        const resp = await fetch(`${API_BASE}/api/admin-dashboard/exercises/${editingExercise.id}`, {
+          method: 'PUT',
+          mode: 'cors',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
         })
-        toast.success('✅ Đã thêm bài tập mới')
+
+        if (!resp.ok) {
+          console.warn('[Exercises] Backend updateExercise failed, falling back to Firestore only')
+          await updateDoc(doc(db, 'exercises', editingExercise.id), exerciseData)
+        }
+        toast.success('✅ Đã cập nhật bài tập')
+      } else if (!editingExercise && useBackend) {
+        // Create via backend
+        const resp = await fetch(`${API_BASE}/api/admin-dashboard/exercises`, {
+          method: 'POST',
+          mode: 'cors',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify(payload),
+        })
+
+        if (resp.ok) {
+          toast.success('✅ Đã thêm bài tập mới (MySQL + Firestore)')
+        } else {
+          console.warn('[Exercises] Backend createExercise failed, falling back to Firestore only')
+          // Fallback: create with incremental ID in Firestore
+          const currentIds = exercises
+            .map(ex => ex.id)
+            .map(id => {
+              const m = /^ex-(\d{3,})$/.exec(id)
+              return m ? parseInt(m[1], 10) : null
+            })
+            .filter((n): n is number => n !== null)
+
+          const nextNumber = (currentIds.length ? Math.max(...currentIds) : 0) + 1
+          const nextId = `ex-${String(nextNumber).padStart(3, '0')}`
+
+          await setDoc(doc(db, 'exercises', nextId), {
+            ...exerciseData,
+            createdAt: new Date()
+          })
+          toast.success('✅ Đã thêm bài tập mới')
+        }
+      } else {
+        // Backend not available: keep current Firestore-only behaviour
+        if (editingExercise) {
+          await updateDoc(doc(db, 'exercises', editingExercise.id), exerciseData)
+          toast.success('✅ Đã cập nhật bài tập')
+        } else {
+          const currentIds = exercises
+            .map(ex => ex.id)
+            .map(id => {
+              const m = /^ex-(\d{3,})$/.exec(id)
+              return m ? parseInt(m[1], 10) : null
+            })
+            .filter((n): n is number => n !== null)
+
+          const nextNumber = (currentIds.length ? Math.max(...currentIds) : 0) + 1
+          const nextId = `ex-${String(nextNumber).padStart(3, '0')}`
+
+          await setDoc(doc(db, 'exercises', nextId), {
+            ...exerciseData,
+            createdAt: new Date()
+          })
+          toast.success('✅ Đã thêm bài tập mới')
+        }
       }
 
       setShowModal(false)
@@ -223,7 +343,31 @@ export default function Exercises() {
     if (!confirm('Bạn có chắc muốn xóa bài tập này?')) return
     
     try {
-      await deleteDoc(doc(db, 'exercises', id))
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+
+      let deletedViaApi = false
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/exercises/${id}`, {
+            method: 'DELETE',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+          if (resp.ok) {
+            deletedViaApi = true
+          } else {
+            console.warn('[Exercises] Backend deleteExercise failed, status:', resp.status)
+          }
+        } catch (err) {
+          console.warn('[Exercises] Backend deleteExercise error, falling back to Firestore:', err)
+        }
+      }
+
+      if (!deletedViaApi) {
+        await deleteDoc(doc(db, 'exercises', id))
+      }
       toast.success('✅ Đã xóa bài tập')
       loadExercises()
     } catch (error) {

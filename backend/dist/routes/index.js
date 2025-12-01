@@ -24,8 +24,9 @@ const meditationStats_routes_1 = __importDefault(require("./meditationStats.rout
 const survey_routes_1 = __importDefault(require("./survey.routes"));
 const ai_routes_1 = __importDefault(require("./ai.routes"));
 const cloudinary_routes_1 = __importDefault(require("./cloudinary.routes"));
-const notifications_routes_1 = __importDefault(require("./notifications.routes"));
 const youtube_routes_1 = __importDefault(require("./youtube.routes"));
+// Removed notifications routes due to Docker build issues
+// import notificationsRoutes from './notifications.routes';
 const router = (0, express_1.Router)();
 router.get('/', (_req, res) => {
     res.json({ message: 'Welcome to T-Zone API' });
@@ -71,6 +72,7 @@ router.use('/meditation-stats', meditationStats_routes_1.default);
 router.use('/survey', survey_routes_1.default);
 router.use('/ai', ai_routes_1.default);
 router.use('/cloudinary', cloudinary_routes_1.default);
-router.use('/notifications', notifications_routes_1.default);
 router.use('/youtube', youtube_routes_1.default);
+// Removed notifications routes due to Docker build issues
+// router.use('/notifications', notificationsRoutes);
 exports.default = router;

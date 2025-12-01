@@ -4,6 +4,7 @@ import { db } from '../../../lib/firebase'
 import { getFirebase } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
+import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 
 type RunActivity = {
   id: string
@@ -47,10 +48,9 @@ export default function Activities() {
       setLoading(true)
       console.log('Loading activities...')
       
-      console.log('Loading running_sessions data from Firestore (API bypassed)...')
       const { auth } = getFirebase()
       if (!auth.currentUser || auth.currentUser.isAnonymous) {
-        console.log('No authenticated admin user, skipping Firestore load')
+        console.log('No authenticated admin user, skipping load')
         setActivities([])
         return
       }
@@ -82,6 +82,56 @@ export default function Activities() {
         return fallback
       }
 
+      const API_BASE = getApiBase()
+      let loadedFromApi = false
+
+      // Try backend API first (MySQL primary)
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const token = await auth.currentUser?.getIdToken()
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/activities`, {
+            method: 'GET',
+            mode: 'cors',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          })
+          if (resp.ok) {
+            const payload = await resp.json()
+            const apiActivities = Array.isArray(payload.activities) ? payload.activities : []
+            const mapped: RunActivity[] = apiActivities.map((a: any) => ({
+              id: String(a.id),
+              docId: String(a.id),
+              source: 'api',
+              userId: String(a.userId || ''),
+              username: a.username || 'Người dùng',
+              fullName: a.userName || a.fullName || undefined,
+              email: undefined,
+              distance: Number(a.distance ?? 0),
+              duration: Number(a.duration ?? 0),
+              avgSpeed: Number(a.avgSpeed ?? 0),
+              maxSpeed: Number(a.maxSpeed ?? 0),
+              calories: Number(a.calories ?? 0),
+              elevationGain: Number(a.elevationGain ?? 0),
+              activityType: a.activityType || 'running',
+              weather: a.weather || undefined,
+              notes: a.notes || undefined,
+              route: undefined,
+              createdAt: a.createdAt ? new Date(a.createdAt) : new Date(),
+            }))
+            setActivities(mapped)
+            loadedFromApi = true
+          } else {
+            console.warn('[Activities] Backend /activities returned error:', resp.status)
+          }
+        } catch (err) {
+          console.warn('[Activities] Backend /activities failed, falling back to Firestore:', err)
+        }
+      }
+
+      if (loadedFromApi) {
+        return
+      }
+
+      // Fallback: original Firestore-based aggregation
       const sessionsSnap = await getDocs(collection(db, 'running_sessions'))
 
       const [usersSnap, adminsSnap, userStatsSnap, userProfilesSnap] = await Promise.all([

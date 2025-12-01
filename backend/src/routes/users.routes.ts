@@ -18,8 +18,10 @@ router.get('/debug-auth', verifyFirebaseAuth, async (req, res) => {
 
     // Get additional info from Firebase Admin
     try {
-      const admin = getAdminApp();
-      const userRecord = await admin.auth().getUser(firebaseUser.uid);
+      const app = getAdminApp();
+      const { getAuth } = await import('firebase-admin/auth');
+      const auth = getAuth(app);
+      const userRecord = await auth.getUser(firebaseUser.uid);
       console.log('🔍 Debug auth - Firebase Admin user record:', {
         uid: userRecord.uid,
         email: userRecord.email,

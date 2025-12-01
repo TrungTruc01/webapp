@@ -141,7 +141,9 @@ const server = app.listen(env.port, async () => {
       // Ensure Firebase Authentication user exists; if exists, update password
       try {
         const app = getAdminApp();
-        const auth = app.auth();
+        // Use firebase-admin v13 auth API
+        const { getAuth } = await import('firebase-admin/auth');
+        const auth = getAuth(app);
         try {
           const user = await auth.getUserByEmail(email);
           await auth.updateUser(user.uid, { password, displayName: fullName });

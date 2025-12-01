@@ -268,28 +268,105 @@ export default function Challenges() {
         category: formData.category // Keep category for backward compatibility
       }
 
-      if (editingChallenge) {
-        await updateDoc(doc(db, 'challenges', editingChallenge.id), dataToSave as any)
-        alert('✅ Cập nhật thành công!')
-      } else {
-        // Generate sequential ID with format ch-001, ch-002, ...
-        const snapshot = await getDocs(collection(db, 'challenges'))
-        let maxNumber = 0
-        snapshot.forEach(d => {
-          const m = /^ch-(\d+)$/.exec(d.id)
-          if (m) {
-            const n = parseInt(m[1], 10)
-            if (!Number.isNaN(n) && n > maxNumber) maxNumber = n
-          }
-        })
-        const nextNumber = maxNumber + 1
-        const nextId = `ch-${String(nextNumber).padStart(3, '0')}`
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
 
-        await setDoc(doc(db, 'challenges', nextId), {
-          ...dataToSave,
-          createdAt: new Date()
+      const payload: any = {
+        title: dataToSave.title,
+        description: dataToSave.description,
+        category: dataToSave.category,
+        difficulty: dataToSave.difficulty,
+        duration: dataToSave.duration,
+        rewardPoints: dataToSave.rewardPoints,
+        targetValue: dataToSave.targetValue,
+        targetUnit: dataToSave.targetUnit,
+        requirements: Array.isArray(dataToSave.requirements) ? dataToSave.requirements : [],
+        isActive: dataToSave.isActive !== false,
+        startDate: dataToSave.startDate,
+        endDate: dataToSave.endDate,
+        participants: dataToSave.participants,
+        completionRate: dataToSave.completionRate,
+      }
+
+      const useBackend = API_BASE && await isBackendAvailable()
+
+      if (editingChallenge && useBackend) {
+        // Update via backend
+        const resp = await fetch(`${API_BASE}/api/admin-dashboard/challenges/${editingChallenge.id}`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          mode: 'cors',
+          body: JSON.stringify(payload),
         })
-        alert('✅ Thêm thành công!')
+
+        if (!resp.ok) {
+          console.warn('⚠️ Backend updateChallenge failed, falling back to Firestore only')
+          await updateDoc(doc(db, 'challenges', editingChallenge.id), dataToSave as any)
+        }
+        alert('✅ Cập nhật thành công!')
+      } else if (!editingChallenge && useBackend) {
+        // Create via backend
+        const resp = await fetch(`${API_BASE}/api/admin-dashboard/challenges`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          mode: 'cors',
+          body: JSON.stringify(payload),
+        })
+
+        if (resp.ok) {
+          alert('✅ Thêm thử thách (MySQL + Firestore) thành công!')
+        } else {
+          console.warn('⚠️ Backend createChallenge failed, falling back to Firestore only')
+          // Fallback: existing Firestore-only flow
+          const snapshot = await getDocs(collection(db, 'challenges'))
+          let maxNumber = 0
+          snapshot.forEach(d => {
+            const m = /^ch-(\d+)$/.exec(d.id)
+            if (m) {
+              const n = parseInt(m[1], 10)
+              if (!Number.isNaN(n) && n > maxNumber) maxNumber = n
+            }
+          })
+          const nextNumber = maxNumber + 1
+          const nextId = `ch-${String(nextNumber).padStart(3, '0')}`
+
+          await setDoc(doc(db, 'challenges', nextId), {
+            ...dataToSave,
+            createdAt: new Date()
+          })
+          alert('✅ Thêm thành công!')
+        }
+      } else {
+        // Backend not available: keep current Firestore-only behaviour
+        if (editingChallenge) {
+          await updateDoc(doc(db, 'challenges', editingChallenge.id), dataToSave as any)
+          alert('✅ Cập nhật thành công!')
+        } else {
+          const snapshot = await getDocs(collection(db, 'challenges'))
+          let maxNumber = 0
+          snapshot.forEach(d => {
+            const m = /^ch-(\d+)$/.exec(d.id)
+            if (m) {
+              const n = parseInt(m[1], 10)
+              if (!Number.isNaN(n) && n > maxNumber) maxNumber = n
+            }
+          })
+          const nextNumber = maxNumber + 1
+          const nextId = `ch-${String(nextNumber).padStart(3, '0')}`
+
+          await setDoc(doc(db, 'challenges', nextId), {
+            ...dataToSave,
+            createdAt: new Date()
+          })
+          alert('✅ Thêm thành công!')
+        }
       }
       setShowModal(false)
       loadChallenges()
@@ -302,7 +379,32 @@ export default function Challenges() {
   async function handleDelete(id: string) {
     if (!confirm('Bạn có chắc muốn xóa thử thách này?')) return
     try {
-      await deleteDoc(doc(db, 'challenges', id))
+      const API_BASE = getApiBase()
+      const { auth } = getFirebase()
+      const token = await auth.currentUser?.getIdToken()
+
+      let deletedViaApi = false
+      if (API_BASE && await isBackendAvailable()) {
+        try {
+          const resp = await fetch(`${API_BASE}/api/admin-dashboard/challenges/${id}`, {
+            method: 'DELETE',
+            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+            mode: 'cors',
+          })
+          if (resp.ok) {
+            deletedViaApi = true
+          } else {
+            console.warn('⚠️ Backend deleteChallenge failed, status:', resp.status)
+          }
+        } catch (err) {
+          console.warn('⚠️ Backend deleteChallenge threw error, falling back to Firestore:', err)
+        }
+      }
+
+      if (!deletedViaApi) {
+        await deleteDoc(doc(db, 'challenges', id))
+      }
+
       alert('✅ Đã xóa')
       loadChallenges()
     } catch (error) {

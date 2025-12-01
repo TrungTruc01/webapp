@@ -2,10 +2,10 @@ import { useState, useEffect, useCallback } from 'react'
 import { StatCard } from '../components/StatCard'
 import { LineArea, BarStack } from '../components/Chart'
 import { NotificationPanel } from '../components/NotificationPanel'
-import { db } from '../../../lib/firebase'
+import { db, getFirebase } from '../../../lib/firebase'
 import { collection, getDocs, deleteDoc, doc, type DocumentData, type QuerySnapshot } from 'firebase/firestore'
 import { useNavigate } from 'react-router-dom'
-import { getFirebase } from '../../../lib/firebase'
+import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 import { useUserData } from '../../../services/userData'
 
 type DashboardStats = {
@@ -62,6 +62,8 @@ export default function Dashboard() {
   })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [syncLoading, setSyncLoading] = useState(false)
+  const [syncMessages, setSyncMessages] = useState<string[]>([])
 
 
   const loadDashboardData = useCallback(async () => {
@@ -620,6 +622,56 @@ export default function Dashboard() {
           </div>
           <div className="flex items-center gap-4">
             <button
+              onClick={async () => {
+                try {
+                  setSyncLoading(true)
+                  const API_BASE = getApiBase()
+                  if (!API_BASE || !(await isBackendAvailable())) {
+                    setSyncMessages(prev => [
+                      '❌ Không thể kết nối backend (Render). Vẫn đang dùng Firebase như bình thường.',
+                      ...prev,
+                    ].slice(0, 4))
+                    return
+                  }
+                  const { auth } = getFirebase()
+                  const token = await auth.currentUser?.getIdToken()
+                  const resp = await fetch(`${API_BASE}/api/admin-dashboard/full-sync`, {
+                    method: 'POST',
+                    mode: 'cors',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                    },
+                  })
+                  const data = await resp.json().catch(() => ({}))
+                  const logs: string[] = Array.isArray(data.logs) ? data.logs : []
+                  if (resp.ok) {
+                    setSyncMessages([
+                      '✅ Đồng bộ MySQL ↔ Firestore: thành công (best-effort)',
+                      ...logs,
+                    ].slice(0, 4))
+                  } else {
+                    setSyncMessages([
+                      '❌ Đồng bộ MySQL thất bại',
+                      ...logs,
+                    ].slice(0, 4))
+                  }
+                } catch (err) {
+                  console.error('Sync button error:', err)
+                  setSyncMessages(prev => [
+                    '❌ Lỗi bất ngờ khi đồng bộ. Kiểm tra log backend.',
+                    ...prev,
+                  ].slice(0, 4))
+                } finally {
+                  setSyncLoading(false)
+                }
+              }}
+              disabled={syncLoading}
+              className="px-4 py-2 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              {syncLoading ? '⏳' : '🗄️'} {syncLoading ? 'Đang đồng bộ...' : 'Đồng bộ MySQL'}
+            </button>
+            <button
               onClick={loadDashboardData}
               disabled={loading}
               className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
@@ -757,12 +809,15 @@ export default function Dashboard() {
       </div>
 
       {/* System Notifications */}
-      <NotificationPanel items={[ 
-        '✅ Đồng bộ MySQL ↔ Firestore hoàn tất',
-        '🔒 Có bản cập nhật bảo mật mới', 
-        '⏰ Lịch bảo trì hệ thống: 23:00-23:30',
-        '📊 Backup dữ liệu tự động: OK'
-      ]} />
+      <NotificationPanel items={
+        syncMessages.length > 0
+          ? syncMessages
+          : [
+              '🔒 Có bản cập nhật bảo mật mới',
+              '⏰ Lịch bảo trì hệ thống: 23:00-23:30',
+              '📊 Backup dữ liệu tự động: OK',
+            ]
+      } />
     </div>
   )
 }

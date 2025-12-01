@@ -552,7 +552,8 @@ export async function adminPasswordLogin(req: Request, res: Response) {
     
     const uid = `admin:${user.id}`
     const app = getAdminApp()
-    const auth = app.auth()
+    const { getAuth } = await import('firebase-admin/auth')
+    const auth = getAuth(app)
     const customToken = await auth.createCustomToken(uid, { role: 'admin', email })
     return res.json({ token: customToken })
   } catch (err) {

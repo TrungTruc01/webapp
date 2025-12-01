@@ -1,8 +1,9 @@
-import admin from 'firebase-admin';
+import { initializeApp, applicationDefault, cert, getApps, getApp, App as FirebaseApp } from 'firebase-admin/app';
+import { getFirestore, Firestore } from 'firebase-admin/firestore';
 import fs from 'fs';
 import path from 'path';
 
-let adminApp: admin.app.App | undefined;
+let adminApp: FirebaseApp | undefined;
 let firestoreInitialized = false;
 
 // Helper function to normalize private key (ensure proper newlines)
@@ -38,7 +39,7 @@ function normalizePrivateKey(key: string | undefined): string | undefined {
   return normalized;
 }
 
-export function getAdminApp(): admin.app.App {
+export function getAdminApp(): FirebaseApp {
   if (!adminApp) {
     // Flexible credential loading in this order:
     // 1) GOOGLE_APPLICATION_CREDENTIALS (file path)
@@ -182,8 +183,8 @@ export function getAdminApp(): admin.app.App {
           console.warn('⚠️ [Firebase Admin] Private key may be malformed - missing BEGIN marker');
         }
 
-        adminApp = admin.initializeApp({
-          credential: admin.credential.cert(serviceAccount),
+        adminApp = initializeApp({
+          credential: cert(serviceAccount as any),
           projectId: explicitProjectId,
         });
 
@@ -191,8 +192,8 @@ export function getAdminApp(): admin.app.App {
         // This must be done immediately after app initialization and only once
         if (!firestoreInitialized) {
           try {
-            const db = adminApp.firestore();
-            db.settings({
+            const db = getFirestore(adminApp);
+            (db as any).settings({
               ignoreUndefinedProperties: true,
             });
             firestoreInitialized = true;
@@ -264,18 +265,37 @@ export function getAdminApp(): admin.app.App {
         const explicitProjectId =
           process.env.FB_PROJECT_ID || process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT;
 
-        adminApp = admin.initializeApp({
-          credential: admin.credential.applicationDefault(),
-          projectId: explicitProjectId,
-        });
+        // Reuse existing app if already initialized, otherwise initialize with default credentials
+        if (getApps().length) {
+          adminApp = getApp();
+        } else {
+          adminApp = initializeApp({
+            credential: applicationDefault(),
+            projectId: explicitProjectId,
+          });
+        }
 
         // Initialize Firestore settings once, before any Firestore operations
         if (!firestoreInitialized) {
           try {
-            const db = adminApp.firestore();
+            const db = getFirestore(adminApp);
             db.settings({
               ignoreUndefinedProperties: true,
-            });
+            } as any);
+            firestoreInitialized = true;
+          } catch (settingsError: any) {
+            // If settings() fails (already called), just log and continue
+            if (!settingsError?.message?.includes('already been called')) {
+              console.warn('⚠️ [Firebase Admin] Could not set Firestore settings:', settingsError?.message);
+            }
+          }
+        }
+        if (!firestoreInitialized) {
+          try {
+            const db = getFirestore(adminApp);
+            db.settings({
+              ignoreUndefinedProperties: true,
+            } as any);
             firestoreInitialized = true;
           } catch (settingsError: any) {
             // If settings() fails (already called), just log and continue
@@ -305,15 +325,14 @@ export function getAdminApp(): admin.app.App {
   return adminApp;
 }
 
-export function getAdminFirestore(): admin.firestore.Firestore {
+export function getAdminFirestore(): Firestore {
   try {
     const app = getAdminApp();
     if (!app) {
       throw new Error('Firebase Admin app not initialized');
     }
-
     // Get Firestore instance (settings already configured during app initialization)
-    const db = app.firestore();
+    const db = getFirestore(app);
     return db;
   } catch (error: any) {
     console.error('❌ Error getting Firebase Admin Firestore:', error?.message || error);
@@ -378,7 +397,7 @@ export function createUserDocumentId(username: string): string {
  * Ensure unique user ID by checking if it exists in Firestore and appending suffix if needed
  */
 export async function ensureUniqueUserId(
-  db: admin.firestore.Firestore,
+  db: Firestore,
   collection: string,
   baseId: string
 ): Promise<string> {
