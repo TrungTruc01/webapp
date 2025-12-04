@@ -7,12 +7,13 @@ import RestaurantIcon from '@mui/icons-material/Restaurant'
 import LeaderboardIcon from '@mui/icons-material/Leaderboard'
 import CalendarMonthIcon from '@mui/icons-material/CalendarMonth'
 import { useNavigate } from 'react-router-dom'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { collection, query, where, getDocs, doc, getDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase'
 import { useUserData } from '../../services/userData'
 import { personalGoalsService } from '../../services/personalGoalsService'
 import { countCompletedSessions, Plan } from '../../services/planProgressService'
+import { useMobileFirebase } from '../MobileFirebaseIntegration'
 
 const RING_COLORS = ['#16a34a', 'rgba(255,255,255,0.08)']
 
@@ -178,6 +179,7 @@ type DashProps = { showUtilities: boolean; onToggleUtilities: () => void }
 export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     const navigate = useNavigate()
     const { uid } = useUserData()
+    const { activityLogs } = useMobileFirebase()
     const [userStats, setUserStats] = useState<any>(null)
     const [todaySessions, setTodaySessions] = useState<any[]>([])
     const [todayGoalPercent, setTodayGoalPercent] = useState<number>(0)
@@ -421,11 +423,51 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
             ? rawTotalDurationFromReport
             : Math.round(rawTotalDurationFromReport / 60)
 
+    // Tổng thời gian tuần hiện tại tính trực tiếp từ activityLogs (giống tab Báo cáo)
+    const totalWeeklyMinutesFromLogs = useMemo(() => {
+        if (!activityLogs || activityLogs.length === 0) return 0
+
+        const now = new Date()
+        const weekday = (now.getDay() + 6) % 7 // Monday = 0
+        const weekStart = new Date(now)
+        weekStart.setDate(now.getDate() - weekday)
+        weekStart.setHours(0, 0, 0, 0)
+        const weekEnd = new Date(weekStart)
+        weekEnd.setDate(weekStart.getDate() + 6)
+        weekEnd.setHours(23, 59, 59, 999)
+
+        const startMs = weekStart.getTime()
+        const endMs = weekEnd.getTime()
+
+        const total = activityLogs.reduce((sum: number, log: any) => {
+            if (!log.date) return sum
+            const time = new Date(log.date).getTime()
+            if (time < startMs || time > endMs) return sum
+
+            const raw = Number(log.duration || 0)
+            if (!Number.isFinite(raw) || raw <= 0) return sum
+
+            // Nếu duration có vẻ là giây (rất lớn) thì quy đổi sang phút
+            const minutes = raw > 0 && raw < 10000 ? raw : raw / 60
+            return sum + minutes
+        }, 0)
+
+        return Math.round(total)
+    }, [activityLogs])
+
     const displayTotalCalories =
         totalCaloriesFromReport > 0 ? Math.round(totalCaloriesFromReport) : todayCaloriesBurned
 
+    // Thời gian hiển thị ưu tiên:
+    // 1) Tổng thời gian tuần từ activityLogs (đồng bộ tab Báo cáo)
+    // 2) Fallback: tổng thời gian từ user_stats (nếu có)
+    // 3) Fallback cuối: thời gian tập trong ngày hôm nay
     const displayTotalDuration =
-        totalDurationFromReportMinutes > 0 ? Math.round(totalDurationFromReportMinutes) : todayDuration
+        totalWeeklyMinutesFromLogs > 0
+            ? totalWeeklyMinutesFromLogs
+            : totalDurationFromReportMinutes > 0
+                ? Math.round(totalDurationFromReportMinutes)
+                : todayDuration
 
     const quick = [
         { icon: <DirectionsRunIcon />, label: 'Chạy bộ', route: '/run' },

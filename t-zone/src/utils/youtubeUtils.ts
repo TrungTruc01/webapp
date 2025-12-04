@@ -166,6 +166,30 @@ export function parseChaptersFromDescription(description: string): YouTubeChapte
       uniqueChapters[i].endTime = uniqueChapters[i + 1].startTime
     }
   }
+  if (uniqueChapters.length > 0) {
+    return uniqueChapters
+  }
+
+  // Fallback: very simple parser for common lines like "0:00 Tên bài"
+  // This giúp bắt được case description tiếng Việt đơn giản.
+  const simpleMatches = description.matchAll(/(^|\n)\s*(\d{1,2}:\d{2}(?::\d{2})?)\s+([^\n]+)/g)
+  for (const m of simpleMatches) {
+    const timeStr = m[2]
+    const titleStr = (m[3] || '').trim()
+    if (!timeStr || !titleStr) continue
+    const startTime = parseTimeToSeconds(timeStr)
+    if (startTime >= 0 && !foundTimes.has(startTime)) {
+      foundTimes.add(startTime)
+      uniqueChapters.push({ title: titleStr, startTime })
+    }
+  }
+
+  uniqueChapters.sort((a, b) => a.startTime - b.startTime)
+  for (let i = 0; i < uniqueChapters.length; i++) {
+    if (i < uniqueChapters.length - 1) {
+      uniqueChapters[i].endTime = uniqueChapters[i + 1].startTime
+    }
+  }
 
   return uniqueChapters
 }
@@ -191,85 +215,12 @@ export function getYouTubeThumbnail(videoId: string, quality: 'default' | 'mediu
 /**
  * Fetch YouTube video duration from video page
  */
-async function fetchYouTubeDuration(videoId: string): Promise<number | null> {
+async function fetchYouTubeDuration(_videoId: string): Promise<number | null> {
   try {
-    const videoUrl = `https://www.youtube.com/watch?v=${videoId}`
-    const proxyUrls = [
-      `https://api.allorigins.win/get?url=${encodeURIComponent(videoUrl)}`,
-      `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(videoUrl)}`,
-      `https://r.jina.ai/https://www.youtube.com/watch?v=${videoId}`
-    ]
-    
-    for (const proxyUrl of proxyUrls) {
-      try {
-        const controller = new AbortController()
-        const timeoutId = setTimeout(() => controller.abort(), 5000)
-        
-        let response: Response | null = null
-        try {
-          response = await fetch(proxyUrl, {
-            signal: controller.signal,
-            headers: { 'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' },
-            mode: 'cors',
-            credentials: 'omit'
-          })
-        } catch {
-          clearTimeout(timeoutId)
-          continue
-        }
-        
-        clearTimeout(timeoutId)
-        if (!response || !response.ok) continue
-        
-        let html = ''
-        try {
-          if (proxyUrl.includes('allorigins.win')) {
-            const data = await response.json()
-            html = data.contents || ''
-          } else {
-            html = await response.text()
-          }
-        } catch {
-          continue
-        }
-        
-        if (!html || html.length < 100) continue
-        
-        // Try to extract duration from various patterns in HTML
-        const durationPatterns = [
-          /"lengthSeconds":\s*"(\d+)"/i,
-          /"lengthSeconds":\s*(\d+)/i,
-          /"approxDurationMs":\s*"(\d+)"/i,
-          /"approxDurationMs":\s*(\d+)/i,
-          /"videoDetails":\s*\{[^}]*"lengthSeconds":\s*"(\d+)"/i,
-          /"videoDetails":\s*\{[^}]*"lengthSeconds":\s*(\d+)/i
-        ]
-        
-        for (const pattern of durationPatterns) {
-          const match = html.match(pattern)
-          if (match && match[1]) {
-            const seconds = parseInt(match[1], 10)
-            if (!isNaN(seconds) && seconds > 0) {
-              return seconds
-            }
-          }
-        }
-        
-        // Try to find in ytInitialPlayerResponse
-        const playerResponseMatch = html.match(/"lengthSeconds":\s*"?(\d+)"?/i)
-        if (playerResponseMatch && playerResponseMatch[1]) {
-          const seconds = parseInt(playerResponseMatch[1], 10)
-          if (!isNaN(seconds) && seconds > 0) {
-            return seconds
-          }
-        }
-        
-        break // Got HTML but no duration found
-      } catch {
-        continue
-      }
-    }
-    
+    // NOTE: Trước đây hàm này dùng nhiều proxy (allorigins, codetabs, ...),
+    // gây ra rất nhiều lỗi CORS/QUIC trong console. Để tránh spam lỗi,
+    // ta bỏ hoàn toàn việc fetch duration từ HTML và chỉ dùng oEmbed
+    // hoặc fallback từ chapters.
     return null
   } catch (error) {
     console.debug('Could not fetch YouTube duration:', error)
@@ -370,166 +321,13 @@ export async function fetchYouTubeAudioStream(videoId: string): Promise<string> 
  * 
  * The function tries multiple proxies and continues even if some fail.
  */
-export async function fetchYouTubeChapters(videoId: string): Promise<YouTubeChapter[]> {
+export async function fetchYouTubeChapters(_videoId: string): Promise<YouTubeChapter[]> {
   try {
-    const videoUrl = `https://www.youtube.com/watch?v=${videoId}`
-    
-    // Method 1: Try to get chapters from YouTube's structured data via proxy
-    // YouTube embeds chapter information in the page
-    // Try multiple proxy services as fallback
-    // NOTE: These proxies often fail due to CORS/rate limiting - this is EXPECTED
-    // Network errors in console are from browser's DevTools and cannot be suppressed
-    // They are SAFE TO IGNORE - code handles them gracefully
-    const proxyUrls = [
-      `https://api.allorigins.win/get?url=${encodeURIComponent(videoUrl)}`,
-      `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(videoUrl)}`,
-      `https://r.jina.ai/https://www.youtube.com/watch?v=${videoId}`,
-      `https://cors-anywhere.herokuapp.com/${videoUrl}` // May not work, but try
-    ]
-    
-    for (const proxyUrl of proxyUrls) {
-      try {
-        const controller = new AbortController()
-        const timeoutId = setTimeout(() => controller.abort(), 5000) // 5 second timeout (reduced to fail faster)
-        
-        // Wrap fetch in try-catch to catch network errors early
-        // Note: CORS errors will still appear in browser console (this is browser behavior)
-        // but we handle them gracefully and continue to next proxy
-        let response: Response | null = null
-        try {
-          response = await fetch(proxyUrl, {
-            signal: controller.signal,
-            headers: {
-              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
-            },
-            // Add mode to handle CORS more gracefully
-            mode: 'cors',
-            credentials: 'omit'
-          })
-        } catch (fetchError: any) {
-          // Catch network errors (CORS, ERR_HTTP2_PROTOCOL_ERROR, ERR_QUIC_PROTOCOL_ERROR, etc.)
-          // These are expected due to CORS/network issues and should be silently ignored
-          // Browser will still log CORS errors in console - this is normal and can be ignored
-          clearTimeout(timeoutId)
-          continue // Silently skip to next proxy
-        }
-        
-        clearTimeout(timeoutId)
-        
-        if (!response || !response.ok) {
-          // Silently skip failed proxies (403, etc. are common)
-          continue
-        }
-        
-        let html = ''
-        try {
-          if (proxyUrl.includes('allorigins.win')) {
-            const data = await response.json()
-            html = data.contents || ''
-          } else if (proxyUrl.includes('codetabs.com')) {
-            html = await response.text()
-          } else {
-            html = await response.text()
-          }
-        } catch (parseError) {
-          // Silently skip parsing errors
-          continue
-        }
-        
-        if (!html || html.length < 100) {
-          // Silently skip if HTML is too short
-          continue
-        }
-        
-        // Method 1a: Extract from YouTube's chapter JSON in page
-        // YouTube stores chapters in ytInitialData or ytInitialPlayerResponse
-        const ytDataPatterns = [
-          /"chapters":\s*(\[[^\]]+\])/i,
-          /"chapterRenderer":\s*\{[^}]*"title":\s*\{[^}]*"simpleText":\s*"([^"]+)"/gi,
-          /ytInitialData["\s]*[:=]["\s]*({.+?});/s
-        ]
-        
-        for (const pattern of ytDataPatterns) {
-          const match = html.match(pattern)
-          if (match) {
-            try {
-              // Try to parse as JSON
-              if (match[1] && match[1].startsWith('[')) {
-                const chapters = JSON.parse(match[1])
-                if (Array.isArray(chapters) && chapters.length > 0) {
-                  return chapters.map((ch: any) => ({
-                    title: ch.title?.simpleText || ch.title || '',
-                    startTime: ch.startTimeSeconds || ch.startTime || 0
-                  })).filter((ch: YouTubeChapter) => ch.title && ch.startTime >= 0)
-                }
-              }
-            } catch (e) {
-              // Continue to next method
-            }
-          }
-        }
-        
-        // Method 1b: Extract description from page
-        const descriptionPatterns = [
-          /"shortDescription":"([^"]+)"/i,
-          /"description":"([^"]+)"/i,
-          /<meta\s+name="description"\s+content="([^"]+)"/i
-        ]
-        
-        for (const pattern of descriptionPatterns) {
-          const match = html.match(pattern)
-          if (match && match[1]) {
-            let description = match[1]
-              .replace(/\\n/g, '\n')
-              .replace(/\\"/g, '"')
-              .replace(/\\u([0-9a-fA-F]{4})/g, (_, code) => String.fromCharCode(parseInt(code, 16)))
-            
-            const chapters = parseChaptersFromDescription(description)
-            if (chapters.length > 0) {
-              return chapters
-            }
-          }
-        }
-        
-        // Method 1c: Look for chapter markers in HTML
-        const chapterMarkers = html.matchAll(/"chapterRenderer"[^}]*"title"[^}]*"simpleText":"([^"]+)"[^}]*"startTimeSeconds":(\d+)/gi)
-        const foundChapters: YouTubeChapter[] = []
-        for (const marker of chapterMarkers) {
-          foundChapters.push({
-            title: marker[1],
-            startTime: parseInt(marker[2], 10)
-          })
-        }
-        if (foundChapters.length > 0) {
-          // Sort and calculate end times
-          foundChapters.sort((a, b) => a.startTime - b.startTime)
-          for (let i = 0; i < foundChapters.length; i++) {
-            if (i < foundChapters.length - 1) {
-              foundChapters[i].endTime = foundChapters[i + 1].startTime
-            }
-          }
-          return foundChapters
-        }
-        
-        // If we got HTML but no chapters, break to avoid trying other proxies
-        break
-      } catch (proxyError: any) {
-        // Silently continue to next proxy if this one fails
-        // Network errors (ERR_QUIC_PROTOCOL_ERROR, 403, etc.) are common and expected
-        // Only log if it's not a network/abort error
-        if (proxyError.name !== 'AbortError' && 
-            !proxyError.message?.includes('Failed to fetch') &&
-            !proxyError.message?.includes('ERR_')) {
-          // Only log unexpected errors
-          console.debug(`Proxy failed (expected):`, proxyError.name || 'Network error')
-        }
-        continue
-      }
-    }
-    
-    // If all proxies failed, return empty array silently
-    // This is expected behavior due to CORS restrictions
-    // User can manually add chapters or paste description
+    // Để tránh lỗi CORS/QUIC trong console, ta không còn cố gắng
+    // fetch HTML YouTube thông qua các proxy nữa. Việc tự động
+    // lấy chapters từ URL sẽ luôn trả về mảng rỗng ở frontend.
+    // Người dùng vẫn có thể lấy bài tập con bằng cách dán mô tả
+    // vào ô "Hướng dẫn" và dùng parseChaptersFromDescription.
     return []
   } catch (error) {
     // Only log unexpected errors, not network/CORS errors

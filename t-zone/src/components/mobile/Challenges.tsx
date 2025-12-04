@@ -930,37 +930,6 @@ export function Challenges() {
         )}
       </Stack>
       
-      {/* Add New Challenge Button */}
-      <Paper
-        elevation={0}
-        sx={{
-          mt: 3,
-          p: 2.5,
-          borderRadius: '18px',
-          border: '2px dashed rgba(16, 185, 129, 0.3)',
-          background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.05), rgba(20, 184, 166, 0.02))',
-          textAlign: 'center',
-          cursor: 'pointer',
-          transition: 'all 0.3s ease',
-          '&:hover': {
-            borderColor: 'rgba(16, 185, 129, 0.6)',
-            background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.1), rgba(20, 184, 166, 0.05))',
-            transform: 'translateY(-2px)'
-          }
-        }}
-        onClick={() => {
-          console.log('Test update progress')
-          alert('Tính năng cập nhật tiến độ đang được phát triển!')
-        }}
-      >
-        <Typography variant="body2" sx={{ fontWeight: 700, color: '#10b981', fontSize: '15px' }}>
-          ➕ Khám phá thêm thử thách mới
-        </Typography>
-        <Typography variant="caption" sx={{ color: 'rgba(16, 185, 129, 0.7)', fontSize: '12px', mt: 1, display: 'block' }}>
-          (Click để test cập nhật tiến độ)
-        </Typography>
-      </Paper>
-
       {/* Congratulation Dialog */}
       <Dialog
         open={showCongratulation}

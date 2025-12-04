@@ -51,7 +51,7 @@ const PRE_EXERCISE_COUNTDOWN_SECONDS = 5
 export function Workout() {
   const { user, isAuthenticated } = useAuth()
   const { username } = useUserData() // Lấy username để truy cập user data
-  const { addSession } = useWorkoutSessions()
+  const { sessions: workoutSessions, addSession } = useWorkoutSessions()
   const { addActivityLog } = useActivityLogs(50)
   
   // State management
@@ -361,6 +361,24 @@ export function Workout() {
     return d
   }, [])
 
+  // Filter out placeholder workouts that were never fully populated
+  const looksLikePlaceholderWorkout = useCallback((item: any) => {
+    if (!item) return true
+    const duration = Number(item.duration ?? item.totalDuration ?? 0)
+    const calories = Number(item.calories ?? 0)
+    const description = String(item.description ?? '').trim()
+    const hasExercises = Array.isArray(item.exercises) && item.exercises.length > 0
+    const hasMedia = Boolean(item.imageUrl || item.videoUrl)
+
+    return (
+      (!Number.isFinite(duration) || duration <= 0) &&
+      (!Number.isFinite(calories) || calories <= 0) &&
+      description.length === 0 &&
+      !hasExercises &&
+      !hasMedia
+    )
+  }, [])
+
   // Helper function to check if challenge matches a specific workout
   const hasMatchingExercises = useCallback((challengeMeta: any, workout?: any): boolean => {
     if (!challengeMeta) return false
@@ -511,7 +529,10 @@ export function Workout() {
     console.log('🔄 Workout useEffect - Items:', items?.length, 'UserWorkouts:', userWorkoutItems?.length, 'Challenges:', challenges?.length, 'UserChallenges:', userChallenges?.length)
     
     // Initialize with items if available - preserve all fields including videoUrl and exercises
-    const regularWorkouts = Array.isArray(items) ? items.map((item: any) => {
+    const meaningfulItems = Array.isArray(items)
+      ? items.filter((item: any) => !looksLikePlaceholderWorkout(item))
+      : []
+    const regularWorkouts = meaningfulItems.map((item: any) => {
       const workout = {
         ...item,
         videoUrl: item.videoUrl || undefined,
@@ -526,7 +547,7 @@ export function Workout() {
         exercises: workout.exercises
       })
       return workout
-    }) : []
+    }) || []
     // Bring in persisted user_workouts linked to challenges (server-side)
     // Filter out daily workout history entries (those with date in ID) - only keep main workout entries
     const fromUserWorkouts = (Array.isArray(userWorkoutItems) ? userWorkoutItems : [])
@@ -685,7 +706,7 @@ export function Workout() {
     console.log(`📋 Challenges metadata:`, Object.keys(metaById).map(id => ({ id, title: metaById[id]?.title, difficulty: metaById[id]?.difficulty, type: metaById[id]?.type })))
     setWorkouts(dedup)
     setFilteredWorkouts(dedup)
-  }, [items, userWorkoutItems, challenges, userChallenges, favoriteWorkoutIds, hasMatchingExercises, normalizeDifficulty])
+  }, [items, userWorkoutItems, challenges, userChallenges, favoriteWorkoutIds, hasMatchingExercises, normalizeDifficulty, looksLikePlaceholderWorkout])
 
   // Auto-select first workout for a smoother start (only once)
   useEffect(() => {
@@ -971,22 +992,26 @@ export function Workout() {
     setIsVideoPlaying(false)
   }, [videoUrl])
 
-  // Handle next exercise
-  const handleNextExercise = useCallback(() => {
-    if (selectedWorkout && (selectedWorkout as any)?.exercises && currentExercise < (selectedWorkout as any).exercises.length - 1) {
-      const nextIndex = currentExercise + 1
-      pauseCurrentMediaPlayback()
+  // Handle complete exercise
+  const handleCompleteExercise = useCallback(() => {
+    autoCompleteTriggeredRef.current = true
+
+    const totalExercises = (selectedWorkout as any)?.exercises?.length || 0
+    const hasNext = selectedWorkout && totalExercises > 0 && currentExercise < totalExercises - 1
+
+    if (hasNext) {
+      // Chuyển sang bài tiếp theo nhưng vẫn giữ trạng thái đang phát
+      setCurrentExercise(prev => prev + 1)
       setIsPlaying(true)
-      
-      setCurrentExercise(nextIndex)
+      // Không pause video ở đây để tránh bị dừng hẳn khi Next
     } else {
-      // Workout completed
+      // Bài cuối cùng: dừng hẳn media và hiển thị tổng kết
       pauseCurrentMediaPlayback()
-      setIsPlaying(false) // stop timer
+      setIsPlaying(false)
       setShowSummary(true)
       setShowSession(false)
     }
-  }, [currentExercise, pauseCurrentMediaPlayback, selectedWorkout, videoUrl])
+  }, [currentExercise, pauseCurrentMediaPlayback, selectedWorkout])
 
   // Handle previous exercise
   const handlePrevExercise = () => {
@@ -1006,21 +1031,40 @@ export function Workout() {
       }
       
       // Chuyển sang bài tập trước
-      setCurrentExercise(prev => prev - 1)
+      setCurrentExercise(prev => {
+        const nextIndex = prev - 1
+        // Khi quay lại, loại bỏ các bài đã đánh dấu hoàn thành ở sau vị trí mới
+        setCompletedExercises((completed) =>
+          completed.filter((idx) => idx <= nextIndex)
+        )
+        return nextIndex
+      })
       // Video sẽ tự động chuyển segment trong useEffect khi currentExercise thay đổi
     }
   }
 
-  // Handle complete exercise
-  const handleCompleteExercise = useCallback(() => {
-    setCompletedExercises(prev => (prev.includes(currentExercise) ? prev : [...prev, currentExercise]))
-    
-    pauseCurrentMediaPlayback()
-    setIsPlaying(false)
-    
-    autoCompleteTriggeredRef.current = true
-    handleNextExercise()
-  }, [currentExercise, handleNextExercise, pauseCurrentMediaPlayback])
+  // Handle next exercise (chuyển bài, KHÔNG đánh dấu hoàn thành để tránh nhảy tiến độ sai)
+  const handleNextExercise = useCallback(() => {
+    if (!selectedWorkout || !(selectedWorkout as any)?.exercises) return
+    const total = (selectedWorkout as any).exercises.length || 0
+    if (total === 0) return
+
+    const hasNext = currentExercise < total - 1
+    if (hasNext) {
+      // Chuyển sang bài tiếp theo, reset timer bài tập nhưng KHÔNG reset tổng thời gian buổi
+      setCurrentExercise(prev => prev + 1)
+      setExerciseStartTime(0)
+      exerciseTimeRef.current = 0
+      autoCompleteTriggeredRef.current = false
+      setIsPlaying(true) // tiếp tục chạy
+    } else {
+      // Bài cuối: kết thúc session nhưng KHÔNG đánh dấu thêm completion nào
+      pauseCurrentMediaPlayback()
+      setIsPlaying(false)
+      setShowSummary(true)
+      setShowSession(false)
+    }
+  }, [currentExercise, selectedWorkout, pauseCurrentMediaPlayback])
 
   // Load and subscribe to workout favorites from Firebase (top-level collection)
   useEffect(() => {
@@ -1206,6 +1250,48 @@ export function Workout() {
     }
   }, [isPlaying, selectedWorkout, isVideoReady, prepSecondsLeft])
 
+  // Mark completed exercises based on sessionTime and startTime from Firestore.
+  // Khi sessionTime vượt qua startTime của bài tiếp theo, bài trước đó được coi là hoàn thành.
+  useEffect(() => {
+    if (!showSession || !selectedWorkout) return
+    const workout = selectedWorkout as any
+    const exercises = workout?.exercises
+    if (!Array.isArray(exercises) || exercises.length === 0) return
+
+    const newCompleted: number[] = []
+
+    for (let i = 0; i < exercises.length; i++) {
+      const currentStart = Number(exercises[i].startTime ?? (i === 0 ? 0 : NaN))
+      if (!Number.isFinite(currentStart)) continue
+
+      const next = exercises[i + 1]
+      const nextStart = next && next.startTime !== undefined && next.startTime !== null
+        ? Number(next.startTime)
+        : undefined
+
+      if (nextStart !== undefined && Number.isFinite(nextStart)) {
+        // Bài i hoàn thành khi sessionTime >= startTime của bài i+1
+        if (sessionTime >= nextStart) {
+          newCompleted.push(i)
+        }
+      } else {
+        // Bài cuối: coi là hoàn thành khi sessionTime vượt quá startTime + duration ước lượng
+        const dataDuration =
+          typeof exercises[i].durationSeconds === 'number'
+            ? exercises[i].durationSeconds
+            : typeof exercises[i].duration === 'number'
+              ? exercises[i].duration * 60
+              : DEFAULT_EXERCISE_DURATION_SECONDS
+        if (sessionTime >= currentStart + dataDuration) {
+          newCompleted.push(i)
+        }
+      }
+    }
+
+    const uniqueCompleted = Array.from(new Set(newCompleted))
+    setCompletedExercises(uniqueCompleted)
+  }, [sessionTime, showSession, selectedWorkout])
+
   // Mock rest timer
 
   useEffect(() => {
@@ -1223,30 +1309,18 @@ export function Workout() {
     if (!Array.isArray(exercises) || exercises.length === 0) return
     if (currentExercise < 0 || currentExercise >= exercises.length) return
 
-    const exercise = exercises[currentExercise]
+    // Auto-next theo thời lượng, nhưng KHÔNG can thiệp vào completedExercises (tiến độ).
+    const targetDurationSeconds = getCurrentExercise?.calculatedDurationSeconds
+    if (typeof targetDurationSeconds !== 'number' || targetDurationSeconds <= 0) return
 
-    const dataDuration =
-      typeof exercise.durationSeconds === 'number'
-        ? exercise.durationSeconds
-        : typeof exercise.duration === 'number'
-          ? exercise.duration * 60
-          : undefined
-
-    const targetDurationSeconds =
-      typeof dataDuration === 'number' && dataDuration > 0
-        ? dataDuration
-        : DEFAULT_EXERCISE_DURATION_SECONDS
-
-    if (!targetDurationSeconds || targetDurationSeconds <= 0) return
     if (exerciseStartTime <= 0) return
     if (prepSecondsLeft > 0) return
 
     if (exerciseStartTime >= targetDurationSeconds && !autoCompleteTriggeredRef.current) {
-      // Đánh dấu 1 lần và dùng cùng flow với khi user bấm "Hoàn thành"
       autoCompleteTriggeredRef.current = true
-      handleCompleteExercise()
+      handleNextExercise()
     }
-  }, [exerciseStartTime, prepSecondsLeft, showSession, showSummary, selectedWorkout, currentExercise, handleCompleteExercise])
+  }, [exerciseStartTime, prepSecondsLeft, showSession, showSummary, selectedWorkout, currentExercise, handleNextExercise])
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60)
@@ -1329,6 +1403,7 @@ export function Workout() {
     const totalExercises = (selectedWorkout as any)?.exercises?.length || 1
     if (totalExercises === 0) return 0
 
+    // Dùng số bài đã HOÀN THÀNH để tính tiến độ, tránh bị nhảy khi chỉ Next qua lại.
     const uniqueCompleted = Array.from(new Set(completedExercises)).filter(
       (idx) => typeof idx === 'number' && idx >= 0 && idx < totalExercises
     )
@@ -1341,6 +1416,7 @@ export function Workout() {
     if (!selectedWorkout) return 1
     const totalExercises = (selectedWorkout as any)?.exercises?.length || 1
     if (totalExercises === 0) return 1
+    // Hiển thị đúng bài đang phát (khớp với video và tiêu đề)
     return Math.min(currentExercise + 1, totalExercises)
   }
 
@@ -1590,10 +1666,14 @@ export function Workout() {
           video.addEventListener('loadeddata', onLoadedData)
         }
       } else if (isYouTube) {
+        // Với YouTube iframe, chúng ta không thể seek chính xác trước khi iframe load xong.
+        // Tuy nhiên, convertToEmbedUrl đã nhúng start time vào URL embed.
+        // Ở đây chỉ cần đánh dấu video là "ready" để timer tiếp tục chạy.
         if (videoReadyTimeoutRef.current) {
           clearTimeout(videoReadyTimeoutRef.current)
           videoReadyTimeoutRef.current = null
         }
+        setIsVideoReady(true)
       }
     } else {
       // No segments or exercise out of bounds - allow timer to run
@@ -2649,12 +2729,20 @@ export function Workout() {
                   
                   <Stack direction="row" alignItems="flex-start" spacing={1}>
                     <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>Dụng cụ:</Typography>
-                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', flex: 1 }}>Không cần dụng cụ</Typography>
+                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', flex: 1 }}>
+                      {Array.isArray((selectedWorkout as any).equipment) && (selectedWorkout as any).equipment.length > 0
+                        ? (selectedWorkout as any).equipment.join(', ')
+                        : 'Không cần dụng cụ'}
+                    </Typography>
                   </Stack>
                   
                   <Stack direction="row" alignItems="flex-start" spacing={1}>
                     <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>Mục tiêu:</Typography>
-                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', flex: 1 }}>Giảm mỡ toàn thân</Typography>
+                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', flex: 1 }}>
+                      {(selectedWorkout as any).goal ||
+                        (selectedWorkout as any).description ||
+                        'Cải thiện sức khỏe và thể lực'}
+                    </Typography>
                   </Stack>
                 </Stack>
               </Card>
@@ -3056,11 +3144,6 @@ export function Workout() {
                     {getCurrentExercise?.name || 'Bài tập'}
                   </Typography>
                   <Stack direction="row" alignItems="center" spacing={1}>
-                    {getCurrentExercise?.startTime !== undefined && getCurrentExercise?.startTime !== null ? (
-                      <Typography variant="body2" sx={{ color: '#00FFB2', fontSize: '13px', fontWeight: 600 }}>
-                        Bắt đầu: {formatTime(getCurrentExercise!.startTime!)}
-                      </Typography>
-                    ) : null}
                     {getCurrentExercise?.sets && getCurrentExercise?.reps ? (
                       <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
                         {getCurrentExercise.sets} sets × {getCurrentExercise.reps} reps
@@ -3515,8 +3598,7 @@ export function Workout() {
             onClick={async () => {
               try {
                 if (!selectedWorkout) return
-                // Persist workout session only for non-challenge workouts
-                if (!(selectedWorkout as any)?.isChallenge) {
+                // Luôn lưu lịch sử buổi tập (kể cả với workouts gắn thử thách)
                 await addSession({
                   workoutType: (selectedWorkout as any).category || 'Unknown',
                   exercises: ((selectedWorkout as any).exercises || []).map((ex: any) => ({
@@ -3524,20 +3606,20 @@ export function Workout() {
                     sets: ex.sets || 0,
                     reps: ex.reps || 0,
                     weight: ex.weight || 0,
-                      duration: ex.duration || 0,
+                    duration: ex.duration || 0,
                   })),
                   totalDuration: sessionTime,
                   calories: (selectedWorkout as any).calories || 0,
                   notes: sessionNotes,
-                    date: new Date(),
+                  date: new Date(),
                 })
-                }
                 // Write to unified activity logs for reports
                 await addActivityLog({
                   type: 'workout',
                   title: (selectedWorkout as any).title || 'Workout',
                   date: new Date(),
-                  duration: sessionTime,
+                  // Lưu duration theo PHÚT để đồng bộ với Reports & thống kê khác
+                  duration: Math.round(sessionTime / 60),
                   distance: 0,
                   calories: (selectedWorkout as any).calories || 0,
                   notes: sessionNotes
@@ -3835,7 +3917,7 @@ export function Workout() {
         </DialogTitle>
         
         <DialogContent>
-          {userWorkoutItems.length === 0 ? (
+          {workoutSessions.length === 0 ? (
             <Box sx={{ p: 4, textAlign: 'center' }}>
               <History sx={{ fontSize: 64, color: '#7DAAA0', mb: 2, opacity: 0.5 }} />
               <Typography sx={{ color: '#7DAAA0' }}>Chưa có lịch sử tập luyện</Typography>
@@ -3845,7 +3927,7 @@ export function Workout() {
             </Box>
           ) : (
             <Stack spacing={2} sx={{ mt: 1 }}>
-              {userWorkoutItems
+              {workoutSessions
                 .sort((a: any, b: any) => {
                   const dateA = a.date?.toDate ? a.date.toDate() : (a.date ? new Date(a.date) : new Date(0))
                   const dateB = b.date?.toDate ? b.date.toDate() : (b.date ? new Date(b.date) : new Date(0))
@@ -3874,13 +3956,13 @@ export function Workout() {
                         }
                       }}
                       onClick={() => {
-                        // Find the workout in workouts list and show detail
+                        // Tìm workout tương ứng (nếu có) để mở lại chi tiết
                         const workout = workouts.find((w: any) => w.id === session.workoutId || w.title === session.title)
                         if (workout) {
                           setSelectedWorkout(workout)
                           setShowDetail(true)
-                          setShowHistory(false)
                         }
+                        setShowHistory(false)
                       }}
                     >
                       <Stack direction="row" justifyContent="space-between" alignItems="center">

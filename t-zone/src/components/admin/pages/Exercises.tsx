@@ -4,7 +4,7 @@ import { db, getFirebase } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
 import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
-import { extractYouTubeChapters, convertChaptersToExercises, detectCategory, detectDifficulty, fetchYouTubeVideoInfo, extractVideoId, getYouTubeThumbnail } from '../../../utils/youtubeUtils'
+import { extractYouTubeChapters, convertChaptersToExercises, detectCategory, detectDifficulty, fetchYouTubeVideoInfo, extractVideoId, getYouTubeThumbnail, parseChaptersFromDescription } from '../../../utils/youtubeUtils'
 
 type Exercise = {
   id: string
@@ -21,7 +21,16 @@ type Exercise = {
   instructions: string[]
   benefits: string[]
   // Optional list of sub-exercises (for workout routines)
-  exercises?: Array<{ name: string; sets?: number; reps?: number; rest?: number; duration?: number; weight?: number; startTime?: number }> // startTime in seconds
+  exercises?: Array<{
+    name: string
+    sets?: number
+    reps?: number
+    rest?: number
+    duration?: number
+    weight?: number
+    startTime?: number // start time in seconds
+    startTimeText?: string // form-only helper for editing MM:SS
+  }>
   createdAt: Date
   updatedAt: Date
 }
@@ -48,13 +57,25 @@ function formatTime(seconds: number | undefined): string {
   return `${mins}:${String(secs).padStart(2, '0')}`
 }
 
-// Helper function to parse MM:SS or M:SS to seconds
-function parseTimeToSeconds(timeStr: string): number | undefined {
-  if (!timeStr || !timeStr.trim()) return undefined
-  const parts = timeStr.trim().split(':').map(Number)
-  if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-    return parts[0] * 60 + parts[1]
+// Parse time string like "MM:SS" or "SS" into seconds
+function parseTimeInput(value: string): number | undefined {
+  const raw = value.trim()
+  if (!raw) return undefined
+
+  const parts = raw.split(':').map(v => Number(v))
+  if (parts.some(n => Number.isNaN(n))) return undefined
+
+  if (parts.length === 1) {
+    // seconds only
+    return Math.max(0, parts[0])
   }
+
+  if (parts.length === 2) {
+    const [m, s] = parts
+    if (s < 0 || s >= 60) return undefined
+    return Math.max(0, m) * 60 + s
+  }
+
   return undefined
 }
 
@@ -169,6 +190,14 @@ export default function Exercises() {
 
   // Filter exercises
   const filteredExercises = exercises.filter(ex => {
+    // Ẩn các bài tập "rỗng" (không có dữ liệu thực sự)
+    const looksEmpty =
+      (!ex.duration || ex.duration <= 0) &&
+      (!ex.calories || ex.calories <= 0) &&
+      (!ex.description || String(ex.description).trim().length === 0)
+
+    if (looksEmpty) return false
+
     const matchSearch = ex.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                        ex.description.toLowerCase().includes(searchTerm.toLowerCase()) ||
                        ex.muscleGroup.toLowerCase().includes(searchTerm.toLowerCase())
@@ -182,6 +211,12 @@ export default function Exercises() {
     e.preventDefault()
     
     try {
+      // Không cho lưu nếu chưa có bài tập con nào
+      if (!formData.exercises || formData.exercises.length === 0) {
+        toast.error('Vui lòng thêm ít nhất 1 bài tập con trước khi lưu bài tập.')
+        return
+      }
+
       const exerciseData = {
         name: formData.name,
         category: formData.category,
@@ -460,7 +495,7 @@ export default function Exercises() {
         totalDuration = Math.ceil((lastChapter.endTime || lastChapter.startTime + 60) / 60)
       }
 
-      // Convert chapters to exercises
+      // Convert chapters to exercises (nếu có)
       const exercisesFromChapters = result.chapters.length > 0
         ? convertChaptersToExercises(result.chapters, youtubeUrl)
         : []
@@ -482,18 +517,20 @@ export default function Exercises() {
         equipment: '',
         instructions: '',
         benefits: '',
-        exercises: exercisesFromChapters.map((ex) => {
-          // Ensure startTime is always included when available from chapters
-          return {
-            name: ex.name,
-            duration: ex.duration,
-            startTime: ex.startTime !== undefined && ex.startTime !== null ? Number(ex.startTime) : undefined, // Start time in seconds from chapter
-            sets: undefined,
-            reps: undefined,
-            rest: undefined,
-            weight: undefined
-          }
-        }).filter(ex => ex.name) // Only include exercises with names
+        exercises: exercisesFromChapters
+          .map((ex) => {
+            const start = ex.startTime !== undefined && ex.startTime !== null ? Number(ex.startTime) : undefined
+            return {
+              name: ex.name,
+              duration: ex.duration,
+              startTime: start,
+              sets: undefined,
+              reps: undefined,
+              rest: undefined,
+              weight: undefined
+            }
+          })
+          .filter(ex => ex.name)
       })
 
       // Close YouTube modal and open main form
@@ -502,10 +539,10 @@ export default function Exercises() {
       setYoutubeUrl('')
 
       if (result.chapters.length > 0) {
-        toast.success(`✅ Đã tìm thấy ${result.chapters.length} bài tập và tự động điền thông tin!`)
+        toast.success(`✅ Đã tìm thấy ${result.chapters.length} bài tập và tự động điền Danh sách bài tập con!`)
       } else {
-        toast.success('✅ Đã lấy thông tin video! Bạn có thể thêm bài tập thủ công trong form.')
-        toast.info('💡 Tip: Nếu video có chapters, bạn có thể copy description từ YouTube và paste vào phần "Hướng dẫn" để parse timestamps.')
+        toast.success('✅ Đã lấy thông tin video (tiêu đề, thời lượng, thumbnail).')
+        toast.info('💡 Video này không có dữ liệu chapters. Hãy copy đoạn mô tả chứa 0:00, 0:48,... dán vào "Hướng dẫn" rồi bấm "Tạo bài tập con từ Hướng dẫn".')
       }
     } catch (error) {
       console.error('Error extracting from YouTube:', error)
@@ -728,8 +765,8 @@ export default function Exercises() {
                   <label className="block text-sm font-medium text-white/80 mb-2">Danh mục *</label>
                   <select
                     value={formData.category}
-                    onChange={(e) => setFormData({...formData, category: e.target.value as any})}
-                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-orange-500/50"
+                    onChange={(e) => setFormData({ ...formData, category: e.target.value as any })}
+                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-orange-500/50 [&>option]:bg-gray-900 [&>option]:text-white"
                   >
                     {Object.entries(categoryLabels).map(([key, label]) => (
                       <option key={key} value={key}>{label}</option>
@@ -740,8 +777,8 @@ export default function Exercises() {
                   <label className="block text-sm font-medium text-white/80 mb-2">Độ khó *</label>
                   <select
                     value={formData.difficulty}
-                    onChange={(e) => setFormData({...formData, difficulty: e.target.value as any})}
-                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-orange-500/50"
+                    onChange={(e) => setFormData({ ...formData, difficulty: e.target.value as any })}
+                    className="w-full bg-white/5 border border-white/10 rounded-lg px-4 py-3 text-white outline-none focus:border-orange-500/50 [&>option]:bg-gray-900 [&>option]:text-white"
                   >
                     {Object.entries(difficultyLabels).map(([key, label]) => (
                       <option key={key} value={key} style={{ whiteSpace: 'nowrap' }}>{label}</option>
@@ -816,7 +853,48 @@ export default function Exercises() {
 
               {/* Instructions */}
               <div>
-                <label className="block text-sm font-medium text-white/80 mb-2">Hướng dẫn (mỗi bước 1 dòng)</label>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-white/80">
+                    Hướng dẫn (mỗi bước 1 dòng)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const chapters = parseChaptersFromDescription(formData.instructions || '')
+                      if (!chapters || chapters.length === 0) {
+                        toast.error('❌ Không tìm thấy timestamp trong phần Hướng dẫn. Hãy dán mô tả YouTube có dạng 0:00 Tên bài...')
+                        return
+                      }
+                      const baseUrl = formData.videoUrl || youtubeUrl || ''
+                      const exercisesFromChapters = convertChaptersToExercises(chapters, baseUrl || '')
+                      if (!exercisesFromChapters.length) {
+                        toast.error('❌ Không tạo được bài tập con từ timestamp. Vui lòng kiểm tra lại.')
+                        return
+                      }
+                      const mappedExercises = exercisesFromChapters
+                        .map(ex => ({
+                          name: ex.name,
+                          duration: ex.duration,
+                          startTime: ex.startTime
+                        }))
+                        .filter(ex => ex.name && ex.startTime !== undefined)
+
+                      if (mappedExercises.length === 0) {
+                        toast.error('❌ Tìm thấy timestamp nhưng chưa đủ dữ liệu (thiếu tên hoặc thời gian). Vui lòng kiểm tra lại định dạng.')
+                        return
+                      }
+
+                      setFormData({
+                        ...formData,
+                        exercises: mappedExercises
+                      })
+                      toast.success(`✅ Đã tạo ${mappedExercises.length} bài tập con từ Hướng dẫn`)
+                    }}
+                    className="px-3 py-1.5 bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 rounded-md text-xs"
+                  >
+                    Tạo bài tập con từ Hướng dẫn
+                  </button>
+                </div>
                 <textarea
                   rows={4}
                   value={formData.instructions}
@@ -858,19 +936,22 @@ export default function Exercises() {
                   <div className="text-white/50 text-sm bg-white/5 border border-white/10 rounded-lg px-4 py-3">Chưa có bài tập con nào. Nhấn "Thêm bài" để bắt đầu.</div>
                 ) : (
                   <div className="space-y-3">
-                    {formData.exercises.map((item, idx) => (
+                    {formData.exercises.map((item, idx) => {
+                      return (
                       <div key={idx} className="grid grid-cols-1 md:grid-cols-7 gap-2 bg-white/5 border border-white/10 rounded-lg p-3">
+                        {/* Time input: MM:SS */}
                         <input
                           type="text"
                           placeholder="0:00"
                           value={formatTime(item.startTime)}
                           onChange={(e) => {
+                            const seconds = parseTimeInput(e.target.value)
+                            if (seconds === undefined) return
                             const next = [...formData.exercises]
-                            const seconds = parseTimeToSeconds(e.target.value)
                             next[idx] = { ...next[idx], startTime: seconds }
                             setFormData({ ...formData, exercises: next })
                           }}
-                          className="bg-transparent border border-white/10 rounded-md px-3 py-2 text-white outline-none focus:border-orange-500/50"
+                          className="bg-transparent border border-white/10 rounded-md px-3 py-2 text-white outline-none focus:border-orange-500/50 text-center"
                           title="Thời gian bắt đầu (MM:SS), ví dụ: 0:00, 0:38, 1:13"
                         />
                         <input
@@ -932,7 +1013,8 @@ export default function Exercises() {
                           ✖️
                         </button>
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -965,6 +1047,7 @@ export default function Exercises() {
               <div className="flex gap-3 pt-4">
                 <button
                   type="button"
+                  
                   onClick={() => {
                     setShowModal(false)
                     resetForm()

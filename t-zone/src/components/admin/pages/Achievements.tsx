@@ -5,7 +5,30 @@ import { getFirebase } from '../../../lib/firebase'
 import { useUserData } from '../../../services/userData'
 import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 
-type ProgressKey = '7days' | '30days' | '50sessions' | '3000kcal' | '5000kcal' | '100km' | '200km' | '10challenges' | '5community'
+type ProgressKey = string
+
+const CUSTOM_PROGRESS_KEY_VALUE = '__custom__'
+
+function normalizeProgressKeyInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .slice(0, 40)
+}
+
+const PROGRESS_TYPE_OPTIONS: Array<{ value: string; label: string; unitLabel: string; suffix: string }> = [
+  { value: 'streak',     label: 'Chuỗi ngày liên tiếp',          unitLabel: 'Số ngày',          suffix: 'days' },
+  { value: 'sessions',   label: 'Số buổi tập',                    unitLabel: 'Số buổi',          suffix: 'sessions' },
+  { value: 'calories',   label: 'Calo đốt cháy',                  unitLabel: 'Số kcal',          suffix: 'kcal' },
+  { value: 'distance',   label: 'Quãng đường chạy (km)',          unitLabel: 'Số km',            suffix: 'km' },
+  { value: 'challenges', label: 'Thử thách hoàn thành',           unitLabel: 'Số thử thách',     suffix: 'challenges' },
+  { value: 'meditation', label: 'Buổi thiền',                     unitLabel: 'Số buổi thiền',    suffix: 'mindful' },
+  { value: 'strength',   label: 'Bài tập sức mạnh',               unitLabel: 'Số bài tập',       suffix: 'strength' },
+  { value: CUSTOM_PROGRESS_KEY_VALUE, label: '✏️ Tự nhập khóa tiến độ', unitLabel: '',          suffix: '' },
+]
 
 type Achievement = {
   id: string
@@ -31,6 +54,9 @@ export default function Achievements() {
   const [formData, setFormData] = useState<Partial<Achievement>>({})
   const [searchTerm, setSearchTerm] = useState('')
   const [filterTier, setFilterTier] = useState<string>('all')
+  const [customProgressKey, setCustomProgressKey] = useState('')
+  const [progressType, setProgressType] = useState<string>('')
+  const [progressAmount, setProgressAmount] = useState<string>('') // numeric amount entered by admin
 
   const loadAchievements = useCallback(async () => {
     if (!uid) return
@@ -92,6 +118,7 @@ export default function Achievements() {
           icon: payload.icon || '🏆',
           unlockedCount: Number(payload.unlockedCount || 0),
           isActive: payload.isActive !== false,
+          progressKey: typeof payload.progressKey === 'string' ? payload.progressKey : undefined,
           createdAt: payload.createdAt?.toDate ? payload.createdAt.toDate() : new Date()
         }
       })
@@ -115,7 +142,6 @@ export default function Achievements() {
     const matchTier = filterTier === 'all' || a.tier === filterTier
     return matchSearch && matchTier
   })
-
   function handleAdd() {
     setEditingAchievement(null)
     setFormData({
@@ -126,16 +152,73 @@ export default function Achievements() {
       isActive: true,
       icon: '🏆',
       requirements: [],
-      progressKey: '7days'
+      progressKey: undefined
     })
+    setProgressType('')
+    setProgressAmount('')
+    setCustomProgressKey('')
     setShowModal(true)
   }
 
   function handleEdit(achievement: Achievement) {
     setEditingAchievement(achievement)
     setFormData(achievement)
+    if (!achievement.progressKey) {
+      setProgressType('')
+      setProgressAmount('')
+      setCustomProgressKey('')
+    } else {
+      // Try to infer type & amount from key: pattern "<amount><suffix>"
+      const key = achievement.progressKey
+      let matched = false
+      for (const opt of PROGRESS_TYPE_OPTIONS) {
+        if (!opt.suffix || opt.value === CUSTOM_PROGRESS_KEY_VALUE) continue
+        if (key.endsWith(opt.suffix)) {
+          const numPart = key.slice(0, key.length - opt.suffix.length)
+          const numeric = numPart.replace(/[^0-9]/g, '')
+          if (numeric) {
+            setProgressType(opt.value)
+            setProgressAmount(numeric)
+            setCustomProgressKey('')
+            matched = true
+            break
+          }
+        }
+      }
+      if (!matched) {
+        // Fallback: treat as custom key
+        setProgressType(CUSTOM_PROGRESS_KEY_VALUE)
+        setProgressAmount('')
+        setCustomProgressKey(key)
+      }
+    }
     setShowModal(true)
   }
+
+  useEffect(() => {
+    if (!showModal) return
+
+    if (!progressType) {
+      setFormData(prev => ({ ...prev, progressKey: undefined }))
+      return
+    }
+
+    if (progressType === CUSTOM_PROGRESS_KEY_VALUE) {
+      setFormData(prev => ({ ...prev, progressKey: customProgressKey || undefined }))
+      return
+    }
+
+    const meta = PROGRESS_TYPE_OPTIONS.find(t => t.value === progressType) || null
+    const amountNum = Number(progressAmount)
+    if (!meta || !Number.isFinite(amountNum) || amountNum <= 0) {
+      setFormData(prev => ({ ...prev, progressKey: undefined }))
+      return
+    }
+
+    // General pattern: "<amount><suffix>", e.g. "100km", "10challenges"
+    const key = `${amountNum}${meta.suffix}`
+    setFormData(prev => ({ ...prev, progressKey: key }))
+  }, [progressType, progressAmount, customProgressKey, showModal])
 
   async function handleSave() {
     if (!formData.title || !formData.description) {
@@ -307,18 +390,6 @@ export default function Achievements() {
     gold: 'text-yellow-400', 
     platinum: 'text-purple-400' 
   }
-
-  const progressKeyOptions: { value: ProgressKey; label: string }[] = [
-    { value: '7days', label: '7 ngày liên tiếp' },
-    { value: '30days', label: '30 ngày liên tiếp' },
-    { value: '50sessions', label: '50 buổi tập' },
-    { value: '3000kcal', label: '3000 kcal đốt cháy' },
-    { value: '5000kcal', label: '5000 kcal đốt cháy' },
-    { value: '100km', label: '100 km chạy' },
-    { value: '200km', label: '200 km chạy' },
-    { value: '10challenges', label: 'Hoàn thành 10 thử thách' },
-    { value: '5community', label: 'Tham gia 5 hoạt động cộng đồng' },
-  ]
 
   const categoryLabels = { 
     running: '🏃 Chạy bộ', 
@@ -530,25 +601,70 @@ export default function Achievements() {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm mb-1 text-white/70">Loại tiến độ (dùng cho app người dùng)</label>
-                <select
-                  value={formData.progressKey || ''}
-                  onChange={(e) => setFormData({
-                    ...formData,
-                    progressKey: (e.target.value || undefined) as ProgressKey | undefined
-                  })}
-                  className="w-full bg-slate-900/50 border border-white/15 rounded-lg px-3 py-2 outline-none text-white focus:border-purple-400/60 focus:bg-black/40 transition-colors"
-                >
-                  <option value="">-- Không theo dõi --</option>
-                  {progressKeyOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-                <p className="text-xs text-white/40 mt-1">
-                  Chọn cách hệ thống tính tiến độ (ví dụ: 100 km chạy, 5000 kcal...). Nếu để trống, thành tích chỉ hiển thị thông tin mà không có tiến độ.
-                </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm mb-2 text-white/70">Loại tiến độ</label>
+                  <select
+                    value={progressType}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      setProgressType(next)
+                      // Reset amount when type changes; admin will enter số lượng mới
+                      setProgressAmount('')
+                    }}
+                    className="w-full bg-slate-900/70 border border-white/15 rounded-full px-4 py-2.5 outline-none text-white focus:border-purple-400/60 focus:bg-black/60 transition-colors"
+                  >
+                    <option value="">-- Không theo dõi --</option>
+                    {PROGRESS_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm mb-2 text-white/70">Mốc cần đạt</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={
+                      progressType && progressType !== CUSTOM_PROGRESS_KEY_VALUE
+                        ? progressAmount
+                        : ''
+                    }
+                    onChange={(e) => setProgressAmount(e.target.value)}
+                    disabled={!progressType || progressType === CUSTOM_PROGRESS_KEY_VALUE}
+                    className={`w-full rounded-full px-4 py-2.5 outline-none transition-colors ${
+                      !progressType || progressType === CUSTOM_PROGRESS_KEY_VALUE
+                        ? 'bg-slate-900/40 border border-white/10 text-white/40 cursor-not-allowed'
+                        : 'bg-slate-900/70 border border-white/15 text-white focus:border-purple-400/60 focus:bg-black/60'
+                    }`}
+                    placeholder={
+                      progressType && progressType !== CUSTOM_PROGRESS_KEY_VALUE
+                        ? PROGRESS_TYPE_OPTIONS.find(t => t.value === progressType)?.unitLabel || 'Nhập số lượng'
+                        : '-- Chọn loại tiến độ trước --'
+                    }
+                  />
+                </div>
               </div>
+              {progressType === CUSTOM_PROGRESS_KEY_VALUE && (
+                <div className="mt-2 space-y-1">
+                  <label className="block text-sm mb-1 text-white/70">Khóa tiến độ tùy chỉnh</label>
+                  <input
+                    value={customProgressKey}
+                    onChange={(e) => {
+                      const normalized = normalizeProgressKeyInput(e.target.value)
+                      setCustomProgressKey(normalized)
+                    }}
+                    placeholder="ví dụ: 750km_cycling hoặc yoga_45days"
+                    className="w-full bg-slate-900/50 border border-white/15 rounded-lg px-3 py-2 outline-none text-white focus:border-purple-400/60 focus:bg-black/40 transition-colors"
+                  />
+                  <p className="text-xs text-white/40">
+                    Khóa tiến độ viết không dấu, dạng chữ thường (tối đa 40 ký tự). Dùng để đối chiếu dữ liệu trên app.
+                  </p>
+                </div>
+              )}
+              <p className="text-xs text-white/40">
+                Bước 1: Chọn loại tiến độ. Bước 2: Chọn mốc tương ứng (hoặc tự nhập). Nếu để trống, thành tích chỉ hiển thị thông tin mà không theo dõi tiến độ.
+              </p>
             </div>
 
             <div className="flex gap-3 mt-6">

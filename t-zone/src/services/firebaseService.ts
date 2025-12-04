@@ -320,12 +320,17 @@ class FirebaseService {
   // Challenge methods
   async getChallenges(): Promise<Challenge[]> {
     const snapshot = await getDocs(collection(db, 'challenges'))
-    const challenges = snapshot.docs.map(doc => ({ 
+    const challenges = snapshot.docs.map(doc => {
+      const data: any = doc.data()
+      const createdAt = toDateSafe(data.createdAt) ?? new Date()
+      const updatedAt = toDateSafe(data.updatedAt) ?? createdAt
+      return {
       id: doc.id, 
-      ...doc.data(),
-      createdAt: doc.data().createdAt?.toDate() || new Date(),
-      updatedAt: doc.data().updatedAt?.toDate() || new Date()
-    } as Challenge))
+        ...data,
+        createdAt,
+        updatedAt
+      } as Challenge
+    })
     
     // Filter active challenges and sort by createdAt in descending order
     return challenges
@@ -791,6 +796,7 @@ class FirebaseService {
           rest: ex.rest,
           weight: ex.weight,
           duration: ex.duration,
+          startTime: typeof ex.startTime === 'number' ? ex.startTime : (ex.startTime ? Number(ex.startTime) : undefined),
           videoUrl: ex.videoUrl
         })) : [],
         rating: typeof data.rating === 'number' ? data.rating : undefined,
