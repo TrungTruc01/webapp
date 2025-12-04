@@ -84,10 +84,10 @@ function QuickStart({ navigate }: { navigate: any }) {
                 <div className="text-sm font-bold text-white">⚡ Bắt đầu nhanh</div>
                 <div className="text-xs text-emerald-400 font-semibold">HOT</div>
             </div>
-            <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="grid grid-cols-2 gap-2 text-center">
                 <button 
                     onClick={() => navigate('/run')}
-                    className="btn-neon text-sm font-bold px-4 py-3 rounded-2xl col-span-3 hover:scale-[1.02] active:scale-[0.98] transition-transform"
+                    className="btn-neon text-sm font-bold px-4 py-3 rounded-2xl col-span-2 hover:scale-[1.02] active:scale-[0.98] transition-transform"
                 >
                     Bắt đầu Hoạt động ▶
                 </button>
@@ -102,12 +102,6 @@ function QuickStart({ navigate }: { navigate: any }) {
                     className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95"
                 >
                     🧘 Thiền
-                </button>
-                <button 
-                    onClick={() => navigate('/workout')}
-                    className="bg-gradient-to-br from-white/10 to-white/5 hover:from-white/15 hover:to-white/10 border border-white/10 rounded-2xl px-3 py-3 text-xs font-semibold transition-all hover:scale-105 active:scale-95"
-                >
-                    🏋️ Tập
                 </button>
             </div>
         </div>

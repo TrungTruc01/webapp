@@ -2736,9 +2736,11 @@ export function Workout() {
                     </Typography>
                   </Stack>
                   
-                  <Stack direction="row" alignItems="flex-start" spacing={1}>
-                    <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>Mục tiêu:</Typography>
-                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', flex: 1 }}>
+                  <Stack spacing={0.5}>
+                    <Typography variant="body2" sx={{ color: '#9ca3af', fontSize: '13px' }}>
+                      Mục tiêu:
+                    </Typography>
+                    <Typography variant="body2" sx={{ color: 'white', fontSize: '13px', textAlign: 'justify' }}>
                       {(selectedWorkout as any).goal ||
                         (selectedWorkout as any).description ||
                         'Cải thiện sức khỏe và thể lực'}
