@@ -62,10 +62,17 @@ function ProgressRing({ size, stroke, progress }: { size: number, stroke: number
 }
 
 export function RunDashboard({ activity, goalKm, distanceKm, elapsedSec, onTogglePause, isPaused, onStop }: RunDashboardProps) {
+  const CALORIES_PER_KM = 60 // ước tính: 1 km ~ 60 kcal
+
   const percentage = useMemo(() => {
     if (goalKm <= 0) return 0
     return Math.max(0, Math.min(100, Math.round((distanceKm / goalKm) * 100)))
   }, [goalKm, distanceKm])
+
+  const calories = useMemo(() => {
+    if (!Number.isFinite(distanceKm) || distanceKm <= 0) return 0
+    return Math.round(distanceKm * CALORIES_PER_KM)
+  }, [distanceKm, CALORIES_PER_KM])
 
   const timeLabel = useMemo(() => {
     const s = Math.max(0, Math.floor(elapsedSec))
@@ -98,8 +105,8 @@ export function RunDashboard({ activity, goalKm, distanceKm, elapsedSec, onToggl
         <Typography sx={{ color: '#D1D5DB', fontSize: 12 }}>Thời gian</Typography>
       </Stack>
 
-      {/* Steps (left) and Km (right) */}
-      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, color: '#fff', mb: 1.5 }}>
+      {/* Steps, Km, Calories */}
+      <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 2, color: '#fff', mb: 1.5 }}>
         <Stack alignItems="center" spacing={0.25}>
           <Typography sx={{ fontSize: 24, fontWeight: 900 }}>-</Typography>
           <Typography sx={{ color: '#D1D5DB', fontSize: 12 }}>Bước</Typography>
@@ -107,6 +114,10 @@ export function RunDashboard({ activity, goalKm, distanceKm, elapsedSec, onToggl
         <Stack alignItems="center" spacing={0.25}>
           <Typography sx={{ fontSize: 24, fontWeight: 900 }}>{distanceKm.toFixed(2)}</Typography>
           <Typography sx={{ color: '#D1D5DB', fontSize: 12 }}>km</Typography>
+        </Stack>
+        <Stack alignItems="center" spacing={0.25}>
+          <Typography sx={{ fontSize: 24, fontWeight: 900 }}>{calories}</Typography>
+          <Typography sx={{ color: '#D1D5DB', fontSize: 12 }}>kcal (≈ 60/k m)</Typography>
         </Stack>
       </Box>
 

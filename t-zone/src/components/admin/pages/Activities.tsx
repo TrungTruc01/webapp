@@ -4,7 +4,6 @@ import { db } from '../../../lib/firebase'
 import { getFirebase } from '../../../lib/firebase'
 import { toast } from '../../../utils/toast'
 import { useUserData } from '../../../services/userData'
-import { getApiBase, isBackendAvailable } from '../../../utils/apiConfig'
 
 type RunActivity = {
   id: string
@@ -82,56 +81,7 @@ export default function Activities() {
         return fallback
       }
 
-      const API_BASE = getApiBase()
-      let loadedFromApi = false
-
-      // Try backend API first (MySQL primary)
-      if (API_BASE && await isBackendAvailable()) {
-        try {
-          const token = await auth.currentUser?.getIdToken()
-          const resp = await fetch(`${API_BASE}/api/admin-dashboard/activities`, {
-            method: 'GET',
-            mode: 'cors',
-            headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-          })
-          if (resp.ok) {
-            const payload = await resp.json()
-            const apiActivities = Array.isArray(payload.activities) ? payload.activities : []
-            const mapped: RunActivity[] = apiActivities.map((a: any) => ({
-              id: String(a.id),
-              docId: String(a.id),
-              source: 'api',
-              userId: String(a.userId || ''),
-              username: a.username || 'Người dùng',
-              fullName: a.userName || a.fullName || undefined,
-              email: undefined,
-              distance: Number(a.distance ?? 0),
-              duration: Number(a.duration ?? 0),
-              avgSpeed: Number(a.avgSpeed ?? 0),
-              maxSpeed: Number(a.maxSpeed ?? 0),
-              calories: Number(a.calories ?? 0),
-              elevationGain: Number(a.elevationGain ?? 0),
-              activityType: a.activityType || 'running',
-              weather: a.weather || undefined,
-              notes: a.notes || undefined,
-              route: undefined,
-              createdAt: a.createdAt ? new Date(a.createdAt) : new Date(),
-            }))
-            setActivities(mapped)
-            loadedFromApi = true
-          } else {
-            console.warn('[Activities] Backend /activities returned error:', resp.status)
-          }
-        } catch (err) {
-          console.warn('[Activities] Backend /activities failed, falling back to Firestore:', err)
-        }
-      }
-
-      if (loadedFromApi) {
-        return
-      }
-
-      // Fallback: original Firestore-based aggregation
+      // Firestore-based aggregation (Firebase as primary data source)
       const sessionsSnap = await getDocs(collection(db, 'running_sessions'))
 
       const [usersSnap, adminsSnap, userStatsSnap, userProfilesSnap] = await Promise.all([
@@ -497,19 +447,16 @@ const isLikelyUid = (value: string | undefined | null) => {
       {/* Stats Summary */}
       <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
         {[
-          { label: 'Tổng quãng đường', value: `${stats.totalDistance.toFixed(1)} km`, icon: '📏', color: 'from-blue-500/20 to-cyan-500/20' },
-          { label: 'Tổng thời gian', value: `${Math.floor(stats.totalDuration / 60)}h ${stats.totalDuration % 60}m`, icon: '⏱️', color: 'from-green-500/20 to-emerald-500/20' },
-          { label: 'Tổng calo đốt', value: `${stats.totalCalories.toLocaleString()} kcal`, icon: '🔥', color: 'from-orange-500/20 to-red-500/20' },
-          { label: 'Tốc độ trung bình', value: `${stats.avgSpeed.toFixed(1)} km/h`, icon: '⚡', color: 'from-purple-500/20 to-pink-500/20' },
-          { label: 'Người tham gia', value: `${stats.distinctUsers} người`, icon: '👥', color: 'from-emerald-500/20 to-emerald-600/20' },
+          { label: 'Tổng quãng đường', value: `${stats.totalDistance.toFixed(1)} km`, color: 'from-blue-500/20 to-cyan-500/20' },
+          { label: 'Tổng thời gian', value: `${Math.floor(stats.totalDuration / 60)}h ${stats.totalDuration % 60}m`, color: 'from-green-500/20 to-emerald-500/20' },
+          { label: 'Tổng calo đốt', value: `${stats.totalCalories.toLocaleString()} kcal`, color: 'from-orange-500/20 to-red-500/20' },
+          { label: 'Tốc độ trung bình', value: `${stats.avgSpeed.toFixed(1)} km/h`, color: 'from-purple-500/20 to-pink-500/20' },
+          { label: 'Người tham gia', value: `${stats.distinctUsers} người`, color: 'from-emerald-500/20 to-emerald-600/20' },
         ].map((stat, i) => (
           <div key={i} className={`bg-gradient-to-br ${stat.color} backdrop-blur-sm rounded-xl border border-white/10 p-5`}>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-white/60 text-sm mb-1">{stat.label}</p>
-                <p className="text-2xl font-bold text-white">{stat.value}</p>
-              </div>
-              <span className="text-4xl opacity-50">{stat.icon}</span>
+            <div className="text-center">
+              <p className="text-white/60 text-sm mb-1">{stat.label}</p>
+              <p className="text-2xl font-bold text-white">{stat.value}</p>
             </div>
           </div>
         ))}

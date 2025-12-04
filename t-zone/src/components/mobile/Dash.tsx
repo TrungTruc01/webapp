@@ -402,6 +402,31 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
     // Weekly progress percentage (fallback)
     const weeklyPercent = userStats?.weeklyPercentage || 0
 
+    // Tổng calo và thời gian từ báo cáo (user_stats) nếu có, fallback về hôm nay
+    const totalCaloriesFromReport =
+        (userStats?.totalCalories as number | undefined) ??
+        (userStats?.totalCaloriesBurned as number | undefined) ??
+        (userStats?.overallCalories as number | undefined) ??
+        0
+
+    const rawTotalDurationFromReport =
+        (userStats?.totalDuration as number | undefined) ??
+        (userStats?.totalMinutes as number | undefined) ??
+        (userStats?.overallMinutes as number | undefined) ??
+        0
+
+    // Chuẩn hoá sang phút (nếu value có vẻ là giây thì chia 60)
+    const totalDurationFromReportMinutes =
+        rawTotalDurationFromReport > 0 && rawTotalDurationFromReport < 10000
+            ? rawTotalDurationFromReport
+            : Math.round(rawTotalDurationFromReport / 60)
+
+    const displayTotalCalories =
+        totalCaloriesFromReport > 0 ? Math.round(totalCaloriesFromReport) : todayCaloriesBurned
+
+    const displayTotalDuration =
+        totalDurationFromReportMinutes > 0 ? Math.round(totalDurationFromReportMinutes) : todayDuration
+
     const quick = [
         { icon: <DirectionsRunIcon />, label: 'Chạy bộ', route: '/run' },
         { icon: <SelfImprovementIcon />, label: 'Thiền', route: '/meditation' },
@@ -417,8 +442,8 @@ export function Dash({ showUtilities, onToggleUtilities }: DashProps) {
             <div className="grid grid-cols-2 gap-3">
                 <MiniCard title="Số bước" value={String(Math.max(0, Math.round(todaySteps)))} icon="👣" />
                 <MiniCard title="Quãng đường" value={`${Math.round(parseFloat(todayDistance)).toString()} km`} icon="🏃" />
-                <MiniCard title="Calo tiêu thụ" value={`${todayCaloriesBurned} kcal`} icon="🔥" />
-                <MiniCard title="Thời gian" value={`${todayDuration} phút`} icon="⏱️" />
+                <MiniCard title="Calo tiêu thụ" value={`${displayTotalCalories} kcal`} icon="🔥" />
+                <MiniCard title="Thời gian" value={`${displayTotalDuration} phút`} icon="⏱️" />
             </div>
             <Stack direction="row" alignItems="center" justifyContent="space-between">
                 <Typography variant="subtitle2" color="text.secondary">Tiện ích mở rộng</Typography>

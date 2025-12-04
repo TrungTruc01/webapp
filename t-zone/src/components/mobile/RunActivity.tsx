@@ -33,6 +33,7 @@ import { playCelebrationSound, getRandomCongratulation, speakCongratulation, loa
 export function RunActivity() {
   const { username } = useUserData() // Lấy username để lưu XP đúng document
   const navigate = useNavigate()
+  const CALORIES_PER_KM = 60 // ước tính: 1 km ~ 60 kcal
   
   // State management
   const [isRunning, setIsRunning] = useState(false)
@@ -644,6 +645,9 @@ export function RunActivity() {
               <Typography sx={{ fontSize: 36, fontWeight: 900, color: '#F0F0F0', letterSpacing: 0.2, lineHeight: 1 }}>
                 {goalKm.toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km
               </Typography>
+            <Typography sx={{ color: '#9CA3AF', fontSize: 12 }}>
+              ≈ {Math.round(goalKm * CALORIES_PER_KM)} kcal
+            </Typography>
               {/* Below-number row like screenshot */}
               <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ width: '100%', mt: 0.5 }}>
                 <Stack direction="row" alignItems="center" spacing={1} onClick={(e)=> setGoalAnchorEl(e.currentTarget as any)} sx={{ cursor: 'pointer' }}>
