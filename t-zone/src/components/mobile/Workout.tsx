@@ -996,6 +996,12 @@ export function Workout() {
   const handleCompleteExercise = useCallback(() => {
     autoCompleteTriggeredRef.current = true
 
+    // Đánh dấu bài tập hiện tại là đã hoàn thành
+    setCompletedExercises((prev) => {
+      const newCompleted = Array.from(new Set([...prev, currentExercise]))
+      return newCompleted
+    })
+
     const totalExercises = (selectedWorkout as any)?.exercises?.length || 0
     const hasNext = selectedWorkout && totalExercises > 0 && currentExercise < totalExercises - 1
 
@@ -1289,7 +1295,11 @@ export function Workout() {
     }
 
     const uniqueCompleted = Array.from(new Set(newCompleted))
-    setCompletedExercises(uniqueCompleted)
+    // Merge với completedExercises hiện tại để giữ lại các bài đã đánh dấu hoàn thành thủ công
+    setCompletedExercises((prev) => {
+      const merged = Array.from(new Set([...prev, ...uniqueCompleted]))
+      return merged
+    })
   }, [sessionTime, showSession, selectedWorkout])
 
   // Mock rest timer
@@ -1318,6 +1328,11 @@ export function Workout() {
 
     if (exerciseStartTime >= targetDurationSeconds && !autoCompleteTriggeredRef.current) {
       autoCompleteTriggeredRef.current = true
+      // Đánh dấu bài tập hiện tại là đã hoàn thành khi tự động chuyển bài
+      setCompletedExercises((prev) => {
+        const newCompleted = Array.from(new Set([...prev, currentExercise]))
+        return newCompleted
+      })
       handleNextExercise()
     }
   }, [exerciseStartTime, prepSecondsLeft, showSession, showSummary, selectedWorkout, currentExercise, handleNextExercise])

@@ -15,6 +15,32 @@ export interface QuickAction {
   order: number
 }
 
+// Simple helper utilities
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+const MIN_DELAY_BETWEEN_CALLS_MS = 2200 // slower to avoid 429 bursts
+let lastApiCallAt = 0
+let callQueue: Promise<any> = Promise.resolve()
+
+// Serialize outbound calls to reduce spikes
+async function queued<T>(task: () => Promise<T>): Promise<T> {
+  const run = async () => {
+    const now = Date.now()
+    const waitFor = lastApiCallAt + MIN_DELAY_BETWEEN_CALLS_MS - now
+    if (waitFor > 0) await sleep(waitFor)
+    lastApiCallAt = Date.now()
+    return task()
+  }
+  const next = callQueue.then(run, run)
+  // keep queue from rejecting permanently
+  callQueue = next.catch(() => {})
+  return next
+}
+
+// Rate-limited & queued fetch to prevent burst 429s
+async function rateLimitedFetch(input: RequestInfo | URL, init?: RequestInit) {
+  return queued(() => fetch(input as any, init))
+}
+
 // Get AI mode from user preferences
 function getAIMode(): 'friendly' | 'strict' | 'cold' {
   try {
@@ -90,7 +116,7 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
   // Direct client-side call to Google Generative Language API (exposes key in client)
   const apiKey = (import.meta as any).env?.VITE_GEMINI_API_KEY as string
   // Preferred model from env, otherwise a stable default
-  const model = ((import.meta as any).env?.VITE_AI_MODEL as string) || 'gemini-1.5-flash-latest'
+  const model = ((import.meta as any).env?.VITE_AI_MODEL as string) || 'gemini-1.5-flash'
   if (!apiKey) {
     const now = new Date().toISOString()
     const aiMsg: AIMessage = { sender: 'ai', text: 'Thiếu VITE_GEMINI_API_KEY trong môi trường.', type: 'text', timestamp: now }
@@ -111,6 +137,10 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
   } as any
 
   try {
+    // Cache available models to avoid extra list calls on every message
+    const modelCache: { models: string[]; fetchedAt: number } = (sendAIMessage as any)._modelCache || { models: [], fetchedAt: 0 }
+    const cacheAgeMs = Date.now() - modelCache.fetchedAt
+
     // Helper: extract model text from various Gemini response shapes
     const extractText = (j: any): string | null => {
       try {
@@ -139,80 +169,112 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
     // Discover available models for this API key (best effort)
     let available: string[] = []
     try {
-      const listUrl = `https://generativelanguage.googleapis.com/v1/models?key=${apiKey}`
-      const listRes = await fetch(listUrl)
-      const listJson = await listRes.json().catch(() => ({} as any)) as any
-      available = Array.isArray(listJson?.models)
-        ? (listJson.models as any[]).map(m => String(m.name || '')).filter(Boolean)
-        : []
-    } catch {}
+      if (cacheAgeMs < 5 * 60 * 1000 && modelCache.models.length) {
+        available = modelCache.models
+      } else {
+        const listUrl = `https://generativelanguage.googleapis.com/v1/models?key=${apiKey}`
+        const listRes = await rateLimitedFetch(listUrl)
+        const listJson = await listRes.json().catch(() => ({} as any)) as any
+        available = Array.isArray(listJson?.models)
+          ? (listJson.models as any[]).map(m => String(m.name || '')).filter(Boolean)
+          : []
+        ;(sendAIMessage as any)._modelCache = { models: available, fetchedAt: Date.now() }
+      }
+    } catch (listErr: any) {
+      // Keep going, but remember listing error
+      console.warn('AI model list failed', listErr)
+    }
 
-    // Preference order: stable 1.5 models first for v1, then newer ones
-    // Loại bỏ các model không ổn định hoặc không tồn tại
+    // Preference order: user model first, then stable fallbacks
+    // Allow 2.5 / live models if explicitly requested
     const stableModels = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-pro']
-    const preferences = [model, ...stableModels, 'gemini-2.0-flash'].filter(m => 
-      m && !m.includes('2.5') && !m.includes('latest')
-    )
+    const preferences = [model, ...stableModels].filter(Boolean) as string[]
     const tryModels: string[] = available.length
-      ? preferences.filter(p => available.includes(p)).concat(available.filter(n => /gemini/.test(n) && !n.includes('2.5')))
-      : stableModels.concat(['gemini-2.0-flash', model].filter(m => m && !m.includes('2.5') && !m.includes('latest')))
+      ? preferences.filter(p => available.includes(p)).concat(
+          available.filter(n => /gemini-1\.5/.test(n) || n === 'gemini-pro')
+        )
+      : stableModels.concat([model].filter(Boolean))
+
+    // If we could not list models and only have the user-requested model, try it but be ready to report unavailability
+    if (!tryModels.length && model) {
+      tryModels.push(model)
+    }
 
     // Try each model with appropriate endpoint and fallbacks
+    let lastErrorStatus: number | null = null
+    let lastErrorMsg: string | null = null
     for (const candidate of tryModels) {
-      const preferBeta = /gemini-2\./.test(candidate)
-      const endpoints = preferBeta
-        ? ['v1beta', 'v1']
-        : ['v1', 'v1beta']
+      // Use v1beta for 2.x / 2.5 / live models, else v1
+      const preferBeta = /gemini-2\./.test(candidate) || /2\.5/.test(candidate) || /-live/.test(candidate)
+      const endpoints = preferBeta ? ['v1beta'] : ['v1']
       for (const ver of endpoints) {
         const modelPath = toModelPath(candidate)
         const url = `https://generativelanguage.googleapis.com/${ver}/${modelPath}:generateContent?key=${apiKey}`
-        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-        const j = await r.json().catch(() => ({} as any)) as any
-        if (r.ok && j) {
-          const textFromModel = extractText(j)
-          const safetyMsg = j?.promptFeedback?.blockReason ? `Nội dung bị chặn bởi hệ thống an toàn (${j.promptFeedback.blockReason}). Thử diễn đạt khác, lịch sự và an toàn hơn.` : ''
-          const debug = !textFromModel && !safetyMsg
-            ? (() => {
-                try {
-                  const diag = JSON.stringify({ keys: Object.keys(j || {}), promptFeedback: j?.promptFeedback, usage: j?.usageMetadata }, null, 0).slice(0, 300)
-                  return `AI không tạo được phản hồi (chưa có text). Chi tiết: ${diag}`
-                } catch { return 'AI không tạo được phản hồi.' }
-              })()
-            : ''
-          const text = textFromModel || safetyMsg || debug || 'AI không tạo được phản hồi.'
-          const now = new Date().toISOString()
-          const aiMsg: AIMessage = { sender: 'ai', text, type: 'text', timestamp: now }
-          return { message: aiMsg, messages: [aiMsg] }
-        }
-        // For 404 or 503 (Service Unavailable), continue trying other combinations
-        // 503 thường là tạm thời, nên thử model/endpoint khác
-        if (r.status === 404 || r.status === 503) {
-          continue // Thử model/endpoint tiếp theo
-        }
-        // For 429 (Too Many Requests), throw error immediately to let caller handle rate limiting
-        if (r.status === 429) {
-          const error: any = new Error('Rate limit exceeded (429 Too Many Requests)')
-          error.status = 429
-          throw error
-        }
-        // For other errors, stop and report
-        if (r.status !== 200) {
-          const serverMsg = (j?.error?.message as string) || ''
-          const now = new Date().toISOString()
-          const text = serverMsg ? `Lỗi AI (${r.status}) tại ${ver} với model '${candidate}': ${serverMsg}` : 'Hiện không thể kết nối AI. Vui lòng thử lại sau.'
-          const aiMsg: AIMessage = { sender: 'ai', text, type: 'text', timestamp: now }
-          return { message: aiMsg, messages: [aiMsg] }
+        const maxAttempts = 1 // single attempt to reduce quota hits
+        const baseBackoff = 1800
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const r = await rateLimitedFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+          const j = await r.json().catch(() => ({} as any)) as any
+          if (r.ok && j) {
+            const textFromModel = extractText(j)
+            const safetyMsg = j?.promptFeedback?.blockReason ? `Nội dung bị chặn bởi hệ thống an toàn (${j.promptFeedback.blockReason}). Thử diễn đạt khác, lịch sự và an toàn hơn.` : ''
+            const debug = !textFromModel && !safetyMsg
+              ? (() => {
+                  try {
+                    const diag = JSON.stringify({ keys: Object.keys(j || {}), promptFeedback: j?.promptFeedback, usage: j?.usageMetadata }, null, 0).slice(0, 300)
+                    return `AI không tạo được phản hồi (chưa có text). Chi tiết: ${diag}`
+                  } catch { return 'AI không tạo được phản hồi.' }
+                })()
+              : ''
+            const text = textFromModel || safetyMsg || debug || 'AI không tạo được phản hồi.'
+            const now = new Date().toISOString()
+            const aiMsg: AIMessage = { sender: 'ai', text, type: 'text', timestamp: now }
+            return { message: aiMsg, messages: [aiMsg] }
+          }
+          // For 429 (Too Many Requests), retry with exponential backoff
+          if (r.status === 429 && attempt < maxAttempts) {
+            const backoff = Math.min(5000, baseBackoff * attempt + Math.random() * 300)
+            await sleep(backoff)
+            continue
+          }
+          // If 429 persists, stop trying other models/endpoints to avoid more quota hits
+          if (r.status === 429) {
+            const now = new Date().toISOString()
+            const aiMsg: AIMessage = { sender: 'ai', text: 'AI đang bị giới hạn lượt truy cập (429). Vui lòng chờ một chút rồi thử lại.', type: 'text', timestamp: now }
+            return { message: aiMsg, messages: [aiMsg] }
+          }
+          // Track last server error to surface later
+          lastErrorStatus = r.status
+          lastErrorMsg = (j?.error?.message as string) || null
+          // For 404 or 503 (Service Unavailable), continue trying other combinations
+          // 503 thường là tạm thời, nên thử model/endpoint khác
+          if (r.status === 404 || r.status === 503) {
+            break // Thử model/endpoint tiếp theo
+          }
+          // For other errors, stop and report
+          if (r.status !== 200 || attempt === maxAttempts) {
+            const serverMsg = (j?.error?.message as string) || ''
+            const now = new Date().toISOString()
+            const text = r.status === 429
+              ? 'AI đang bị giới hạn lượt truy cập (429). Vui lòng chờ một chút rồi thử lại.'
+              : (serverMsg ? `Lỗi AI (${r.status}) tại ${ver} với model '${candidate}': ${serverMsg}` : 'Hiện không thể kết nối AI. Vui lòng thử lại sau.')
+            const aiMsg: AIMessage = { sender: 'ai', text, type: 'text', timestamp: now }
+            return { message: aiMsg, messages: [aiMsg] }
+          }
         }
       }
     }
 
-    // If tất cả đều 404 hoặc 503
+    // If tất cả đều 404 hoặc 503, surface the last error if available
     const now = new Date().toISOString()
-    const aiMsg: AIMessage = { sender: 'ai', text: 'Không thể kết nối đến AI service. Vui lòng thử lại sau hoặc kiểm tra cấu hình API key và model.', type: 'text', timestamp: now }
+    const detail = lastErrorStatus
+      ? `Lỗi AI (${lastErrorStatus}): ${lastErrorMsg || 'Không thể kết nối đến AI service'}. Kiểm tra quyền truy cập model và API key.`
+      : `Không thể kết nối đến AI service. Vui lòng kiểm tra API key và quyền truy cập model '${model}'.`
+    const aiMsg: AIMessage = { sender: 'ai', text: detail, type: 'text', timestamp: now }
     return { message: aiMsg, messages: [aiMsg] }
-  } catch {
+  } catch (fatalErr: any) {
     const now = new Date().toISOString()
-    const aiMsg: AIMessage = { sender: 'ai', text: 'Hiện không thể kết nối AI. Vui lòng thử lại sau.', type: 'text', timestamp: now }
+    const aiMsg: AIMessage = { sender: 'ai', text: `Hiện không thể kết nối AI. ${fatalErr?.message || ''}`, type: 'text', timestamp: now }
     return { message: aiMsg, messages: [aiMsg] }
   }
 }

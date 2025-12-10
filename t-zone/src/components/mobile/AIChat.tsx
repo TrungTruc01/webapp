@@ -42,6 +42,7 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
   const [loading, setLoading] = useState(false)
   const [typing, setTyping] = useState(false)
   const [uid, setUid] = useState<string | null>(auth.currentUser?.uid || null)
+  const [chatDocId, setChatDocId] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const [isAtBottom, setIsAtBottom] = useState(true)
   const [isListening, setIsListening] = useState(false)
@@ -67,108 +68,119 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
   useEffect(() => {
     // Wait until we have uid to avoid creating duplicate streams
     if (!uid) return
-    // IMPORTANT: Use uid as document ID so it matches Firestore rules:
-    // match /ai_chat/{docId} { allow read, write: if request.auth.uid == docId || ... }
-    const chatId = uid
-    
-    console.log('🔍 Loading AI chat for ID:', chatId)
-    
-    // Use try-catch to handle permission errors gracefully
-    const loadChatHistory = async () => {
-      try {
-        const ref = doc(db, 'ai_chat', chatId)
-        const snap = await getDoc(ref)
-        console.log('📄 AI chat document exists:', snap.exists())
-        
-        if (snap.exists()) {
-          const data = snap.data() as any
-          console.log('📄 AI chat data:', data)
-          setMessages((data.messages || []) as AIMessage[])
-          console.log('✅ AIChat history loaded successfully, messages:', data.messages?.length || 0)
-          // Cleanup any other docs for this uid
-          try {
-            const q = query(collection(db, 'ai_chat'), where('userId', '==', uid))
-            const res = await getDocs(q)
-            const deletions: Promise<void>[] = []
-            res.forEach((d) => {
-              if (d.id !== chatId) {
-                deletions.push(deleteDoc(doc(db, 'ai_chat', d.id)))
-              }
-            })
-            await Promise.allSettled(deletions)
-          } catch {}
-        } else {
-          // Try migrate from legacy documents:
-          // - ai_{username} (old format)
-          // - full uid (legacy)
-          // - u_{last8} (legacy short)
-          const legacyIds = [
-            username ? `ai_${username}` : null,
-            uid!,
-            `u_${uid!.slice(-8)}`
-          ].filter(Boolean) as string[]
-          for (const oldId of legacyIds) {
-            const legacyRef = doc(db, 'ai_chat', oldId)
-            const legacySnap = await getDoc(legacyRef)
-            if (legacySnap.exists()) {
-              const data = legacySnap.data() as any
-              await setDoc(ref, { ...data, userId: uid, migratedFrom: oldId, updatedAt: new Date().toISOString() }, { merge: true })
-              // Ensure we can delete legacy after migration
-              try { await deleteDoc(legacyRef) } catch {}
-              setMessages((data.messages || []) as AIMessage[])
-              console.log('✅ Migrated AI chat from legacy doc to uid-based chatId')
-              return
-            }
-          }
+    // Try multiple identifiers so we can read legacy docs that were stored by ai_username
+    // Try uid first (matches Firestore rules), then legacy/username-based IDs
+    const candidateIds = [
+      uid || null,
+      userData?.ai_id?.trim() || null,
+      username ? `ai_${username}` : null,
+      username || null,
+      uid ? `u_${uid.slice(-8)}` : null
+    ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i) as string[]
 
-          console.log('📝 AI chat document does not exist, creating new one')
-          // Create new AI chat document with welcome message
-          const welcomeMessage: AIMessage = {
-            sender: 'ai',
-            text: 'Xin chào 👋! Tôi là AI Coach của bạn. Hôm nay bạn muốn tôi giúp gì nào?',
-            type: 'text',
-            timestamp: new Date().toISOString()
+    console.log('🔍 Loading AI chat with candidates:', candidateIds)
+    
+    const loadChatHistory = async () => {
+      let chosenId: string | null = null
+      let loadedData: any = null
+      let permissionErr: any = null
+      let permissionLogged = false
+      
+      for (const candidate of candidateIds) {
+        try {
+          const ref = doc(db, 'ai_chat', candidate)
+          const snap = await getDoc(ref)
+          if (snap.exists()) {
+            chosenId = candidate
+            loadedData = snap.data()
+            break
           }
-          
-          await setDoc(ref, {
-            messages: [welcomeMessage],
-            userId: uid,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
-          })
-          // Best-effort cleanup of other docs for this uid
+        } catch (err: any) {
+          if (err?.code === 'permission-denied' || err?.message?.includes('permissions')) {
+            permissionErr = permissionErr || err
+            // Only log permission warnings once, and skip warning if candidate is not the uid (expected deny)
+            if (!permissionLogged && candidate === uid) {
+              console.warn('AIChat permission while reading candidate', candidate, err)
+              permissionLogged = true
+            }
+            continue
+          }
+          throw err
+        }
+      }
+
+      // Prefer to write under authenticated uid (aligns with Firestore rules) but fall back to any viable id
+      const targetId = uid || chosenId || candidateIds[0] || null
+      setChatDocId(targetId)
+
+      if (loadedData && chosenId) {
+        setMessages((loadedData.messages || []) as AIMessage[])
+        console.log('✅ AIChat history loaded from', chosenId, 'messages:', loadedData.messages?.length || 0)
+
+        // Migrate legacy doc to uid-based id for consistent permissions
+        if (targetId && targetId !== chosenId) {
+          try {
+            await setDoc(doc(db, 'ai_chat', targetId), {
+              ...loadedData,
+              userId: uid || loadedData.userId || null,
+              aiUsername: username || loadedData.aiUsername || null,
+              migratedFrom: chosenId,
+              updatedAt: new Date().toISOString()
+            }, { merge: true })
+            console.log('🔄 Migrated AI chat to targetId', targetId)
+          } catch (migrateErr) {
+            console.warn('Could not migrate AI chat doc', migrateErr)
+          }
+        }
+
+        // Cleanup duplicate docs for this userId (best effort)
+        if (uid) {
           try {
             const q = query(collection(db, 'ai_chat'), where('userId', '==', uid))
             const res = await getDocs(q)
             const deletions: Promise<void>[] = []
             res.forEach((d) => {
-              if (d.id !== chatId) {
+              if (d.id !== targetId) {
                 deletions.push(deleteDoc(doc(db, 'ai_chat', d.id)))
               }
             })
             await Promise.allSettled(deletions)
           } catch {}
-          
-          setMessages([welcomeMessage])
-          console.log('✅ Created new AI chat document with welcome message')
         }
+        return
+      }
+
+      // No data found: create a fresh doc (or recover from permission-denied by writing with uid)
+      const welcomeMessage: AIMessage = {
+        sender: 'ai',
+        text: 'Xin chào 👋! Tôi là AI Coach của bạn. Hôm nay bạn muốn tôi giúp gì nào?',
+        type: 'text',
+        timestamp: new Date().toISOString()
+      }
+
+      try {
+        if (!targetId) throw new Error('Missing chat id')
+        const ref = doc(db, 'ai_chat', targetId)
+        await setDoc(ref, {
+          messages: [welcomeMessage],
+          userId: uid || null,
+          aiUsername: username || null,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString()
+        }, { merge: true })
+        setMessages([welcomeMessage])
+        console.log('✅ Created new AI chat document with welcome message under', targetId)
       } catch (err: any) {
-        console.warn('AIChat load error', err)
-        
-        // If it's a permission error, just start with empty messages
-        if (err.code === 'permission-denied' || err.message?.includes('permissions')) {
-          console.log('ℹ️ AIChat: Permission denied, starting with empty chat')
-          setMessages([])
-        } else {
-          console.error('AIChat: Unexpected error', err)
-          // Still start with empty messages to allow chat functionality
-          setMessages([])
+        console.warn('AIChat load/create error', err)
+        if (permissionErr) {
+          console.warn('⚠️ Encountered permission errors while reading legacy docs; user may need updated Firestore rules')
         }
+        setMessages([])
       }
     }
     
     loadChatHistory()
-  }, [uid, username, db])
+  }, [uid, username, userData?.ai_id, db])
 
   // Show welcome message if no history (fallback only)
   useEffect(() => {
@@ -337,8 +349,8 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
     setTyping(true)
     setLoading(true)
     
-    // Use uid-based chatId to align with Firestore rules
-    const chatId = uid
+    // Use resolved chatDocId (prefer uid but allow legacy IDs)
+    const chatId = chatDocId || uid || (username ? `ai_${username}` : null)
     
     try {
       const userMsg: AIMessage = { sender: 'user', text: value, type: 'text', timestamp: new Date().toISOString() }
