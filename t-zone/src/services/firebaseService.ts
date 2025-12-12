@@ -852,7 +852,7 @@ class FirebaseService {
       
       let message = 'Tuyệt vời! Bạn vừa hoàn thành một bài thiền rất tốt 🧘'
       try {
-        const res = await sendAIMessage(prompt)
+        const res = await sendAIMessage(prompt, undefined, 'notification')
         const last = (res.messages && res.messages.length ? res.messages : [res.message]).slice(-1)[0]
         const aiText = last?.text?.trim() || ''
         // Chỉ sử dụng nếu không phải là thông báo lỗi
@@ -952,7 +952,7 @@ class FirebaseService {
       const prompt = `Khen người dùng sau khi tập luyện (${newSession.workoutType}) bằng tiếng Việt, tối đa 24 từ, khỏe khoắn và động lực. Dựa trên: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
       let message = 'Tốt lắm! Buổi tập rất chất lượng, tiếp tục nhé 💪'
       try {
-        const res = await sendAIMessage(prompt)
+        const res = await sendAIMessage(prompt, undefined, 'notification')
         const last = (res.messages && res.messages.length ? res.messages : [res.message]).slice(-1)[0]
         if (last?.text) message = last.text.trim()
       } catch {}

@@ -64,19 +64,26 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
     }
   }, [uid, auth])
 
-  // Load chat history: prefer uid as the single chat document ID (aligned with Firestore rules)
+  // Load chat history: prefer ai_username format as the document ID
   useEffect(() => {
     // Wait until we have uid to avoid creating duplicate streams
     if (!uid) return
-    // Try multiple identifiers so we can read legacy docs that were stored by ai_username
-    // Try uid first (matches Firestore rules), then legacy/username-based IDs
+    // Also wait for username/userData to be ready to ensure we use the correct ID format
+    // Try multiple identifiers so we can read legacy docs that were stored by different formats
+    // Priority: ai_username > ai_id > uid > other legacy formats
     const candidateIds = [
-      uid || null,
-      userData?.ai_id?.trim() || null,
       username ? `ai_${username}` : null,
+      userData?.ai_id?.trim() || null,
+      uid || null,
       username || null,
       uid ? `u_${uid.slice(-8)}` : null
     ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i) as string[]
+
+    // If we're waiting for username but it's not ready yet, wait a bit more
+    if (candidateIds.length === 0 || (username && !candidateIds.includes(`ai_${username}`))) {
+      console.log('⏳ Waiting for username/userData to be ready...', { uid, username, hasUserData: !!userData })
+      return
+    }
 
     console.log('🔍 Loading AI chat with candidates:', candidateIds)
     
@@ -109,15 +116,32 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
         }
       }
 
-      // Prefer to write under authenticated uid (aligns with Firestore rules) but fall back to any viable id
-      const targetId = uid || chosenId || candidateIds[0] || null
+      // If no document found by docId, try querying by userId to find existing documents
+      if (!loadedData && uid) {
+        try {
+          const q = query(collection(db, 'ai_chat'), where('userId', '==', uid))
+          const res = await getDocs(q)
+          if (!res.empty) {
+            // Use the first document found
+            const firstDoc = res.docs[0]
+            chosenId = firstDoc.id
+            loadedData = firstDoc.data()
+            console.log('📋 Found existing chat document by userId query:', chosenId, 'messages:', loadedData.messages?.length || 0)
+          }
+        } catch (queryErr) {
+          console.warn('Could not query ai_chat by userId:', queryErr)
+        }
+      }
+
+      // Prefer ai_username format as the document ID
+      const targetId = (username ? `ai_${username}` : null) || chosenId || uid || candidateIds[0] || null
       setChatDocId(targetId)
 
       if (loadedData && chosenId) {
         setMessages((loadedData.messages || []) as AIMessage[])
         console.log('✅ AIChat history loaded from', chosenId, 'messages:', loadedData.messages?.length || 0)
 
-        // Migrate legacy doc to uid-based id for consistent permissions
+        // Migrate legacy doc to ai_username format for consistent ID format
         if (targetId && targetId !== chosenId) {
           try {
             await setDoc(doc(db, 'ai_chat', targetId), {
@@ -128,6 +152,13 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
               updatedAt: new Date().toISOString()
             }, { merge: true })
             console.log('🔄 Migrated AI chat to targetId', targetId)
+            // Delete old document after successful migration
+            try {
+              await deleteDoc(doc(db, 'ai_chat', chosenId))
+              console.log('🗑️ Deleted old chat document:', chosenId)
+            } catch (delErr) {
+              console.warn('Could not delete old chat document:', delErr)
+            }
           } catch (migrateErr) {
             console.warn('Could not migrate AI chat doc', migrateErr)
           }
@@ -145,12 +176,38 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
               }
             })
             await Promise.allSettled(deletions)
+            if (deletions.length > 0) {
+              console.log('🧹 Cleaned up', deletions.length, 'duplicate chat documents')
+            }
           } catch {}
         }
         return
       }
 
-      // No data found: create a fresh doc (or recover from permission-denied by writing with uid)
+      // No data found: check one more time if document exists before creating new one
+      // This handles race conditions where username becomes available after initial check
+      let finalCheckData = null
+      let finalCheckId = null
+      if (targetId && username) {
+        try {
+          const finalRef = doc(db, 'ai_chat', targetId)
+          const finalSnap = await getDoc(finalRef)
+          if (finalSnap.exists()) {
+            finalCheckData = finalSnap.data()
+            finalCheckId = targetId
+            console.log('✅ Found chat document on final check:', targetId, 'messages:', finalCheckData.messages?.length || 0)
+          }
+        } catch (finalErr) {
+          console.warn('Final check for chat document failed:', finalErr)
+        }
+      }
+
+      if (finalCheckData && finalCheckId) {
+        setMessages((finalCheckData.messages || []) as AIMessage[])
+        return
+      }
+
+      // No data found: create a fresh doc with ai_username format
       const welcomeMessage: AIMessage = {
         sender: 'ai',
         text: 'Xin chào 👋! Tôi là AI Coach của bạn. Hôm nay bạn muốn tôi giúp gì nào?',
@@ -159,7 +216,11 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
       }
 
       try {
-        if (!targetId) throw new Error('Missing chat id')
+        if (!targetId) {
+          console.warn('⚠️ Cannot create chat document: missing targetId', { uid, username, candidateIds })
+          setMessages([])
+          return
+        }
         const ref = doc(db, 'ai_chat', targetId)
         await setDoc(ref, {
           messages: [welcomeMessage],
@@ -349,8 +410,8 @@ export default function AIChat({ onAIReply, activeContext }: AIChatProps) {
     setTyping(true)
     setLoading(true)
     
-    // Use resolved chatDocId (prefer uid but allow legacy IDs)
-    const chatId = chatDocId || uid || (username ? `ai_${username}` : null)
+    // Use resolved chatDocId (prefer ai_username format)
+    const chatId = chatDocId || (username ? `ai_${username}` : null) || uid || null
     
     try {
       const userMsg: AIMessage = { sender: 'user', text: value, type: 'text', timestamp: new Date().toISOString() }

@@ -30,9 +30,20 @@ export default function AIBackground() {
           await setDoc(ref, {
             messages: [],
             userId: uid,
+            aiUsername: username,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           }, { merge: true })
+        } else {
+          // Ensure existing document has userId and aiUsername fields
+          const data = snap.data()
+          if (!data.userId || !data.aiUsername) {
+            await setDoc(ref, {
+              userId: uid,
+              aiUsername: username,
+              updatedAt: new Date().toISOString(),
+            }, { merge: true })
+          }
         }
       } catch {}
 

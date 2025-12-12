@@ -224,7 +224,7 @@ export class RunningService {
         const prompt = `Bạn là HLV chạy bộ. Hãy khen ngợi người dùng bằng tiếng Việt, tối đa 24 từ, vui vẻ và truyền động lực, dựa trên thông tin buổi chạy: ${JSON.stringify(compact)}. Chỉ trả về 1 câu.`
         let message = 'Tuyệt vời! Bạn đã hoàn thành buổi chạy hôm nay 💪'
         try {
-          const res = await sendAIMessage(prompt)
+          const res = await sendAIMessage(prompt, undefined, 'notification')
           const last = (res.messages && res.messages.length ? res.messages : [res.message]).slice(-1)[0]
           const aiText = last?.text?.trim() || ''
           // Chỉ sử dụng nếu không phải là thông báo lỗi

@@ -289,7 +289,7 @@ Yêu cầu: gợi ý phải bám sát dữ liệu trên, bao gồm ít nhất m�
     try {
       setAiLoading(true)
       setAiError(null)
-      const { message } = await sendAIMessage(prompt)
+      const { message } = await sendAIMessage(prompt, undefined, 'report')
       setAiAdvice(message?.text?.trim() || getAiUnavailableMessage())
     } catch (err) {
       console.error('AI advice error:', err)

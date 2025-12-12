@@ -122,7 +122,7 @@ export default function AICompanion() {
               prompt = `Tạo một câu ngắn (tối đa 28 từ), lịch sự và tích cực bằng tiếng Việt, phù hợp cho bóng thoại khen/nhắc nhở trong app sức khỏe. Dựa trên dữ liệu: ${JSON.stringify(compact)}. Không dùng ký tự lạ, chỉ trả về câu văn.`
           }
           
-          const ai = await sendAIMessage(prompt)
+          const ai = await sendAIMessage(prompt, undefined, 'reminder')
           const last = (ai.messages && ai.messages.length ? ai.messages : [ai.message]).slice(-1)[0]
           const aiText = last?.text?.trim() || ''
           // Chỉ sử dụng nếu không phải là thông báo lỗi

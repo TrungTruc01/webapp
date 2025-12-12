@@ -123,7 +123,7 @@ Luôn nhắc “AI gợi ý” trong câu cuối. Không dùng quá nhiều emoj
       try {
         setAiLoading(true)
         setAiError(null)
-        const { message } = await sendAIMessage(prompt, 'Báo cáo - số liệu thống kê')
+        const { message } = await sendAIMessage(prompt, 'Báo cáo - số liệu thống kê', 'report')
         setAiReminder(message?.text?.trim() || '')
       } catch (err) {
         console.error('Daily AI reminder error:', err)

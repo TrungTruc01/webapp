@@ -1,5 +1,3 @@
-
-
 export interface AIMessage {
   sender: 'user' | 'ai'
   text: string
@@ -15,30 +13,181 @@ export interface QuickAction {
   order: number
 }
 
+// Feature types for different AI use cases - expanded to 9 keys
+export type AIFeatureType = 
+  | 'notification'      // Thông báo & khen thưởng
+  | 'suggestion'        // Gợi ý chung
+  | 'nutrition'         // Giao diện dinh dưỡng
+  | 'workout'           // Giao diện tập luyện
+  | 'report'            // Giao diện báo cáo tuần
+  | 'monthly_report'    // Giao diện báo cáo tháng
+  | 'chat_primary'      // Chat chính
+  | 'chat_secondary'    // Chat phụ (load balancing)
+  | 'reminder'          // Nhắc nhở
+
+// Configuration for each feature type with separate API keys and rate limits
+interface FeatureConfig {
+  keyEnvName: string
+  minDelayMs: number
+  maxCallsPerMinute: number
+  maxCallsPerDay: number
+  description: string
+}
+
+const FEATURE_CONFIGS: Record<AIFeatureType, FeatureConfig> = {
+  notification: {
+    keyEnvName: 'VITE_AI_KEY_NOTIFICATION',
+    minDelayMs: 5000, // 5 giây - không gấp
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Thông báo & khen thưởng sau hoạt động'
+  },
+  suggestion: {
+    keyEnvName: 'VITE_AI_KEY_SUGGESTION',
+    minDelayMs: 4000, // 4 giây - gợi ý chung
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Gợi ý chung, quick actions'
+  },
+  nutrition: {
+    keyEnvName: 'VITE_AI_KEY_NUTRITION',
+    minDelayMs: 3000, // 3 giây - giao diện dinh dưỡng
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Giao diện dinh dưỡng, phân tích calories'
+  },
+  workout: {
+    keyEnvName: 'VITE_AI_KEY_WORKOUT',
+    minDelayMs: 3500, // 3.5 giây - giao diện tập luyện
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Giao diện tập luyện, challenge'
+  },
+  report: {
+    keyEnvName: 'VITE_AI_KEY_REPORT',
+    minDelayMs: 4000, // 4 giây - báo cáo tuần
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Báo cáo tuần, phân tích tiến độ'
+  },
+  monthly_report: {
+    keyEnvName: 'VITE_AI_KEY_MONTHLY_REPORT',
+    minDelayMs: 5000, // 5 giây - báo cáo tháng
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Báo cáo tháng, tổng kết'
+  },
+  chat_primary: {
+    keyEnvName: 'VITE_AI_KEY_CHAT_PRIMARY',
+    minDelayMs: 2200, // 2.2 giây - chat nhanh nhất
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Chat chính với AI trainer'
+  },
+  chat_secondary: {
+    keyEnvName: 'VITE_AI_KEY_CHAT_SECONDARY',
+    minDelayMs: 2200, // 2.2 giây - chat backup
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Chat phụ, load balancing'
+  },
+  reminder: {
+    keyEnvName: 'VITE_AI_KEY_REMINDER',
+    minDelayMs: 3000, // 3 giây - nhắc nhở
+    maxCallsPerMinute: 10,
+    maxCallsPerDay: 20,
+    description: 'Nhắc nhở, bong bóng AI'
+  }
+}
+
 // Simple helper utilities
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
-const MIN_DELAY_BETWEEN_CALLS_MS = 2200 // slower to avoid 429 bursts
-let lastApiCallAt = 0
-let callQueue: Promise<any> = Promise.resolve()
+const RATE_LIMIT_WINDOW_MINUTE_MS = 60_000
+const RATE_LIMIT_WINDOW_DAY_MS = 24 * 60 * 60 * 1000
 
-// Serialize outbound calls to reduce spikes
-async function queued<T>(task: () => Promise<T>): Promise<T> {
-  const run = async () => {
-    const now = Date.now()
-    const waitFor = lastApiCallAt + MIN_DELAY_BETWEEN_CALLS_MS - now
-    if (waitFor > 0) await sleep(waitFor)
-    lastApiCallAt = Date.now()
-    return task()
+// Separate rate limiting state for each feature type
+const featureStates: Record<AIFeatureType, {
+  minuteCallHistory: number[]
+  dayCallHistory: number[]
+  lastApiCallAt: number
+  callQueue: Promise<any>
+}> = {
+  notification: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  suggestion: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  nutrition: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  workout: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  report: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  monthly_report: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  chat_primary: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  chat_secondary: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() },
+  reminder: { minuteCallHistory: [], dayCallHistory: [], lastApiCallAt: 0, callQueue: Promise.resolve() }
+}
+
+// Load balancing for chat - alternates between primary and secondary
+let chatLoadBalanceToggle = false
+
+const pruneHistory = (history: number[], windowMs: number, now: number) => {
+  while (history.length > 0 && history[0] !== undefined && now - history[0] >= windowMs) {
+    history.shift()
   }
-  const next = callQueue.then(run, run)
+}
+
+const getWaitForWindow = (history: number[], windowMs: number, limit: number, now: number) => {
+  if (limit <= 0 || history.length < limit) return 0
+  const oldest = history[0]
+  if (oldest === undefined) return 0
+  const timeSinceOldest = now - oldest
+  const wait = windowMs - timeSinceOldest
+  return wait > 0 ? wait : 0
+}
+
+const enforceRateLimits = async (feature: AIFeatureType, config: FeatureConfig) => {
+  const state = featureStates[feature]
+  while (true) {
+    const now = Date.now()
+    pruneHistory(state.minuteCallHistory, RATE_LIMIT_WINDOW_MINUTE_MS, now)
+    pruneHistory(state.dayCallHistory, RATE_LIMIT_WINDOW_DAY_MS, now)
+
+    const waitMinute = getWaitForWindow(state.minuteCallHistory, RATE_LIMIT_WINDOW_MINUTE_MS, config.maxCallsPerMinute, now)
+    const waitDay = getWaitForWindow(state.dayCallHistory, RATE_LIMIT_WINDOW_DAY_MS, config.maxCallsPerDay, now)
+    const wait = Math.max(waitMinute, waitDay)
+    if (wait <= 0) return
+    await sleep(wait)
+  }
+}
+
+const recordCallTimestamp = (feature: AIFeatureType, timestamp: number) => {
+  const state = featureStates[feature]
+  pruneHistory(state.minuteCallHistory, RATE_LIMIT_WINDOW_MINUTE_MS, timestamp)
+  pruneHistory(state.dayCallHistory, RATE_LIMIT_WINDOW_DAY_MS, timestamp)
+  state.minuteCallHistory.push(timestamp)
+  state.dayCallHistory.push(timestamp)
+}
+
+// Serialize outbound calls to reduce spikes - per feature type
+async function queued<T>(feature: AIFeatureType, config: FeatureConfig, task: () => Promise<T>): Promise<T> {
+  const state = featureStates[feature]
+  const run = async () => {
+    await enforceRateLimits(feature, config)
+    const now = Date.now()
+    const waitFor = state.lastApiCallAt + config.minDelayMs - now
+    if (waitFor > 0) await sleep(waitFor)
+    state.lastApiCallAt = Date.now()
+    try {
+      return await task()
+    } finally {
+      recordCallTimestamp(feature, Date.now())
+    }
+  }
+  const next = state.callQueue.then(run, run)
   // keep queue from rejecting permanently
-  callQueue = next.catch(() => {})
+  state.callQueue = next.catch(() => {})
   return next
 }
 
 // Rate-limited & queued fetch to prevent burst 429s
-async function rateLimitedFetch(input: RequestInfo | URL, init?: RequestInit) {
-  return queued(() => fetch(input as any, init))
+async function rateLimitedFetch(feature: AIFeatureType, config: FeatureConfig, input: RequestInfo | URL, init?: RequestInit) {
+  return queued(feature, config, () => fetch(input as any, init))
 }
 
 // Get AI mode from user preferences
@@ -106,28 +255,63 @@ ${restrictions}${baseContext}`
   }
 }
 
-export async function sendAIMessage(input: string, contextHint?: string): Promise<{ message: AIMessage; messages: AIMessage[] }> {
+export async function sendAIMessage(input: string, contextHint?: string, feature: AIFeatureType = 'chat_primary'): Promise<{ message: AIMessage; messages: AIMessage[] }> {
   const trimmed = (input || '').trim()
   if (!trimmed) {
     const now = new Date().toISOString()
     return { message: { sender: 'user', text: '', type: 'text', timestamp: now }, messages: [] }
   }
 
-  // Direct client-side call to Google Generative Language API (exposes key in client)
-  const apiKey = (import.meta as any).env?.VITE_GEMINI_API_KEY as string
-  // Preferred model from env, otherwise a stable default
-  const model = ((import.meta as any).env?.VITE_AI_MODEL as string) || 'gemini-1.5-flash'
-  if (!apiKey) {
-    const now = new Date().toISOString()
-    const aiMsg: AIMessage = { sender: 'ai', text: 'Thiếu VITE_GEMINI_API_KEY trong môi trường.', type: 'text', timestamp: now }
-    return { message: aiMsg, messages: [aiMsg] }
+  // Load balancing for chat: alternate between primary and secondary
+  let actualFeature = feature
+  if (feature === 'chat_primary' || feature === 'chat_secondary') {
+    // Check if both keys are available
+    const primaryKey = (import.meta as any).env?.VITE_AI_KEY_CHAT_PRIMARY
+    const secondaryKey = (import.meta as any).env?.VITE_AI_KEY_CHAT_SECONDARY
+    
+    if (primaryKey && secondaryKey) {
+      // Both available - load balance
+      chatLoadBalanceToggle = !chatLoadBalanceToggle
+      actualFeature = chatLoadBalanceToggle ? 'chat_primary' : 'chat_secondary'
+      console.log(`[AI Chat Load Balancing] Using ${actualFeature}`)
+    } else if (primaryKey) {
+      actualFeature = 'chat_primary'
+    } else if (secondaryKey) {
+      actualFeature = 'chat_secondary'
+    }
   }
+
+  // Get feature-specific configuration
+  const featureConfig = FEATURE_CONFIGS[actualFeature]
+  
+  // Get API key for this specific feature
+  const geminiApiKey = (import.meta as any).env?.[featureConfig.keyEnvName] as string | undefined
+  // Fallback to default key if feature-specific key not found
+  const fallbackKey = (import.meta as any).env?.VITE_GEMINI_API_KEY as string | undefined
+  const apiKey = geminiApiKey || fallbackKey
+  
+  const geminiModel = ((import.meta as any).env?.VITE_AI_MODEL as string) || 'gemini-1.5-flash'
+  
+  console.log(`[AI ${actualFeature}] ${featureConfig.description} - Using key: ${geminiApiKey ? featureConfig.keyEnvName : 'VITE_GEMINI_API_KEY (fallback)'}`)
 
   // Get AI mode from preferences
   const aiMode = getAIMode()
   const system = getSystemPrompt(aiMode, contextHint)
   // Reduce maxOutputTokens for all modes to ensure shorter responses
   const maxTokens = aiMode === 'friendly' ? 256 : (aiMode === 'strict' || aiMode === 'cold' ? 200 : 512)
+
+  // --- Direct Gemini -----------------------------------------------------
+  if (!apiKey) {
+    const now = new Date().toISOString()
+    const aiMsg: AIMessage = {
+      sender: 'ai',
+      text: `Thiếu ${featureConfig.keyEnvName} hoặc VITE_GEMINI_API_KEY trong môi trường.`,
+      type: 'text',
+      timestamp: now
+    }
+    return { message: aiMsg, messages: [aiMsg] }
+  }
+
   const body = {
     systemInstruction: { role: 'system', parts: [{ text: system }] },
     contents: [
@@ -173,7 +357,7 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
         available = modelCache.models
       } else {
         const listUrl = `https://generativelanguage.googleapis.com/v1/models?key=${apiKey}`
-        const listRes = await rateLimitedFetch(listUrl)
+        const listRes = await rateLimitedFetch(actualFeature, featureConfig, listUrl, {})
         const listJson = await listRes.json().catch(() => ({} as any)) as any
         available = Array.isArray(listJson?.models)
           ? (listJson.models as any[]).map(m => String(m.name || '')).filter(Boolean)
@@ -188,16 +372,16 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
     // Preference order: user model first, then stable fallbacks
     // Allow 2.5 / live models if explicitly requested
     const stableModels = ['gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-pro']
-    const preferences = [model, ...stableModels].filter(Boolean) as string[]
+    const preferences = [geminiModel, ...stableModels].filter(Boolean) as string[]
     const tryModels: string[] = available.length
       ? preferences.filter(p => available.includes(p)).concat(
           available.filter(n => /gemini-1\.5/.test(n) || n === 'gemini-pro')
         )
-      : stableModels.concat([model].filter(Boolean))
+      : stableModels.concat([geminiModel].filter(Boolean))
 
     // If we could not list models and only have the user-requested model, try it but be ready to report unavailability
-    if (!tryModels.length && model) {
-      tryModels.push(model)
+    if (!tryModels.length && geminiModel) {
+      tryModels.push(geminiModel)
     }
 
     // Try each model with appropriate endpoint and fallbacks
@@ -213,7 +397,7 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
         const maxAttempts = 1 // single attempt to reduce quota hits
         const baseBackoff = 1800
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-          const r = await rateLimitedFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+          const r = await rateLimitedFetch(actualFeature, featureConfig, url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
           const j = await r.json().catch(() => ({} as any)) as any
           if (r.ok && j) {
             const textFromModel = extractText(j)
@@ -269,7 +453,7 @@ export async function sendAIMessage(input: string, contextHint?: string): Promis
     const now = new Date().toISOString()
     const detail = lastErrorStatus
       ? `Lỗi AI (${lastErrorStatus}): ${lastErrorMsg || 'Không thể kết nối đến AI service'}. Kiểm tra quyền truy cập model và API key.`
-      : `Không thể kết nối đến AI service. Vui lòng kiểm tra API key và quyền truy cập model '${model}'.`
+      : `Không thể kết nối đến AI service. Vui lòng kiểm tra API key và quyền truy cập model '${geminiModel}'.`
     const aiMsg: AIMessage = { sender: 'ai', text: detail, type: 'text', timestamp: now }
     return { message: aiMsg, messages: [aiMsg] }
   } catch (fatalErr: any) {

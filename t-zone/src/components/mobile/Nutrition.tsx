@@ -380,7 +380,7 @@ Trả lời tiếng Việt, tối đa 3 câu:
 3. Một câu động viên, thân thiện.
           `.trim()
 
-          const response = await sendAIMessage(prompt, 'Dinh dưỡng - tiến độ trong ngày')
+          const response = await sendAIMessage(prompt, 'Dinh dưỡng - tiến độ trong ngày', 'nutrition')
           const aiText = response.message?.text || response.messages?.[0]?.text
           
           if (aiText) {
@@ -406,7 +406,7 @@ Yêu cầu:
 - 2-3 câu, giọng điệu theo yêu cầu: ${toneHint}
           `.trim()
 
-          const response = await sendAIMessage(prompt, 'Dinh dưỡng - nhắc ghi nhận bữa ăn')
+          const response = await sendAIMessage(prompt, 'Dinh dưỡng - nhắc ghi nhận bữa ăn', 'nutrition')
           const aiText = response.message?.text || response.messages?.[0]?.text
           
           if (aiText) {

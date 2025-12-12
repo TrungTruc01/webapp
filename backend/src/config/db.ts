@@ -18,15 +18,25 @@ const getConnectionConfig = () => {
     password: env.db.password,
     database: env.db.database,
     waitForConnections: true,
-    connectionLimit: 10,
+    // Optimized connection pool settings
+    connectionLimit: env.nodeEnv === 'production' ? 20 : 10,
     queueLimit: 0,
     timezone: 'Z',
-    // Add connection timeout for cloud databases
+    // Connection timeout for cloud databases
     connectTimeout: 10000,
+    // Idle timeout - close connections that have been idle for 10 minutes
+    idleTimeout: 600000,
+    // Max lifetime - close connections after 1 hour to prevent stale connections
+    maxIdle: 10,
+    // Enable keep-alive
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 0,
     // Enable SSL for production environments (Render, etc.)
     ssl: env.nodeEnv === 'production' ? {
       rejectUnauthorized: false // Render MySQL uses self-signed certificates
-    } : undefined
+    } : undefined,
+    // Character set
+    charset: 'utf8mb4',
   };
 
   return baseConfig;
@@ -56,4 +66,17 @@ export async function diagnosticQuery() {
   );
   return rows[0];
 }
+
+// Graceful shutdown - close pool on process termination
+process.on('SIGTERM', async () => {
+  console.log('SIGTERM signal received: closing MySQL pool');
+  await pool.end();
+  process.exit(0);
+});
+
+process.on('SIGINT', async () => {
+  console.log('SIGINT signal received: closing MySQL pool');
+  await pool.end();
+  process.exit(0);
+});
 

@@ -374,8 +374,8 @@ export const generateAICongratulation = async (context: {
 
     console.log('🤖 Generating AI congratulation for:', context)
     
-    // Call AI service
-    const response = await sendAIMessage(prompt)
+    // Call AI service - use 'notification' feature for celebrations
+    const response = await sendAIMessage(prompt, undefined, 'notification')
     const aiText = response.message?.text?.trim() || ''
     
     // Check if response is valid (not an error message)

@@ -121,7 +121,7 @@ export const env = {
     username: parsed.data.ADMIN_USERNAME || 'admin'
   },
   ai: {
-    geminiApiKey: parsed.data.GEMINI_API_KEY || 'AIzaSyBestYdyavV97-e3ZKWJmPrHHQgVva0fK0',
+    geminiApiKey: parsed.data.GEMINI_API_KEY || '',
     model: parsed.data.AI_MODEL
   },
   cloudinary: (() => {
@@ -142,14 +142,14 @@ export const env = {
       }
     }
     return {
-      cloudName: parsed.data.CLOUDINARY_CLOUD_NAME || 'dkzirn7jd',
-      apiKey: parsed.data.CLOUDINARY_API_KEY || '213866779385455',
-      apiSecret: parsed.data.CLOUDINARY_API_SECRET || 'LDKstzFmC-S7C-wnPaEt7b8ApFo',
+      cloudName: parsed.data.CLOUDINARY_CLOUD_NAME || '',
+      apiKey: parsed.data.CLOUDINARY_API_KEY || '',
+      apiSecret: parsed.data.CLOUDINARY_API_SECRET || '',
     };
   })(),
   supabase: {
-    url: parsed.data.SUPABASE_URL || 'https://tfeeshbcosiriqskclzh.supabase.co',
-    anonKey: parsed.data.SUPABASE_ANON_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRmZWVzYmhjb3Npcmlxc2tjbHpoIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjMyOTYzMTgsImV4cCI6MjA3ODg3MjMxOH0.pUaJfA48kCiNgfK8vr_Tlo9jFwQH60QtfcFqoP2ns3Q',
+    url: parsed.data.SUPABASE_URL || '',
+    anonKey: parsed.data.SUPABASE_ANON_KEY || '',
     serviceRoleKey: parsed.data.SUPABASE_SERVICE_ROLE_KEY,
   },
 };
