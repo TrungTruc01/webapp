@@ -127,7 +127,7 @@ const featureStates: Record<AIFeatureType, {
 let chatLoadBalanceToggle = false
 
 const pruneHistory = (history: number[], windowMs: number, now: number) => {
-  while (history.length > 0 && history[0] !== undefined && now - history[0] >= windowMs) {
+  while (history.length && now - history[0] >= windowMs) {
     history.shift()
   }
 }
@@ -135,7 +135,6 @@ const pruneHistory = (history: number[], windowMs: number, now: number) => {
 const getWaitForWindow = (history: number[], windowMs: number, limit: number, now: number) => {
   if (limit <= 0 || history.length < limit) return 0
   const oldest = history[0]
-  if (oldest === undefined) return 0
   const timeSinceOldest = now - oldest
   const wait = windowMs - timeSinceOldest
   return wait > 0 ? wait : 0

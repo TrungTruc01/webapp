@@ -1,62 +1,56 @@
 import { Box, Container, useMediaQuery } from '@mui/material'
 import { useTheme } from '@mui/material/styles'
 import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom'
-import { useEffect, useState, lazy, Suspense } from 'react'
+import { useEffect, useState } from 'react'
 import { Header } from './components/Header'
 import { Footer } from './components/Footer'
+// import { Hero } from './components/Hero'
+import { Home } from './components/mobile/Home'
+import { MapPlaceholder } from './components/MapPlaceholder'
+// import { Dashboard } from './components/dashboard/Dashboard'
+import { DesktopLayout } from './components/desktop/DesktopLayout'
+import DesktopHome from './components/desktop/pages/Home'
+import DesktopRun from './components/desktop/pages/RunActivity'
+import DesktopReports from './components/desktop/pages/Reports'
+import DesktopNutrition from './components/desktop/pages/Nutrition'
+import DesktopMeditation from './components/desktop/pages/Meditation'
+import DesktopProfile from './components/desktop/pages/Profile'
+import DesktopSettings from './components/desktop/pages/Settings'
+import DesktopExercises from './components/desktop/pages/Exercises'
+import DesktopGuide from './components/desktop/pages/Guide'
+import DesktopSupport from './components/desktop/pages/Support'
+import DesktopNotifications from './components/desktop/pages/Notifications'
+import { LayoutAdmin } from './components/admin/components/LayoutAdmin'
+import AdminDashboard from './components/admin/pages/Dashboard'
+import AdminUsers from './components/admin/pages/Users'
+import AdminActivities from './components/admin/pages/Activities'
+import AdminExercises from './components/admin/pages/Exercises'
+import AdminMeditation from './components/admin/pages/Meditation'
+import AdminChallenges from './components/admin/pages/Challenges'
+import AdminAchievements from './components/admin/pages/Achievements'
+import AdminRanking from './components/admin/pages/Ranking'
+import AdminNotifications from './components/admin/pages/Notifications'
+import AdminSupport from './components/admin/pages/Support'
+import AdminReports from './components/admin/pages/Reports'
+import AdminLogin from './components/admin/pages/Login'
+// Desktop uses dedicated pages; keep mobile-only components unimported here
+import { RunHistory } from './components/mobile/RunHistory'
+import { Login } from './components/auth/Login'
+import { Register } from './components/auth/Register'
+import { ForgotPassword } from './components/auth/ForgotPassword'
 import { UserDataProvider } from './services/userData.tsx'
 import { useUserData } from './services/userData.tsx'
 import { MobileFirebaseProvider } from './components/MobileFirebaseIntegration'
+import GlobalAIChat from './components/GlobalAIChat'
 import { MessagingInitializer } from './components/MessagingInitializer'
+import AIBackground from './components/AIBackground'
+import AICompanion from './components/AICompanion'
+import SurveyDemo from './components/survey/SurveyDemo'
+import SurveyTestPage from './components/survey/SurveyTestPage'
+import SurveyIntegrationTest from './components/survey/SurveyIntegrationTest'
+import Intro from './components/Intro'
 import { applyUserPreferences, type UserPreferences } from './utils/applyUserPreferences'
 import { ServiceWorkerInit } from './components/ServiceWorkerInit'
-
-// Lazy load components for better code splitting
-const Home = lazy(() => import('./components/mobile/Home').then(m => ({ default: m.Home })))
-const MapPlaceholder = lazy(() => import('./components/MapPlaceholder').then(m => ({ default: m.MapPlaceholder })))
-const DesktopLayout = lazy(() => import('./components/desktop/DesktopLayout').then(m => ({ default: m.DesktopLayout })))
-const DesktopHome = lazy(() => import('./components/desktop/pages/Home'))
-const DesktopRun = lazy(() => import('./components/desktop/pages/RunActivity'))
-const DesktopReports = lazy(() => import('./components/desktop/pages/Reports'))
-const DesktopNutrition = lazy(() => import('./components/desktop/pages/Nutrition'))
-const DesktopMeditation = lazy(() => import('./components/desktop/pages/Meditation'))
-const DesktopProfile = lazy(() => import('./components/desktop/pages/Profile'))
-const DesktopSettings = lazy(() => import('./components/desktop/pages/Settings'))
-const DesktopExercises = lazy(() => import('./components/desktop/pages/Exercises'))
-const DesktopGuide = lazy(() => import('./components/desktop/pages/Guide'))
-const DesktopSupport = lazy(() => import('./components/desktop/pages/Support'))
-const DesktopNotifications = lazy(() => import('./components/desktop/pages/Notifications'))
-const LayoutAdmin = lazy(() => import('./components/admin/components/LayoutAdmin').then(m => ({ default: m.LayoutAdmin })))
-const AdminDashboard = lazy(() => import('./components/admin/pages/Dashboard'))
-const AdminUsers = lazy(() => import('./components/admin/pages/Users'))
-const AdminActivities = lazy(() => import('./components/admin/pages/Activities'))
-const AdminExercises = lazy(() => import('./components/admin/pages/Exercises'))
-const AdminMeditation = lazy(() => import('./components/admin/pages/Meditation'))
-const AdminChallenges = lazy(() => import('./components/admin/pages/Challenges'))
-const AdminAchievements = lazy(() => import('./components/admin/pages/Achievements'))
-const AdminRanking = lazy(() => import('./components/admin/pages/Ranking'))
-const AdminNotifications = lazy(() => import('./components/admin/pages/Notifications'))
-const AdminSupport = lazy(() => import('./components/admin/pages/Support'))
-const AdminReports = lazy(() => import('./components/admin/pages/Reports'))
-const AdminLogin = lazy(() => import('./components/admin/pages/Login'))
-const RunHistory = lazy(() => import('./components/mobile/RunHistory').then(m => ({ default: m.RunHistory })))
-const Login = lazy(() => import('./components/auth/Login').then(m => ({ default: m.Login })))
-const Register = lazy(() => import('./components/auth/Register').then(m => ({ default: m.Register })))
-const ForgotPassword = lazy(() => import('./components/auth/ForgotPassword').then(m => ({ default: m.ForgotPassword })))
-const GlobalAIChat = lazy(() => import('./components/GlobalAIChat'))
-const AIBackground = lazy(() => import('./components/AIBackground'))
-const AICompanion = lazy(() => import('./components/AICompanion'))
-const SurveyDemo = lazy(() => import('./components/survey/SurveyDemo'))
-const SurveyTestPage = lazy(() => import('./components/survey/SurveyTestPage'))
-const SurveyIntegrationTest = lazy(() => import('./components/survey/SurveyIntegrationTest'))
-const Intro = lazy(() => import('./components/Intro'))
-
-// Loading fallback component
-const LoadingFallback = () => (
-  <Box display="flex" justifyContent="center" alignItems="center" minHeight="100vh">
-    <Box>Đang tải...</Box>
-  </Box>
-)
 
 const MAIN_USER_TABS: Array<{ path: string; context: string }> = [
   { path: '/', context: 'Trang chủ - tổng quan cá nhân' },
@@ -144,17 +138,16 @@ function AppShell() {
 
   return (
     <Box sx={{ minHeight: '100dvh', bgcolor: 'background.default' }}>
-      <Suspense fallback={<LoadingFallback />}>
-        {showIntro ? <Intro onFinish={() => setShowIntro(false)} /> : null}
-        {/* Initialize Firebase Cloud Messaging for authenticated users */}
-        {uid && <MessagingInitializer />}
-        {!isMobile && !isAuthRoute && !isAdminRoute && <Header />}
-        <main>
-          <Routes>
-            {/* Auth routes visible on all breakpoints */}
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route path="/forgot-password" element={<ForgotPassword />} />
+      {showIntro ? <Intro onFinish={() => setShowIntro(false)} /> : null}
+      {/* Initialize Firebase Cloud Messaging for authenticated users */}
+      {uid && <MessagingInitializer />}
+      {!isMobile && !isAuthRoute && !isAdminRoute && <Header />}
+      <main>
+        <Routes>
+          {/* Auth routes visible on all breakpoints */}
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          <Route path="/forgot-password" element={<ForgotPassword />} />
 
           {/* Admin routes - available on all devices */}
           <Route path="/admin/login" element={<AdminLogin />} />
@@ -239,7 +232,6 @@ function AppShell() {
       {!isAuthRoute && !isAdminRoute && activeMainTab ? (
         <GlobalAIChat activeContext={activeMainTab.context} />
       ) : null}
-      </Suspense>
     </Box>
   )
 }
