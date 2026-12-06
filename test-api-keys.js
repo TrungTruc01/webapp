@@ -2,15 +2,11 @@
 // File này chứa API keys nhạy cảm - KHÔNG BAO GIỜ commit lên Git
 
 const apiKeys = [
-  "AIzaSyDPUi7yQB6oro3b6IYApHA-6DqNoPzgwCA",
-  "AIzaSyDFsRnvlmf42HQqOU_scW1H2sDAMcQDLyM",
-  "AIzaSyCy0qlqEB9HgdJMhtFjMVzr-6UnIe-no3U",
-  "AIzaSyBP4JXgyFwW9N90RozRXlkhC22CNsSeE5U",
-  "AIzaSyCm3nS_Mzcd8SLbpvkloc1e2TSzIIwdCNE",
-  "AIzaSyDWuoeERJi-TiNiImtD9kZAVc7r0_d5n8k",
-  "AIzaSyAt04nXsWSTvinONdTv-YFc8RncHVZTb70",
-  "AIzaSyAOV13nCkv5LJIFhflBADthfDuo-WQLKZA",
-  "AIzaSyDfZeJbbZGEGKuPmiaRlNuxQqSL2JRspiU"
+  "AIzaSyDpcu-xAsEPsJ0UPCWTHSiyWo9U3cEdWlI",
+  "AIzaSyC-L-v5-DqUzJJCk1ks-mDi8H20-eybXwc",
+  "AIzaSyBmTXLxJKa0aVaPClHSr4cNdf8vMPagTT0",
+  "AIzaSyA7NaVEkTflJvIQoYyD0Pqrl0GWkXfagvY",
+
 ];
 
 async function testApiKey(apiKey, index) {
